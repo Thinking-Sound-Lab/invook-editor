@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: 2026 Invook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+  createRandom,
+  hashSeed,
+  isSceneModuleDefinition,
+  mergeParams,
+  seekLibraries,
+  type SceneContext,
+  type SceneModuleDefinition,
+} from "@invook/scene-kit";
+import {
+  frameToSeconds,
+  framesPerSecond,
+  isActive,
+  localFrame,
+  opacityAtFrame,
+  type RenderGraph,
+  type SceneLayer,
+  type TextLayer,
+  type VisualLayer,
+} from "@invook/timeline";
+import type { ClockController } from "./clock.js";
+import { fillParams } from "./params.js";
+
+export const MAX_SCENE_FILE_BYTES = 256 * 1024;
+
+export class SceneError extends Error {
+  readonly code = "E_SCENE";
+  readonly sceneId: string;
+  readonly frame: number;
+
+  constructor(sceneId: string, frame: number, cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    super(`Scene ${sceneId} failed at frame ${frame}: ${message}`);
+    this.name = "SceneError";
+    this.sceneId = sceneId;
+    this.frame = frame;
+  }
+}
+
+export type SceneBundle = {
+  html: string;
+  css: string;
+  module?: SceneModuleDefinition;
+  loadModule?: () => Promise<{ default?: unknown } | undefined>;
+};
+
+export type Runtime = {
+  seek(frame: number): Promise<void>;
+  dispose(): void;
+  readonly frame: number;
+};
+
+export type RuntimeOptions = {
+  document: Document;
+  root: HTMLElement;
+  graph: RenderGraph;
+  scenes: Record<string, SceneBundle>;
+  assets?: Record<string, string>;
+  preRollFrames?: number;
+  clock?: ClockController;
+};
+
+type Mounted = {
+  layer: VisualLayer;
+  element: HTMLElement;
+  shadow?: ShadowRoot;
+  context?: SceneContext;
+  frames: ((time: number) => void | Promise<void>)[];
+  random?: ReturnType<typeof createRandom>;
+};
+
+export function createRuntime(options: RuntimeOptions): Runtime {
+  const unsupported = options.graph.layers.find(
+    (layer) => layer.kind === "video" || layer.kind === "sequence",
+  );
+  if (unsupported) {
+    throw new Error(
+      `Clip ${unsupported.id} is a ${unsupported.kind} clip. Milestone 1 renders image, text, shape and scene clips.`,
+    );
+  }
+  for (const bundle of Object.values(options.scenes)) {
+    assertSceneSize(bundle.html, "scene.html");
+    assertSceneSize(bundle.css, "scene.css");
+  }
+
+  const document = options.document;
+  const fps = framesPerSecond(options.graph.fps);
+  const preRoll = options.preRollFrames ?? Math.max(1, Math.round(fps / 2));
+  const assets = options.assets ?? {};
+  const mounted = new Map<string, Mounted>();
+  let current = -1;
+  let disposed = false;
+
+  const root = options.root;
+  root.replaceChildren();
+  root.style.position = "relative";
+  root.style.width = `${options.graph.width}px`;
+  root.style.height = `${options.graph.height}px`;
+  root.style.overflow = "hidden";
+  root.style.background = options.graph.background;
+
+  async function seek(frame: number): Promise<void> {
+    if (disposed) throw new Error("The runtime has been disposed.");
+    if (!Number.isInteger(frame) || frame < 0)
+      throw new Error("seek(frame) expects a whole frame >= 0.");
+    const compositionMs = frameToSeconds(frame, options.graph.fps) * 1000;
+    options.clock?.setTime(compositionMs);
+    const needed = new Set<string>();
+    for (const layer of options.graph.layers) {
+      if (frame < layer.start - preRoll || frame >= layer.start + layer.duration) continue;
+      needed.add(layer.id);
+      let entry = mounted.get(layer.id);
+      if (!entry) {
+        entry = await mount(layer);
+        mounted.set(layer.id, entry);
+      }
+      const active = isActive(frame, layer.start, layer.duration);
+      const local = localFrame(frame, layer.start, layer.speed, layer.sourceIn);
+      applyBox(
+        entry.element,
+        layer,
+        opacityAtFrame(local, layer.duration, layer.opacity, layer.enter, layer.exit),
+        active,
+      );
+      if (layer.kind === "text") {
+        const label = entry.element.firstElementChild;
+        if (label) label.textContent = layer.text;
+      }
+      if (entry.context && active) {
+        entry.context.frame = local;
+        entry.context.time = frameToSeconds(local, options.graph.fps);
+        entry.random?.reset(local);
+        try {
+          await Promise.all(entry.frames.map((callback) => callback(entry.context?.time ?? 0)));
+        } catch (error) {
+          if (layer.kind === "scene") throw new SceneError(layer.sceneId, frame, error);
+          throw error;
+        }
+      }
+      if (entry.shadow)
+        seekAnimations(entry.shadow, frameToSeconds(local, options.graph.fps) * 1000);
+    }
+    for (const [id, entry] of mounted) {
+      if (!needed.has(id)) {
+        entry.element.remove();
+        mounted.delete(id);
+      }
+    }
+    options.clock?.flush();
+    seekLibraries({ timeMs: compositionMs, fps });
+    await waitForAssets(document, root);
+    current = frame;
+  }
+
+  async function mount(layer: VisualLayer): Promise<Mounted> {
+    const element = document.createElement("div");
+    element.dataset["clipId"] = layer.id;
+    root.append(element);
+    if (layer.kind === "image") mountImage(document, element, layer.url, layer.fit);
+    if (layer.kind === "text") mountText(element, layer);
+    if (layer.kind === "shape") mountShape(element, layer);
+    if (layer.kind === "scene") return mountScene(document, element, layer, options, assets, fps);
+    return { layer, element, frames: [] };
+  }
+
+  return {
+    seek,
+    dispose() {
+      disposed = true;
+      for (const entry of mounted.values()) entry.element.remove();
+      mounted.clear();
+      options.clock?.restore();
+    },
+    get frame() {
+      return current;
+    },
+  };
+}
+
+async function mountScene(
+  document: Document,
+  element: HTMLElement,
+  layer: SceneLayer,
+  options: RuntimeOptions,
+  assets: Record<string, string>,
+  fps: number,
+): Promise<Mounted> {
+  const bundle = options.scenes[layer.sceneId];
+  if (!bundle)
+    throw new SceneError(layer.sceneId, layer.start, new Error("Scene files were not provided."));
+  let definition = bundle.module;
+  if (!definition && bundle.loadModule) {
+    try {
+      const loaded = await bundle.loadModule();
+      const candidate = loaded?.default;
+      if (isSceneModuleDefinition(candidate)) definition = candidate;
+    } catch (error) {
+      throw new SceneError(layer.sceneId, layer.start, error);
+    }
+  }
+  const params = mergeParams(definition?.params, layer.params);
+  const shadow = element.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = bundle.css;
+  const content = document.createElement("div");
+  content.style.width = "100%";
+  content.style.height = "100%";
+  content.innerHTML = fillParams(bundle.html, params);
+  shadow.append(style, content);
+  const frames: ((time: number) => void | Promise<void>)[] = [];
+  const random = createRandom(hashSeed(layer.id));
+  const context: SceneContext = {
+    root: shadow,
+    params,
+    assets: {
+      url(assetId: string) {
+        const url = assets[assetId];
+        if (!url) throw new Error(`Scene asset ${assetId} was not resolved.`);
+        return url;
+      },
+    },
+    duration: frameToSeconds(layer.duration, options.graph.fps),
+    fps,
+    frame: 0,
+    time: 0,
+    random: () => random.next(),
+    onFrame(callback) {
+      frames.push(callback);
+    },
+  };
+  try {
+    await definition?.setup(context);
+  } catch (error) {
+    throw new SceneError(layer.sceneId, layer.start, error);
+  }
+  return { layer, element, shadow, context, frames, random };
+}
+
+function mountImage(document: Document, element: HTMLElement, url: string, fit: string): void {
+  const image = document.createElement("img");
+  image.alt = "";
+  image.src = url;
+  image.style.width = "100%";
+  image.style.height = "100%";
+  image.style.objectFit = fit;
+  image.style.display = "block";
+  element.append(image);
+}
+
+function mountText(element: HTMLElement, layer: TextLayer): void {
+  const align =
+    layer.style.align === "left"
+      ? "flex-start"
+      : layer.style.align === "right"
+        ? "flex-end"
+        : "center";
+  const label = element.ownerDocument.createElement("div");
+  label.style.display = "flex";
+  label.style.alignItems = "center";
+  label.style.justifyContent = align;
+  label.style.width = "100%";
+  label.style.height = "100%";
+  label.style.color = layer.style.color;
+  label.style.fontFamily = `"${layer.style.fontFamily}", sans-serif`;
+  label.style.fontSize = `${layer.style.fontSize}px`;
+  label.style.fontWeight = String(layer.style.fontWeight);
+  label.style.lineHeight = String(layer.style.lineHeight);
+  label.style.whiteSpace = "pre-wrap";
+  // A layer of its own, painted at full opacity. The clip opacity is applied
+  // when that layer is composited, so a fade does not re-rasterise the glyphs.
+  label.style.transform = "translateZ(0)";
+  label.textContent = layer.text;
+  element.append(label);
+}
+
+function mountShape(element: HTMLElement, layer: Extract<VisualLayer, { kind: "shape" }>): void {
+  element.style.background = layer.fill;
+  element.style.boxSizing = "border-box";
+  element.style.border =
+    layer.strokeWidth > 0 ? `${layer.strokeWidth}px solid ${layer.stroke}` : "none";
+  element.style.borderRadius = layer.shape === "ellipse" ? "50%" : `${layer.cornerRadius}px`;
+}
+
+function applyBox(
+  element: HTMLElement,
+  layer: VisualLayer,
+  opacity: number,
+  visible: boolean,
+): void {
+  const box = layer.transform;
+  element.style.position = "absolute";
+  element.style.margin = "0";
+  element.style.left = `${box.x - box.anchorX * box.width}px`;
+  element.style.top = `${box.y - box.anchorY * box.height}px`;
+  element.style.width = `${box.width}px`;
+  element.style.height = `${box.height}px`;
+  element.style.transformOrigin = `${box.anchorX * 100}% ${box.anchorY * 100}%`;
+  element.style.transform = `rotate(${box.rotation}deg) scale(${box.scaleX}, ${box.scaleY})`;
+  element.style.opacity = visible ? String(opacity) : "0";
+  element.style.visibility = visible ? "visible" : "hidden";
+  element.style.zIndex = String(layer.stacking);
+  element.style.pointerEvents = "none";
+}
+
+function seekAnimations(root: ParentNode, timeMs: number): void {
+  const elements = root.querySelectorAll("*");
+  for (const element of elements) {
+    for (const animation of element.getAnimations()) {
+      animation.pause();
+      try {
+        animation.currentTime = timeMs;
+      } catch {
+        animation.currentTime = Math.max(0, timeMs);
+      }
+    }
+    if (element.shadowRoot) seekAnimations(element.shadowRoot, timeMs);
+  }
+}
+
+async function waitForAssets(document: Document, root: HTMLElement): Promise<void> {
+  const images = [...root.querySelectorAll("img")];
+  await Promise.all(
+    images.map(async (image) => {
+      if (image.complete && image.naturalWidth > 0) return;
+      if (typeof image.decode === "function") {
+        await image.decode().catch(() => undefined);
+      }
+    }),
+  );
+  await document.fonts?.ready;
+}
+
+function assertSceneSize(content: string, label: string): void {
+  if (new TextEncoder().encode(content).length > MAX_SCENE_FILE_BYTES) {
+    throw new Error(`${label} is larger than 256 KB.`);
+  }
+}

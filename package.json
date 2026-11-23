@@ -27,11 +27,17 @@
     "secrets:set": "node scripts/secrets-set.mjs",
     "changeset": "changeset"
   },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
   "devDependencies": {
     "@changesets/cli": "3.0.3",
     "dependency-cruiser": "18.9.0",
     "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",
+    "happy-dom": "21.0.4",
     "prettier": "3.10.1",
     "turbo": "2.11.13",
     "typescript": "catalog:",

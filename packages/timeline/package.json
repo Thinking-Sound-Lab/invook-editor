@@ -25,9 +25,6 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@invook/schema": "workspace:*"
-  },
   "devDependencies": {
     "typescript": "catalog:",
     "vitest": "catalog:"

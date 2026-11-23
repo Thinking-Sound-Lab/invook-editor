@@ -30,6 +30,8 @@
     "@invook/scene-kit": "workspace:*"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
+    "happy-dom": "21.0.4",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

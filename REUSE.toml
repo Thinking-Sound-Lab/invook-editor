@@ -34,6 +34,16 @@ SPDX-FileCopyrightText = "2004 The Apache Software Foundation"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
+path = [
+  ".changeset/engine-core.md",
+  "third_party/ffmpeg/pins.json",
+  "tests/golden/expected/*.png",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Invook contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
 path = "DCO"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
