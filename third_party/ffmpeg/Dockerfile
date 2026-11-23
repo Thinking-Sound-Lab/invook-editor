@@ -27,8 +27,14 @@ RUN test -n "$FFMPEG_URL" && test -n "$FFMPEG_SHA256" \
 
 LABEL org.opencontainers.image.licenses="${LICENSE_LABEL}"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential ca-certificates curl nasm pkg-config tar xz-utils \
+# zlib is what turns on the built-in PNG decoder. Frame input is image2pipe PNG.
+# A short acquire timeout keeps a stalled mirror from sitting on an idle connection.
+RUN apt-get update \
+    -o Acquire::Retries=5 \
+    -o Acquire::http::Timeout=20 \
+    -o Acquire::https::Timeout=20 \
+  && apt-get install -y --no-install-recommends \
+    build-essential ca-certificates curl nasm pkg-config tar xz-utils zlib1g-dev \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -68,6 +74,10 @@ RUN curl -fsSL -A invook-ffmpeg-build "$FFMPEG_URL" -o ffmpeg.tar.xz \
        --disable-shared --enable-static \
        --disable-debug --disable-doc --disable-ffplay \
        --enable-libvpx $extra \
+  && grep -q '#define CONFIG_PNG_DECODER 1' config_components.h \
+  && if [ "$INVOOK_FFMPEG_LGPL_ONLY" != "1" ]; then \
+       grep -q '#define CONFIG_LIBX264_ENCODER 1' config_components.h; \
+     fi \
   && make -j"$(nproc)" && make install \
   && mkdir -p /usr/local/share/licenses/ffmpeg \
   && cp COPYING.GPLv2 COPYING.LGPLv2.1 LICENSE.md /usr/local/share/licenses/ffmpeg/ \

@@ -28,8 +28,13 @@ RUN pnpm --filter @invook/function-render... build
 FROM node:22-bookworm-slim
 LABEL org.opencontainers.image.licenses="Apache-2.0 AND GPL-2.0-or-later"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl unzip \
+# A short acquire timeout keeps a stalled mirror from sitting on an idle connection.
+RUN apt-get update \
+    -o Acquire::Retries=5 \
+    -o Acquire::http::Timeout=20 \
+    -o Acquire::https::Timeout=20 \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates curl unzip zlib1g \
     libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
     libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
     libasound2 libpango-1.0-0 libcairo2 libxshmfence1 fonts-liberation \
