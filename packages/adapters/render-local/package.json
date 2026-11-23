@@ -29,6 +29,9 @@
     "@invook/ports": "workspace:*"
   },
   "devDependencies": {
+    "@invook/schema": "workspace:*",
+    "@invook/testing": "workspace:*",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

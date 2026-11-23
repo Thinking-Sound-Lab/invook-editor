@@ -11,3 +11,6 @@ import { packageId as contractPackageId } from "@invook/contract";
 
 export const packageId = "@invook/sdk" as const;
 export const dependsOn = [contractPackageId] as const;
+
+export { InvookClient } from "./client.js";
+export type { ClientOptions } from "./client.js";

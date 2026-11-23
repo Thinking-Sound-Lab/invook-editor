@@ -4,6 +4,6 @@
 
 import { run } from "./main.js";
 
-const result = run(process.argv.slice(2));
+const result = await run(process.argv.slice(2));
 process.stdout.write(result.stdout);
 process.exitCode = result.exitCode;

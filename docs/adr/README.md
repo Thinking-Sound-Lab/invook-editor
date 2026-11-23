@@ -35,3 +35,6 @@ A later change to a port, the project document schema, the scene authoring API, 
 | [0022-cdk-default-vpc](0022-cdk-default-vpc.md)                                     | Deploy with CDK into the default VPC and create no networking           |
 | [0023-marketing-site-nextjs](0023-marketing-site-nextjs.md)                         | Build the marketing site with Next.js static export                     |
 | [0024-project-is-open-source](0024-project-is-open-source.md)                       | The whole project is open source                                        |
+| [0025-project-document-schema](0025-project-document-schema.md)                     | Project document schema version 1                                       |
+| [0026-ports-and-local-adapters](0026-ports-and-local-adapters.md)                   | Ports ship with a local adapter and a fake                              |
+| [0027-public-tool-contract](0027-public-tool-contract.md)                           | One registry for MCP, REST and the CLI                                  |

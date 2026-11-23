@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 Invook is an open-source, web-based AI video creation platform. A person connects an AI agent through MCP or the CLI. The agent edits a project, the person watches it in a live preview, and the final video renders in the cloud on that person's own AWS account.
 
-This repository is the scaffold: the monorepo, the layer rules, and the open-source process. The engine, the API, and the dashboard are not built yet. Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
+The platform core runs locally: a project document, a REST and MCP API, and the `invook` CLI. The dashboard and the cloud render are still later milestones. Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
 
 The design document is [docs/design/platform-plan.md](docs/design/platform-plan.md). Architecture is sections 3 and 13. The roadmap is section 16. Decisions that change the design are recorded in [docs/adr/](docs/adr/).
 
@@ -33,7 +33,30 @@ pnpm licence
 
 `pnpm licence` needs the [REUSE tool](https://reuse.software/) (`pip install reuse`).
 
-There is nothing to deploy yet. Deployment is described in section 12 of the design document and lands with the cloud-render milestone. Do not add AWS, Supabase, or Temporal credentials to the repository.
+## Local platform loop
+
+No cloud account is required. The API process keeps projects, files and jobs in memory and paints schematic PNG frames.
+
+```sh
+pnpm install
+pnpm build
+INVOOK_DEV=1 pnpm --filter @invook/api start
+```
+
+In another shell, mint a local key and build a project:
+
+```sh
+curl -s -X POST http://127.0.0.1:3000/v1/dev/keys
+# set INVOOK_API_KEY from the token field, then:
+pnpm --filter @invook/cli exec invook whoami
+pnpm --filter @invook/cli exec invook project create --name "Demo"
+```
+
+`POST /mcp` speaks MCP with the same bearer token. `INVOOK_DEV` is what exposes `POST /v1/dev/keys`. Leave it unset for anything that is not a local machine.
+
+Postgres (`DATABASE_URL` and `supabase/`), S3 or MinIO (`INVOOK_BUCKET`, optional `S3_ENDPOINT`), Supabase JWT verification, and Temporal (`temporal server start-dev`, then `TEMPORAL_ADDRESS`) are wired behind the same ports. `pnpm setup:auth`, `pnpm setup:temporal`, and `pnpm secrets:set` print what those paths need and do not call the network. A builtin render is a poster PNG labelled `engine: "builtin"`, not an MP4. The Docker renderer runs only when `INVOOK_RENDER_BACKEND=docker` and `INVOOK_RENDER_COMMAND` are set.
+
+Do not add AWS, Supabase, or Temporal credentials to the repository.
 
 ## Repository map
 

@@ -81,7 +81,7 @@ ESLint 10 depends on minimatch 11, which is BlueOak-1.0.0, along with `@isaacs/n
 
 ## Secrets
 
-Do not commit credentials, `.env` files, or cloud account identifiers that are secret. `pnpm setup:auth`, `pnpm setup:temporal`, and `pnpm secrets:set` are reserved and refuse to run.
+Do not commit credentials, `.env` files, or cloud account identifiers that are secret. `pnpm setup:auth`, `pnpm setup:temporal`, and `pnpm secrets:set` print the environment they need and exit without calling a cloud API.
 
 ## Conduct
 

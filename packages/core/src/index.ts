@@ -1,16 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Scaffold marker for `@invook/core`. Not a public API.
- * Use cases and job steps. They receive ports as arguments and never choose an adapter.
- * Replace this module when the package is implemented. Keep the package name
- * and the dependency direction declared in package.json.
- */
+import { packageId as contractPackageId } from "@invook/contract";
+import { packageId as opsPackageId } from "@invook/ops";
 import { packageId as portsPackageId } from "@invook/ports";
 import { packageId as schemaPackageId } from "@invook/schema";
-import { packageId as opsPackageId } from "@invook/ops";
-import { packageId as contractPackageId } from "@invook/contract";
 
 export const packageId = "@invook/core" as const;
 export const dependsOn = [
@@ -19,3 +13,43 @@ export const dependsOn = [
   opsPackageId,
   contractPackageId,
 ] as const;
+
+export {
+  completeUpload,
+  createUpload,
+  getAsset,
+  importAsset,
+  listAssets,
+  ownedAsset,
+} from "./assets.js";
+export { compileOperations } from "./compile.js";
+export { callOperation } from "./dispatch.js";
+export { InvookError } from "./errors.js";
+export type { ErrorCode, LintFinding } from "./errors.js";
+export { runImport, runIngest, runJob, runRender } from "./jobs.js";
+export type { Platform } from "./platform.js";
+export { cancelRender, getRender, renderFrames, startRender, validateProject } from "./renders.js";
+export { lintSceneFile } from "./scene-check.js";
+export {
+  confirmPairing,
+  createProject,
+  editTimeline,
+  getProject,
+  hashApiKey,
+  issueDevKey,
+  listProjects,
+  listRevisions,
+  listSceneLibraries,
+  mintApiKey,
+  patchScene,
+  pollPairing,
+  previewLink,
+  principalFromApiKey,
+  readScene,
+  setSubtitles,
+  sha256Text,
+  startPairing,
+  undo,
+  whoami,
+  writeScene,
+} from "./services.js";
