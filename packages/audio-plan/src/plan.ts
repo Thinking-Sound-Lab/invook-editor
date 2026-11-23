@@ -126,7 +126,8 @@ export function gainAt(envelope: readonly GainPoint[], seconds: number): number 
 /**
  * ffmpeg audio graph for one mix of the whole timeline.
  * `atrim`, `atempo`, `afade`, `volume`, `adelay` and `amix` without normalisation.
- * Delay is in milliseconds. One millisecond is well inside a frame at 24 fps.
+ * On the pinned ffmpeg 8.1.3 build, a bare adelay number is milliseconds
+ * (`S` is samples, `s` is seconds). One millisecond is inside a frame at 24 fps.
  */
 export function ffmpegAudioGraph(plan: AudioPlan): { filter: string; output: string } | null {
   const sources = audibleSources(plan);
