@@ -7,4 +7,4 @@ export { installClock } from "./clock.js";
 export type { ClockController } from "./clock.js";
 export { escapeHtml, fillParams } from "./params.js";
 export { MAX_SCENE_FILE_BYTES, SceneError, createRuntime } from "./stage.js";
-export type { Runtime, RuntimeOptions, SceneBundle } from "./stage.js";
+export type { MediaHandle, Runtime, RuntimeOptions, SceneBundle } from "./stage.js";

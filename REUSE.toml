@@ -36,6 +36,7 @@ SPDX-License-Identifier = "Apache-2.0"
 [[annotations]]
 path = [
   ".changeset/engine-core.md",
+  ".changeset/media-in-the-engine.md",
   "third_party/ffmpeg/pins.json",
   "tests/golden/expected/*.png",
   "functions/render/sample/mark.png",

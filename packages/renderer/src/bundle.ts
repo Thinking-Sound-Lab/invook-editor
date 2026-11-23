@@ -14,6 +14,7 @@ export type RuntimeBundle = {
 };
 
 const pageEntry = fileURLToPath(new URL("../../runtime/src/page.ts", import.meta.url));
+const previewEntry = fileURLToPath(new URL("../../player/src/preview-page.ts", import.meta.url));
 const sceneKitEntry = fileURLToPath(new URL("../../scene-kit/src/index.ts", import.meta.url));
 const vendorEntries = {
   "vendor/animejs": fileURLToPath(
@@ -38,6 +39,7 @@ export async function bundleRuntime(): Promise<RuntimeBundle> {
   await build({
     entryPoints: {
       page: pageEntry,
+      preview: previewEntry,
       "scene-kit": sceneKitEntry,
       ...vendorEntries,
     },
@@ -45,6 +47,7 @@ export async function bundleRuntime(): Promise<RuntimeBundle> {
     format: "esm",
     platform: "browser",
     target: "es2022",
+    conditions: ["development", "browser", "import"],
     outdir: directory,
     splitting: false,
     legalComments: "none",

@@ -194,6 +194,10 @@ export type ResolvedAsset = {
   duration?: number;
   fps?: FrameRate;
   frameCount?: number;
+  /** True when the video or audio file has an audio stream. */
+  hasAudio?: boolean;
+  /** Soundtrack, when the picture URL is a silent proxy. */
+  audioUrl?: string;
 };
 
 export type AssetResolver = (assetId: string) => ResolvedAsset | undefined;

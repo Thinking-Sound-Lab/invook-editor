@@ -9,6 +9,6 @@ describe("@invook/player", () => {
     expect(packageId).toBe("@invook/player");
   });
   it("declares its dependency direction", () => {
-    expect([...dependsOn]).toEqual(["@invook/runtime"]);
+    expect([...dependsOn]).toEqual(["@invook/runtime", "@invook/audio-plan", "@invook/timeline"]);
   });
 });

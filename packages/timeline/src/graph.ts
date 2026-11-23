@@ -7,6 +7,7 @@ import type {
   SceneFile,
   SequenceEnd,
   ShapeKind,
+  SubtitleTrack,
   TextAlign,
   VisualTransition,
 } from "./document.js";
@@ -68,6 +69,7 @@ export type VideoLayer = LayerBase & {
   assetId: string;
   url: string;
   hasAlpha: boolean;
+  assetFps: FrameRate;
 };
 
 export type SequenceLayer = LayerBase & {
@@ -109,6 +111,7 @@ export type RenderGraph = {
   duration: number;
   layers: VisualLayer[];
   audio: AudioSource[];
+  subtitles: SubtitleTrack[];
   scenes: { id: string; files: SceneFile[] }[];
 };
 

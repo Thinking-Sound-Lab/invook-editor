@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { Button } from "@invook/ui";
+import { UploadPage } from "./upload-page";
 
 const queryClient = new QueryClient();
 
@@ -37,7 +38,20 @@ const indexRoute = createRoute({
   component: Home,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute]);
+const uploadRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/upload/$assetId",
+  validateSearch: (search: Record<string, unknown>) => ({
+    put: typeof search.put === "string" ? search.put : "",
+  }),
+  component: function UploadRoute() {
+    const { assetId } = uploadRoute.useParams();
+    const { put } = uploadRoute.useSearch();
+    return <UploadPage assetId={assetId} putUrl={put} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([indexRoute, uploadRoute]);
 
 const router = createRouter({ routeTree });
 

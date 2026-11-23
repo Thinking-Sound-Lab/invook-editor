@@ -26,7 +26,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@invook/runtime": "workspace:*"
+    "@invook/audio-plan": "workspace:*",
+    "@invook/runtime": "workspace:*",
+    "@invook/timeline": "workspace:*"
   },
   "devDependencies": {
     "typescript": "catalog:",

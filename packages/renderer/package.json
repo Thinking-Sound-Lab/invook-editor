@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@fontsource/inter": "5.3.0",
+    "@invook/audio-plan": "workspace:*",
     "@invook/runtime": "workspace:*",
     "@invook/timeline": "workspace:*",
     "esbuild": "0.28.2",

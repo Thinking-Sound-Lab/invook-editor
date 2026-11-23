@@ -10,6 +10,12 @@ export type FfmpegExec = {
   stderr: string;
 };
 
+export type FfmpegBinary = {
+  code: number;
+  stdout: Buffer;
+  stderr: string;
+};
+
 export type FfmpegRun = {
   stdin: Writable;
   done: Promise<FfmpegExec>;
@@ -20,6 +26,7 @@ export type FfmpegRun = {
 export type FfmpegRunner = {
   readonly path: string;
   exec(args: readonly string[]): Promise<FfmpegExec>;
+  execBinary(args: readonly string[]): Promise<FfmpegBinary>;
   run(args: readonly string[]): FfmpegRun;
 };
 
@@ -29,21 +36,14 @@ export function createProcessFfmpegRunner(
   return {
     path: binary,
     exec(args) {
-      return new Promise((resolve, reject) => {
-        const child = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"] });
-        const stdout: Buffer[] = [];
-        const stderr: Buffer[] = [];
-        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-        child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-        child.on("error", reject);
-        child.on("close", (code) => {
-          resolve({
-            code: code ?? 1,
-            stdout: Buffer.concat(stdout).toString("utf8"),
-            stderr: Buffer.concat(stderr).toString("utf8"),
-          });
-        });
-      });
+      return collect(binary, args, false).then((result) => ({
+        code: result.code,
+        stdout: result.stdout.toString("utf8"),
+        stderr: result.stderr,
+      }));
+    },
+    execBinary(args) {
+      return collect(binary, args, true);
     },
     run(args) {
       const child = spawn(binary, [...args], { stdio: ["pipe", "ignore", "pipe"] });
@@ -64,6 +64,29 @@ export function createProcessFfmpegRunner(
       };
     },
   };
+}
+
+function collect(
+  binary: string,
+  args: readonly string[],
+  binaryStdout: boolean,
+): Promise<FfmpegBinary> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      const body = Buffer.concat(stdout);
+      resolve({
+        code: code ?? 1,
+        stdout: binaryStdout ? body : Buffer.from(body.toString("utf8")),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+      });
+    });
+  });
 }
 
 export async function assertH264Encoder(runner: FfmpegRunner): Promise<void> {

@@ -10,6 +10,7 @@ import {
   type SceneContext,
   type SceneModuleDefinition,
 } from "@invook/scene-kit";
+import { cuesAtFrame } from "@invook/subtitles";
 import {
   frameToSeconds,
   framesPerSecond,
@@ -22,6 +23,7 @@ import {
   type VisualLayer,
 } from "@invook/timeline";
 import type { ClockController } from "./clock.js";
+import { mountMedia, type MediaMode, type MediaMount } from "./media.js";
 import { fillParams } from "./params.js";
 
 export const MAX_SCENE_FILE_BYTES = 256 * 1024;
@@ -47,8 +49,17 @@ export type SceneBundle = {
   loadModule?: () => Promise<{ default?: unknown } | undefined>;
 };
 
+export type MediaHandle = {
+  id: string;
+  element: HTMLVideoElement | null;
+  expectedTime(frame: number): number;
+  paint(): Promise<void>;
+};
+
 export type Runtime = {
-  seek(frame: number): Promise<void>;
+  seek(frame: number, options?: { holdMedia?: boolean }): Promise<void>;
+  /** Video elements the preview corrects. Render mode returns canvases and a null element. */
+  media(): MediaHandle[];
   dispose(): void;
   readonly frame: number;
 };
@@ -61,6 +72,9 @@ export type RuntimeOptions = {
   assets?: Record<string, string>;
   preRollFrames?: number;
   clock?: ClockController;
+  /** Render fetches exact frames. Preview plays proxy video elements. */
+  mode?: MediaMode;
+  frameUrl?: (clipId: string, frame: number) => string;
 };
 
 type Mounted = {
@@ -70,17 +84,13 @@ type Mounted = {
   context?: SceneContext;
   frames: ((time: number) => void | Promise<void>)[];
   random?: ReturnType<typeof createRandom>;
+  media?: MediaMount;
 };
 
 export function createRuntime(options: RuntimeOptions): Runtime {
-  const unsupported = options.graph.layers.find(
-    (layer) => layer.kind === "video" || layer.kind === "sequence",
-  );
-  if (unsupported) {
-    throw new Error(
-      `Clip ${unsupported.id} is a ${unsupported.kind} clip. Milestone 1 renders image, text, shape and scene clips.`,
-    );
-  }
+  const mode = options.mode ?? "render";
+  const frameUrl =
+    options.frameUrl ?? ((clipId, frame) => `/frames/${encodeURIComponent(clipId)}/${frame}`);
   for (const bundle of Object.values(options.scenes)) {
     assertSceneSize(bundle.html, "scene.html");
     assertSceneSize(bundle.css, "scene.css");
@@ -102,7 +112,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   root.style.overflow = "hidden";
   root.style.background = options.graph.background;
 
-  async function seek(frame: number): Promise<void> {
+  async function seek(frame: number, seekOptions?: { holdMedia?: boolean }): Promise<void> {
     if (disposed) throw new Error("The runtime has been disposed.");
     if (!Number.isInteger(frame) || frame < 0)
       throw new Error("seek(frame) expects a whole frame >= 0.");
@@ -142,7 +152,11 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       }
       if (entry.shadow)
         seekAnimations(entry.shadow, frameToSeconds(local, options.graph.fps) * 1000);
+      if (entry.media && active) {
+        await entry.media.paint(frame, seekOptions?.holdMedia === true);
+      }
     }
+    paintCaptions(document, root, options.graph, frame);
     for (const [id, entry] of mounted) {
       if (!needed.has(id)) {
         entry.element.remove();
@@ -163,11 +177,33 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     if (layer.kind === "text") mountText(element, layer);
     if (layer.kind === "shape") mountShape(element, layer);
     if (layer.kind === "scene") return mountScene(document, element, layer, options, assets, fps);
+    if (layer.kind === "video" || layer.kind === "sequence") {
+      return {
+        layer,
+        element,
+        frames: [],
+        media: mountMedia(document, element, layer, options.graph.fps, mode, frameUrl),
+      };
+    }
     return { layer, element, frames: [] };
   }
 
   return {
     seek,
+    media() {
+      const handles: MediaHandle[] = [];
+      for (const entry of mounted.values()) {
+        const media = entry.media;
+        if (!media) continue;
+        handles.push({
+          id: media.id,
+          element: media.video,
+          expectedTime: (frame: number) => media.expectedTime(frame),
+          paint: () => media.paint(current < 0 ? 0 : current, true),
+        });
+      }
+      return handles;
+    },
     dispose() {
       disposed = true;
       for (const entry of mounted.values()) entry.element.remove();
@@ -324,6 +360,48 @@ async function waitForAssets(document: Document, root: HTMLElement): Promise<voi
     }),
   );
   await document.fonts?.ready;
+}
+
+function paintCaptions(
+  document: Document,
+  root: HTMLElement,
+  graph: RenderGraph,
+  frame: number,
+): void {
+  const cues = cuesAtFrame(graph.subtitles, frame);
+  const existing = root.querySelector<HTMLElement>("[data-invook-captions]");
+  if (cues.length === 0) {
+    existing?.remove();
+    return;
+  }
+  const node = existing ?? document.createElement("div");
+  node.dataset["invookCaptions"] = "true";
+  node.style.position = "absolute";
+  node.style.left = "0";
+  node.style.width = "100%";
+  node.style.zIndex = "100000";
+  node.style.display = "flex";
+  node.style.flexDirection = "column";
+  node.style.alignItems = "center";
+  node.style.gap = "4px";
+  node.style.pointerEvents = "none";
+  const position = cues[0]?.style.position ?? "bottom";
+  node.style.top = position === "top" ? "8%" : position === "middle" ? "42%" : "";
+  node.style.bottom = position === "bottom" ? "8%" : "";
+  node.replaceChildren();
+  for (const cue of cues) {
+    const line = document.createElement("p");
+    line.textContent = cue.text;
+    line.style.margin = "0";
+    line.style.padding = "2px 8px";
+    line.style.color = cue.style.color;
+    line.style.background = cue.style.background;
+    line.style.fontFamily = `"${cue.style.fontFamily}", "Invook Inter", sans-serif`;
+    line.style.fontSize = `${cue.style.fontSize}px`;
+    line.style.lineHeight = "1.2";
+    node.append(line);
+  }
+  if (!existing) root.append(node);
 }
 
 function assertSceneSize(content: string, label: string): void {

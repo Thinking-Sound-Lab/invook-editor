@@ -45,6 +45,25 @@ export async function runIngest(platform: Platform, assetId: string): Promise<vo
     if (probed.error) {
       throw new Error(probed.error);
     }
+    let proxyKey = asset.proxyKey;
+    for (const artifact of probed.artifacts ?? []) {
+      if (artifact.role === "proxy") {
+        proxyKey = `assets/${asset.projectId}/${asset.id}/proxy.mp4`;
+        await platform.blobs.put(proxyKey, artifact.bytes, artifact.contentType);
+      } else if (artifact.role === "audio") {
+        await platform.blobs.put(
+          `assets/${asset.projectId}/${asset.id}/audio.m4a`,
+          artifact.bytes,
+          artifact.contentType,
+        );
+      } else {
+        await platform.blobs.put(
+          `assets/${asset.projectId}/${asset.id}/frames/${artifact.name}`,
+          artifact.bytes,
+          artifact.contentType,
+        );
+      }
+    }
     if (probed.frameCount !== null && probed.frameCount > MAX_SEQUENCE_FRAMES) {
       throw new Error(`An image sequence is limited to ${MAX_SEQUENCE_FRAMES} frames`);
     }
@@ -61,6 +80,7 @@ export async function runIngest(platform: Platform, assetId: string): Promise<vo
       hasAlpha: probed.hasAlpha,
       fps,
       frameCount: probed.frameCount,
+      proxyKey,
       error: null,
       updatedAt: platform.now(),
     });

@@ -10,8 +10,9 @@ describe("@invook/function-render", () => {
     expect([...dependsOn]).toEqual(["@invook/renderer"]);
   });
 
-  it("leaves audio, chunk and assemble to later milestones", async () => {
+  it("mixes audio when a document is supplied and still defers chunked assemble", async () => {
     await expect(handler({ kind: "audio" })).rejects.toBeInstanceOf(RenderFunctionError);
+    await expect(handler({ kind: "audio" })).rejects.toThrow(/outputPath/);
     await expect(handler({ kind: "chunk" })).rejects.toThrow(/Milestone 5/);
     await expect(handler({ kind: "assemble" })).rejects.toThrow(/Milestone 5/);
     await expect(handler(undefined, undefined)).rejects.toThrow(/kind/);

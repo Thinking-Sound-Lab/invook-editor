@@ -1,15 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, CDPSession, Page } from "puppeteer-core";
 import { framesPerSecond } from "@invook/timeline";
 import { ensureChrome } from "./browser/chrome.js";
 import { createFrameClock, advanceFrameClock, type FrameClock } from "./browser/frame-clock.js";
-import { type CaptureKind, launchChrome, openCapturePage } from "./browser/launch.js";
+import {
+  type CaptureKind,
+  launchChrome,
+  launchPreviewChrome,
+  openCapturePage,
+} from "./browser/launch.js";
 import { bundleRuntime } from "./bundle.js";
-import { type LocalAsset, type RenderSource, prepareComposition } from "./compose.js";
+import { type LocalAsset, type RenderSource, prepareComposition, previewHtml } from "./compose.js";
+import { mixGraphAudio, muxAudio } from "./audio/mix.js";
 import { encodePngFrames, assertEvenFrameSize } from "./ffmpeg/encode.js";
 import {
   assertH264Encoder,
@@ -17,7 +23,8 @@ import {
   ffmpegVersion,
   type FfmpegRunner,
 } from "./ffmpeg/runner.js";
-import { startLoopback } from "./server/loopback.js";
+import { createFrameServer } from "./frames/source.js";
+import { startLoopback, type ServedFile } from "./server/loopback.js";
 
 export type RenderMetadata = {
   runtimeHash: string;
@@ -205,35 +212,97 @@ export async function renderVideo(
   await assertH264Encoder(runner);
   // Every frame of this file uses the same capture path. A screenshot check is a
   // separate browser, launched without begin-frame flags.
-  return usingPage(options, capture, async ({ page, session, graph, notes, metadata, clock }) => {
-    assertEvenFrameSize(graph.width, graph.height);
-    if (graph.duration <= 0) throw new Error("The project has no frames.");
-    const fps = framesPerSecond(graph.fps);
-    const gop = Math.max(1, Math.round(fps));
-    let captureMs = 0;
-    const encodeStarted = Date.now();
-    async function* frames(): AsyncGenerator<Buffer> {
-      for (let frame = 0; frame < graph.duration; frame += 1) {
-        const started = Date.now();
-        await seekTo(page, frame, options.frameTimeoutMs ?? 10_000);
-        const png = await captureFrame(session, page, capture, frame, graph.fps, clock);
-        captureMs += Date.now() - started;
-        yield png;
+  return usingPage(
+    { ...options, ffmpeg: runner },
+    capture,
+    async ({ page, session, graph, notes, metadata, clock, files }) => {
+      assertEvenFrameSize(graph.width, graph.height);
+      if (graph.duration <= 0) throw new Error("The project has no frames.");
+      const fps = framesPerSecond(graph.fps);
+      const gop = Math.max(1, Math.round(fps));
+      let captureMs = 0;
+      const encodeStarted = Date.now();
+      const audible = graph.audio.some((source) => !source.muted && source.volume > 0);
+      const picturePath = audible ? `${options.outputPath}.video.mp4` : options.outputPath;
+      async function* frames(): AsyncGenerator<Buffer> {
+        for (let frame = 0; frame < graph.duration; frame += 1) {
+          const started = Date.now();
+          await seekTo(page, frame, options.frameTimeoutMs ?? 10_000);
+          const png = await captureFrame(session, page, capture, frame, graph.fps, clock);
+          captureMs += Date.now() - started;
+          yield png;
+        }
       }
+      await encodePngFrames(runner, frames(), { fps, gop, outputPath: picturePath });
+      if (audible) {
+        const audioPath = `${options.outputPath}.audio.m4a`;
+        const mixed = await mixGraphAudio(runner, graph, files, audioPath);
+        if (!mixed) throw new Error("The timeline listed audio but the mix was empty.");
+        await muxAudio(runner, picturePath, audioPath, options.outputPath);
+        await rm(picturePath, { force: true });
+        await rm(audioPath, { force: true });
+      }
+      const encodeMs = Date.now() - encodeStarted - captureMs;
+      const version = await ffmpegVersion(runner);
+      return {
+        outputPath: options.outputPath,
+        frameCount: graph.duration,
+        captureMs,
+        encodeMs: Math.max(0, encodeMs),
+        framesPerSecond: graph.duration / (captureMs / 1000),
+        metadata: { ...metadata, ffmpegVersion: version },
+        notes,
+      };
+    },
+  );
+}
+
+export async function withPreview<T>(
+  options: RenderOptions,
+  use: (session: {
+    page: Page;
+    graph: Awaited<ReturnType<typeof prepareComposition>>["graph"];
+  }) => Promise<T>,
+): Promise<T> {
+  const executablePath = options.chromePath
+    ? await ensureChrome(options.chromePath)
+    : await ensureChrome();
+  const bundled = await bundleRuntime();
+  const loopback = await startLoopback();
+  let browser: Browser | undefined;
+  try {
+    const scale = outputScale(options.document.settings.width, options.outputWidth);
+    const prepared = await prepareComposition(options, loopback.origin, loopback.files, scale);
+    loopback.html = previewHtml(prepared.payload, prepared.graph, scale);
+    await publishBundle(bundled.directory, loopback.files);
+    browser = await launchPreviewChrome(executablePath);
+    const opened = await openCapturePage(browser, {
+      kind: "screenshot",
+      width: Math.max(1, Math.round(prepared.graph.width * scale)),
+      height: Math.max(1, Math.round(prepared.graph.height * scale)),
+      url: `${loopback.origin}/`,
+      port: loopback.port,
+    });
+    const errors: string[] = [];
+    opened.page.on("pageerror", (error) => {
+      errors.push(error instanceof Error ? error.message : String(error));
+    });
+    try {
+      await opened.page.waitForFunction("window.__invook && window.__invook.ready === true", {
+        timeout: 15_000,
+      });
+    } catch (error) {
+      const detail = errors.length > 0 ? ` ${errors.join("; ")}` : "";
+      throw new Error(
+        `The preview did not start.${detail}`,
+        error instanceof Error ? { cause: error } : undefined,
+      );
     }
-    await encodePngFrames(runner, frames(), { fps, gop, outputPath: options.outputPath });
-    const encodeMs = Date.now() - encodeStarted - captureMs;
-    const version = await ffmpegVersion(runner);
-    return {
-      outputPath: options.outputPath,
-      frameCount: graph.duration,
-      captureMs,
-      encodeMs: Math.max(0, encodeMs),
-      framesPerSecond: graph.duration / (captureMs / 1000),
-      metadata: { ...metadata, ffmpegVersion: version },
-      notes,
-    };
-  });
+    return await use({ page: opened.page, graph: prepared.graph });
+  } finally {
+    await browser?.close();
+    await loopback.close();
+  }
 }
 
 async function usingPage<T>(
@@ -246,17 +315,29 @@ async function usingPage<T>(
     notes: string[];
     metadata: RenderMetadata;
     clock: FrameClock;
+    runner: FfmpegRunner;
+    files: Map<string, ServedFile>;
   }) => Promise<T>,
 ): Promise<T> {
   const executablePath = options.chromePath
     ? await ensureChrome(options.chromePath)
     : await ensureChrome();
+  const runner =
+    options.ffmpeg ??
+    (options.ffmpegPath
+      ? createProcessFfmpegRunner(options.ffmpegPath)
+      : createProcessFfmpegRunner());
   const bundled = await bundleRuntime();
   const loopback = await startLoopback();
   let browser: Browser | undefined;
   try {
     const scale = outputScale(options.document.settings.width, options.outputWidth);
     const prepared = await prepareComposition(options, loopback.origin, loopback.files, scale);
+    loopback.resolveFrame = createFrameServer({
+      graph: prepared.graph,
+      assets: options.assets,
+      ffmpeg: runner,
+    });
     loopback.html = prepared.html;
     await publishBundle(bundled.directory, loopback.files);
     browser = await launchChrome(executablePath, capture);
@@ -294,6 +375,8 @@ async function usingPage<T>(
       notes: prepared.notes,
       metadata,
       clock: createFrameClock(),
+      runner,
+      files: loopback.files,
     });
   } finally {
     await browser?.close();
@@ -307,6 +390,7 @@ async function publishBundle(
 ): Promise<void> {
   const names = [
     "page.js",
+    "preview.js",
     "scene-kit.js",
     "vendor/animejs.js",
     "vendor/motion.js",

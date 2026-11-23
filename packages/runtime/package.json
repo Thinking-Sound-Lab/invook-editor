@@ -26,8 +26,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@invook/timeline": "workspace:*",
-    "@invook/scene-kit": "workspace:*"
+    "@invook/scene-kit": "workspace:*",
+    "@invook/subtitles": "workspace:*",
+    "@invook/timeline": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",
