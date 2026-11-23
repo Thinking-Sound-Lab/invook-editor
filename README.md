@@ -29,9 +29,10 @@ pnpm lint
 pnpm test
 pnpm architecture
 pnpm licence
+pnpm licences
 ```
 
-`pnpm licence` needs the [REUSE tool](https://reuse.software/) (`pip install reuse`).
+`pnpm licence` needs the [REUSE tool](https://reuse.software/) (`pip install reuse`). `pnpm licences` checks dependency licences in the lockfile and needs no extra tool.
 
 There is nothing to deploy yet. Deployment is described in section 12 of the design document and lands with the cloud-render milestone. Do not add AWS, Supabase, or Temporal credentials to the repository.
 
@@ -55,26 +56,26 @@ The layout matches section 14.1 of the design document.
 
 ## Project documents
 
-| File                                                                 | Purpose                                                   |
-| -------------------------------------------------------------------- | --------------------------------------------------------- |
-| [LICENSE](LICENSE)                                                   | Apache-2.0, the text GitHub and package registries read   |
-| [LICENSES/](LICENSES/)                                               | Licence texts for REUSE, including Apache-2.0             |
-| [NOTICE](NOTICE)                                                     | Copyright line and third-party programme notices          |
-| [CONTRIBUTING.md](CONTRIBUTING.md)                                   | Setup, reviews, sign-off, and engineering rules           |
-| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)                             | Contributor Covenant 3.0                                  |
-| [SECURITY.md](SECURITY.md)                                           | How to report a vulnerability                             |
-| [GOVERNANCE.md](GOVERNANCE.md)                                       | How decisions are made                                    |
-| [MAINTAINERS.md](MAINTAINERS.md)                                     | Who holds which role                                      |
-| [.github/CODEOWNERS](.github/CODEOWNERS)                             | Review ownership, filled in when a maintainer team exists |
-| [SUPPORT.md](SUPPORT.md)                                             | Where to ask questions                                    |
-| [CHANGELOG.md](CHANGELOG.md)                                         | Keep a Changelog history                                  |
-| [TRADEMARKS.md](TRADEMARKS.md)                                       | How the Invook name may be used                           |
-| [REUSE.toml](REUSE.toml)                                             | Licence data for files that cannot carry a header         |
-| [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)                   | Bug, rendering, feature, and documentation forms          |
-| [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) | What a pull request explains                              |
-| [.github/dependabot.yml](.github/dependabot.yml)                     | Weekly dependency updates                                 |
-| [docs/adr/](docs/adr/)                                               | Architecture decision records                             |
-| [DCO](DCO)                                                           | Developer Certificate of Origin 1.1                       |
+| File                                                                 | Purpose                                                 |
+| -------------------------------------------------------------------- | ------------------------------------------------------- |
+| [LICENSE](LICENSE)                                                   | Apache-2.0, the text GitHub and package registries read |
+| [LICENSES/](LICENSES/)                                               | Licence texts for REUSE, including Apache-2.0           |
+| [NOTICE](NOTICE)                                                     | Copyright line and third-party programme notices        |
+| [CONTRIBUTING.md](CONTRIBUTING.md)                                   | Setup, reviews, sign-off, and engineering rules         |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)                             | Contributor Covenant 3.0                                |
+| [SECURITY.md](SECURITY.md)                                           | How to report a vulnerability                           |
+| [GOVERNANCE.md](GOVERNANCE.md)                                       | How decisions are made                                  |
+| [MAINTAINERS.md](MAINTAINERS.md)                                     | Who holds which role                                    |
+| [.github/CODEOWNERS](.github/CODEOWNERS)                             | Review ownership                                        |
+| [SUPPORT.md](SUPPORT.md)                                             | Where to ask questions                                  |
+| [CHANGELOG.md](CHANGELOG.md)                                         | Keep a Changelog history                                |
+| [TRADEMARKS.md](TRADEMARKS.md)                                       | How the Invook name may be used                         |
+| [REUSE.toml](REUSE.toml)                                             | Licence data for files that cannot carry a header       |
+| [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)                   | Bug, rendering, feature, and documentation forms        |
+| [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) | What a pull request explains                            |
+| [.github/dependabot.yml](.github/dependabot.yml)                     | Weekly dependency updates                               |
+| [docs/adr/](docs/adr/)                                               | Architecture decision records                           |
+| [DCO](DCO)                                                           | Developer Certificate of Origin 1.1                     |
 
 ## Help
 

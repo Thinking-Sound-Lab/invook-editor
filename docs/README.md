@@ -9,7 +9,7 @@ The design document is [design/platform-plan.md](design/platform-plan.md), copie
 
 - **Architecture** — how the product is put together, and how the code is layered: sections 3 and 13.
 - **Roadmap** — milestones and their exit tests: section 16.
-- **Decisions** — the accepted records in [adr/](adr/). An ADR wins if it disagrees with the snapshot.
+- **Decisions** — the accepted records in [adr/](adr/). An ADR wins if it disagrees with the snapshot. CodeQL and dependency review are deferred until the repository is public or Code security is enabled. Until then, `pnpm licences` enforces the dependency licence allowlist ([ADR 0025](adr/0025-defer-codeql-and-dependency-review.md)).
 
 Contributor setup, the dependency rules, and the sign-off requirement are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 

@@ -21,6 +21,7 @@
     "test": "vitest run",
     "architecture": "node scripts/check-architecture.mjs",
     "licence": "node scripts/check-licence.mjs",
+    "licences": "node scripts/check-dependency-licences.mjs",
     "dco": "node scripts/check-dco.mjs",
     "setup:auth": "node scripts/setup-auth.mjs",
     "setup:temporal": "node scripts/setup-temporal.mjs",

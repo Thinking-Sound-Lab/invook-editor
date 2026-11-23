@@ -15,6 +15,7 @@ export default defineConfig({
       "functions/**/*.test.ts",
       "infra/**/*.test.ts",
       "tests/**/*.test.ts",
+      "scripts/**/*.test.mjs",
     ],
     exclude: ["**/dist/**", "**/fixtures/**", "**/node_modules/**", "**/.next/**"],
     passWithNoTests: false,

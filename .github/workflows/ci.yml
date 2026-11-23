@@ -74,6 +74,9 @@ jobs:
       - name: Licence
         run: pnpm licence
 
+      - name: Dependency licences
+        run: pnpm licences
+
       - name: DCO
         if: github.event_name == 'pull_request'
         env:

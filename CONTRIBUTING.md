@@ -18,9 +18,10 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm architecture
+pnpm licences
 ```
 
-The licence check is `pnpm licence` after `pip install reuse==6.3.0`. It wraps `reuse lint` and ignores files Git already ignores, because reuse 6.3.0 still scans nested ignored directories such as `dist/` after a build. Before you open a pull request, run the same commands CI runs. See [.github/workflows/ci.yml](.github/workflows/ci.yml).
+`pnpm licence`, after `pip install reuse==6.3.0`, checks file headers. It wraps `reuse lint` and ignores files Git already ignores, because reuse 6.3.0 still scans nested ignored directories such as `dist/` after a build. `pnpm licences` checks every dependency in the lockfile against the allowlist below. It does not use a GitHub feature. Before you open a pull request, run the same commands CI runs. See [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ## Pull requests
 
@@ -75,9 +76,9 @@ Every source file starts with:
 
 Code, scenes, and examples are Apache-2.0. Documentation is CC-BY-4.0. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) is CC-BY-SA-4.0 because it is adapted from Contributor Covenant 3.0. Files that cannot hold a comment are listed in [REUSE.toml](REUSE.toml). `pnpm licence` must pass.
 
-A new dependency is allowed only under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0, Unlicense, MPL-2.0 used unmodified, OFL-1.1 for fonts, or CC-BY-4.0 for documentation and data. GPL, AGPL, LGPL, SSPL, the Business Source License, source-available licences, and packages with no licence are not linked into Invook. GSAP is out. GPL ffmpeg is allowed only as the separate program in `third_party/ffmpeg`. Do not add `ffmpeg-static` or any other bundled ffmpeg.
+A new dependency is allowed only under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0, Unlicense, MPL-2.0 used unmodified, OFL-1.1 for fonts, CC-BY-4.0 for documentation and data, or BlueOak-1.0.0. GPL, AGPL, LGPL, SSPL, the Business Source License, source-available licences, and packages with no licence are not linked into Invook. GSAP is out. GPL ffmpeg is allowed only as the separate program in `third_party/ffmpeg`. Do not add `ffmpeg-static` or any other bundled ffmpeg.
 
-ESLint 10 depends on minimatch 11, which is BlueOak-1.0.0, along with `@isaacs/nonrecursive-glob-match` and `graceful-fs`. That permissive licence is included in the dependency-review allowlist because the lint stack cannot be installed without it. Next.js lists `sharp` as an optional dependency. Invook removes it in `pnpm-workspace.yaml` so the LGPL libvips binary is not installed. Do not use `next/image` until that choice is revisited in an ADR.
+`pnpm licences` fails when a dependency's licence is not on that list. An `OR` expression passes when one side is allowed. ESLint 10 depends on minimatch 11, `@isaacs/nonrecursive-glob-match`, and `graceful-fs`, which use BlueOak-1.0.0, so that permissive licence is on the list. GitHub dependency review, which would also check known vulnerabilities, stays deferred ([ADR 0025](docs/adr/0025-defer-codeql-and-dependency-review.md)). Next.js lists `sharp` as an optional dependency. Invook removes it in `pnpm-workspace.yaml` so the LGPL libvips binary is not installed. Do not use `next/image` until that choice is revisited in an ADR.
 
 ## Secrets
 
