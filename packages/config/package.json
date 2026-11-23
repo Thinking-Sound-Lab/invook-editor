@@ -1,0 +1,26 @@
+{
+  "name": "@invook/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared TypeScript, lint and dependency rules.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./eslint.config.mjs": "./eslint.config.mjs",
+    "./dependency-cruiser.cjs": "./dependency-cruiser.cjs"
+  },
+  "files": [
+    "tsconfig.base.json",
+    "eslint.config.mjs",
+    "dependency-cruiser.cjs",
+    "dependency-cruiser.fixtures.cjs",
+    "dependency-rules.cjs"
+  ],
+  "devDependencies": {
+    "vitest": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

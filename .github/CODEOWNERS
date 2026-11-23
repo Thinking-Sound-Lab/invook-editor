@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# Maintainer reviews are described in MAINTAINERS.md.
+# Add a GitHub team here once one exists. An unknown owner makes this file fail,
+# so the paths stay commented until then.
+#
+# * @Thinking-Sound-Lab/maintainers
+# /packages/schema/ @Thinking-Sound-Lab/maintainers
+# /packages/ops/ @Thinking-Sound-Lab/maintainers
+# /packages/ports/ @Thinking-Sound-Lab/maintainers
+# /packages/core/ @Thinking-Sound-Lab/maintainers
+# /packages/adapters/ @Thinking-Sound-Lab/maintainers
+# /packages/runtime/ @Thinking-Sound-Lab/maintainers
+# /packages/renderer/ @Thinking-Sound-Lab/maintainers
+# /.github/ @Thinking-Sound-Lab/maintainers
+# /infra/ @Thinking-Sound-Lab/maintainers

@@ -1,0 +1,35 @@
+{
+  "name": "@invook/contract",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Operation registry that generates MCP, REST and CLI.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.typecheck.json --pretty false"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@invook/schema": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

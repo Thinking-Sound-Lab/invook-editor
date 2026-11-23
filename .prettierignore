@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+dist
+node_modules
+.turbo
+.next
+out
+coverage
+pnpm-lock.yaml
+LICENSE
+LICENSES
+DCO
+CODE_OF_CONDUCT.md
+docs/design/platform-plan.md
+apps/site/next-env.d.ts

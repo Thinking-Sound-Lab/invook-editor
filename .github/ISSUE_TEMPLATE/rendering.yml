@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Rendering bug
+description: Preview and render disagree, or a frame is wrong.
+title: "Render: "
+labels: ["rendering"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+    validations:
+      required: true
+  - type: textarea
+    id: project
+    attributes:
+      label: Project export
+      description: Paste a project export, or attach one. Remove anything you do not want published.
+    validations:
+      required: true
+  - type: input
+    id: frame
+    attributes:
+      label: Frame number
+      description: The frame where the problem is visible.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it shows
+      options:
+        - Preview only
+        - Render only
+        - Preview and render disagree
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected frame
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual frame
+    validations:
+      required: true
