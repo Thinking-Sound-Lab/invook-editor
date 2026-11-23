@@ -25,11 +25,15 @@ export interface ChunkRequest {
   readonly index: number;
   readonly frameStart: number;
   readonly frameEnd: number;
+  readonly document?: ProjectDocument;
+  readonly width?: number;
+  readonly scenes?: readonly { readonly id: string; readonly files: readonly SceneFileContent[] }[];
 }
 
 export interface ChunkResult {
   readonly key: string;
   readonly byteLength: number;
+  readonly bytes?: Uint8Array;
 }
 
 export interface AudioRequest {

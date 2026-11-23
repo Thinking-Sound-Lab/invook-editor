@@ -6,7 +6,11 @@ import { inspectMedia } from "@invook/function-ingest";
 import { createLocalMedia } from "@invook/media-local";
 import { runJob, type Platform } from "@invook/core";
 import { createPostgresGateway } from "@invook/db-postgres";
-import { createDockerRenderBackend, createSchematicStandInBackend } from "@invook/render-local";
+import {
+  createChromiumRenderBackend,
+  createDockerRenderBackend,
+  createSchematicStandInBackend,
+} from "@invook/render-local";
 import { createBlobStore, createS3ObjectClient } from "@invook/storage-s3";
 import { spawn } from "node:child_process";
 import { main } from "./index.js";
@@ -37,13 +41,16 @@ export async function startFromEnv(): Promise<void> {
         : {}),
     }),
   );
+  const renderBackend = process.env.INVOOK_RENDER_BACKEND;
   const render =
-    process.env.INVOOK_RENDER_BACKEND === "docker"
+    renderBackend === "docker"
       ? createDockerRenderBackend({
           command: process.env.INVOOK_RENDER_COMMAND ?? "invook-render",
           spawn: spawnCommand,
         })
-      : createSchematicStandInBackend();
+      : renderBackend === "schematic-stand-in"
+        ? createSchematicStandInBackend()
+        : createChromiumRenderBackend();
   const platform: Platform = {
     ...gateway.forActor({ kind: "system" }),
     blobs,
@@ -70,7 +77,12 @@ export async function startFromEnv(): Promise<void> {
     now: () => new Date().toISOString(),
     newId: (prefix) => `${prefix}_${crypto.randomUUID()}`,
     appOrigin: process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000",
-    renderEngine: process.env.INVOOK_RENDER_BACKEND === "docker" ? "docker" : "schematic-stand-in",
+    renderEngine:
+      renderBackend === "docker"
+        ? "docker"
+        : renderBackend === "schematic-stand-in"
+          ? "schematic-stand-in"
+          : "chromium",
     async describeUpload() {
       throw new Error("The worker does not sign uploads");
     },

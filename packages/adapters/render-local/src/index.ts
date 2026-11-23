@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import type { RenderBackend, StillRequest } from "@invook/ports";
 import { packageId as portsPackageId } from "@invook/ports";
+import { renderDocumentStill, renderFrameRange } from "@invook/renderer";
 import { encodeRgbPng } from "./png.js";
 
 export const packageId = "@invook/render-local" as const;
@@ -19,10 +20,10 @@ export interface SpawnedProcess {
 }
 
 /**
- * Schematic stand-in. The colour depends on the frame and the scene text, so a
- * test can see that a patch changed the picture. It does not draw scene HTML
- * and it does not start Chromium. Milestone 1's renderer replaces this behind
- * the same RenderBackend port. See ADR 0029.
+ * Schematic stand-in, kept as a named test double behind RenderBackend.
+ * The colour depends on the frame and the scene text. It does not draw HTML
+ * and it does not start Chromium. Local development uses
+ * {@link createChromiumRenderBackend}. See ADR 0029.
  */
 export function createSchematicStandInBackend(): RenderBackend {
   return {
@@ -54,6 +55,59 @@ export function createSchematicStandInBackend(): RenderBackend {
       return {
         key: `renders/${input.renderId}/poster.png`,
         contentType: "image/png",
+        byteLength: input.chunkKeys.length,
+      };
+    },
+  };
+}
+
+/**
+ * Real frames from `@invook/renderer` through the pinned chrome-headless-shell.
+ * `renderStill` calls `renderDocumentStill`. A chunk calls `renderFrameRange`
+ * for the half-open range `planRender` produced.
+ */
+export function createChromiumRenderBackend(): RenderBackend {
+  return {
+    async renderStill(input) {
+      const still = await renderDocumentStill({
+        document: input.document as Parameters<typeof renderDocumentStill>[0]["document"],
+        frame: input.frame,
+        width: input.width,
+        scenes: input.scenes,
+      });
+      return { contentType: "image/png", bytes: still.bytes };
+    },
+    async renderChunk(input) {
+      if (!input.document || !input.scenes || !input.width) {
+        throw new Error("A Chromium chunk needs the project document, its scenes and a width.");
+      }
+      const captured = await renderFrameRange({
+        document: input.document as Parameters<typeof renderFrameRange>[0]["document"],
+        assets: {},
+        scenes: Object.fromEntries(
+          input.scenes.map((scene) => [
+            scene.id,
+            Object.fromEntries(scene.files.map((file) => [file.path, file.content])),
+          ]),
+        ),
+        frameStart: input.frameStart,
+        frameEnd: input.frameEnd,
+        outputWidth: input.width,
+      });
+      const bytes = captured.pngs[0] ?? new Uint8Array();
+      return {
+        key: `renders/${input.renderId}/chunks/${input.index}.png`,
+        byteLength: captured.pngs.reduce((total, png) => total + png.byteLength, 0),
+        bytes,
+      };
+    },
+    async mixAudio(input) {
+      return { key: `renders/${input.renderId}/audio`, byteLength: 0 };
+    },
+    async assemble(input) {
+      return {
+        key: `renders/${input.renderId}/output.mp4`,
+        contentType: "video/mp4",
         byteLength: input.chunkKeys.length,
       };
     },

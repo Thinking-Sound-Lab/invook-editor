@@ -479,6 +479,9 @@ importers:
       '@invook/ports':
         specifier: workspace:*
         version: link:../../ports
+      '@invook/renderer':
+        specifier: workspace:*
+        version: link:../../renderer
     devDependencies:
       '@invook/schema':
         specifier: workspace:*
@@ -611,9 +614,18 @@ importers:
       '@invook/ports':
         specifier: workspace:*
         version: link:../ports
+      '@invook/renderer':
+        specifier: workspace:*
+        version: link:../renderer
+      '@invook/scene-lint':
+        specifier: workspace:*
+        version: link:../scene-lint
       '@invook/schema':
         specifier: workspace:*
         version: link:../schema
+      '@invook/timeline':
+        specifier: workspace:*
+        version: link:../timeline
     devDependencies:
       '@invook/testing':
         specifier: workspace:*

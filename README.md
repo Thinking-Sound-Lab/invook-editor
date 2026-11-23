@@ -36,19 +36,17 @@ pnpm licences
 
 ## Local platform loop
 
-No cloud account is required. The API process keeps projects, files and jobs in memory and paints schematic PNG frames.
+No cloud account is required. `pnpm dev` starts the local stack and paints frames with Chromium.
 
-Start Postgres, MinIO and the Temporal development server, apply the migrations, then run the API and the worker:
+`pnpm dev` starts `supabase start`, MinIO and `temporal server start-dev` when those ports are closed, then migrates and starts the API and the worker. It prints which tool is missing instead of continuing without it.
 
 ```sh
 pnpm install
 pnpm build
-docker compose up -d          # Postgres on 5432 and MinIO on 9000
-temporal server start-dev --ip 127.0.0.1 --port 7233 --ui-port 8233
-pnpm dev                       # migrates, then starts the API and the worker
+pnpm dev                       # supabase start, MinIO, Temporal, then the API and the worker
 ```
 
-`supabase start` is the plan's Postgres and Auth command when Docker and the Supabase CLI are available. `docker compose` is the Postgres and MinIO stand-in used here. `pnpm dev` does not download either. In another shell:
+Docker and the Supabase CLI have to be installed for `supabase start`. MinIO and the Temporal CLI have to be on `PATH` (or `MINIO_BIN` for MinIO). A port that is already open is left as it is. `docker compose` remains a Postgres and MinIO stand-in when you start those yourself. In another shell:
 
 ```sh
 curl -s -X POST http://127.0.0.1:3000/v1/dev/keys
@@ -59,7 +57,7 @@ pnpm --filter @invook/cli exec invook project create --name "Demo"
 
 `POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. It does not implement the section 5.2 authorization-server fallback. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else.
 
-`render_frames` in this milestone returns a schematic PNG (`engine: "schematic-stand-in"`). It does not draw scene HTML in Chromium. That swap is ADR 0029, and it waits on Milestone 1. `LISTEN` uses the session pooler on port 5432. Port 6543 is refused.
+`render_frames` draws scene HTML with the pinned chrome-headless-shell (`engine: "chromium"`). The schematic PNG remains the test double, `INVOOK_RENDER_BACKEND=schematic-stand-in`. `LISTEN` uses the session connection on port 5432. Port 6543 is refused.
 
 Do not add AWS, Supabase, or Temporal credentials to the repository.
 

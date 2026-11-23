@@ -29,7 +29,10 @@
     "@invook/contract": "workspace:*",
     "@invook/ops": "workspace:*",
     "@invook/ports": "workspace:*",
-    "@invook/schema": "workspace:*"
+    "@invook/renderer": "workspace:*",
+    "@invook/scene-lint": "workspace:*",
+    "@invook/schema": "workspace:*",
+    "@invook/timeline": "workspace:*"
   },
   "devDependencies": {
     "@invook/testing": "workspace:*",

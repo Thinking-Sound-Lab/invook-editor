@@ -8,7 +8,11 @@ import type { Platform } from "@invook/core";
 import { createPostgresGateway, type Actor } from "@invook/db-postgres";
 import { createLocalMedia } from "@invook/media-local";
 import { createPgNotifyBus, createPostgresNotify } from "@invook/realtime-pg-notify";
-import { createDockerRenderBackend, createSchematicStandInBackend } from "@invook/render-local";
+import {
+  createChromiumRenderBackend,
+  createDockerRenderBackend,
+  createSchematicStandInBackend,
+} from "@invook/render-local";
 import { createBlobStore, createS3ObjectClient, ensureBucket } from "@invook/storage-s3";
 import { createTemporalEngine } from "@invook/workflow-temporal";
 import { connectTemporal } from "@invook/workflow-temporal/sdk";
@@ -31,7 +35,7 @@ export interface ServiceConfig {
   readonly jwksUrl?: string;
   readonly audience: string;
   readonly dev: boolean;
-  readonly renderBackend: "schematic-stand-in" | "docker";
+  readonly renderBackend: "chromium" | "schematic-stand-in" | "docker";
   readonly renderCommand?: string;
 }
 
@@ -58,7 +62,12 @@ export function serviceConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Serv
     ...(env.INVOOK_SUPABASE_JWKS_URL ? { jwksUrl: env.INVOOK_SUPABASE_JWKS_URL } : {}),
     audience,
     dev: env.INVOOK_DEV === "1",
-    renderBackend: env.INVOOK_RENDER_BACKEND === "docker" ? "docker" : "schematic-stand-in",
+    renderBackend:
+      env.INVOOK_RENDER_BACKEND === "schematic-stand-in"
+        ? "schematic-stand-in"
+        : env.INVOOK_RENDER_BACKEND === "docker"
+          ? "docker"
+          : "chromium",
     ...(env.INVOOK_RENDER_COMMAND ? { renderCommand: env.INVOOK_RENDER_COMMAND } : {}),
   };
 }
@@ -106,7 +115,9 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
           command: config.renderCommand ?? "invook-render",
           spawn: spawnCommand,
         })
-      : createSchematicStandInBackend();
+      : config.renderBackend === "schematic-stand-in"
+        ? createSchematicStandInBackend()
+        : createChromiumRenderBackend();
   const media = createLocalMedia({
     ingest: async (input) => inspectMedia(input),
     fetchUrl: (input) => fetchPublicUrl(input.url, input.maxBytes),

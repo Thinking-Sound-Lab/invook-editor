@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
+import { timeSampleFrames } from "@invook/renderer";
+import { lintScene } from "@invook/scene-lint";
 import { projectDurationFrames, secondsToFrames, type ProjectDocument } from "@invook/schema";
+import type { ProjectDocument as TimelineDocument } from "@invook/timeline";
 import { InvookError, type LintFinding } from "./errors.js";
 import type { Platform } from "./platform.js";
-import { lintSceneFile, SLOW_SAMPLE_FRAME_MS } from "./scene-check.js";
+import { planDocumentRender } from "./render-plan.js";
+import { fromEngine, lintSceneFile } from "./scene-check.js";
 import { ownedProject, sceneKey } from "./services.js";
 
 export async function renderFrames(
@@ -137,6 +141,7 @@ export async function validateProject(
     }
   }
   for (const scene of project.document.scenes) {
+    const loaded: { path: string; content: string }[] = [];
     for (const file of scene.files) {
       const stored = await platform.blobs.get(sceneKey(file.hash));
       if (!stored) {
@@ -148,13 +153,25 @@ export async function validateProject(
         continue;
       }
       const content = new TextDecoder().decode(stored.body);
+      loaded.push({ path: file.path, content });
       for (const finding of lintSceneFile(file.path, content)) {
-        const named = { ...finding, path: scene.id, message: `${file.path}: ${finding.message}` };
-        if (finding.severity === "error") {
+        if (finding.message.startsWith("Scene paths")) {
+          const named = { ...finding, path: scene.id, message: `${file.path}: ${finding.message}` };
           errors.push(named);
-        } else {
-          warnings.push(named);
         }
+      }
+    }
+    const lint = lintScene(loaded);
+    for (const finding of lint.findings) {
+      const named = {
+        ...fromEngine(finding),
+        path: scene.id,
+        message: `${finding.file}: ${finding.message}`,
+      };
+      if (finding.severity === "error") {
+        errors.push(named);
+      } else {
+        warnings.push(named);
       }
     }
   }
@@ -162,49 +179,56 @@ export async function validateProject(
   if (duration > 0) {
     const samples = [0, Math.floor(duration / 2), duration - 1];
     const scenes = await sceneContents(platform, project.document);
-    const ordered = new Map<number, string>();
-    let slowestFrame = samples[0] ?? 0;
-    let slowestMs = 0;
-    for (const frame of samples) {
-      const started = Date.now();
-      const still = await platform.render.renderStill({
-        document: project.document,
-        frame,
-        width: 8,
-        scenes,
+    if (platform.renderEngine === "chromium") {
+      const timing = await timeSampleFrames({
+        document: project.document as unknown as TimelineDocument,
+        assets: {},
+        scenes: Object.fromEntries(
+          scenes.map((scene) => [
+            scene.id,
+            Object.fromEntries(scene.files.map((file) => [file.path, file.content])),
+          ]),
+        ),
+        frames: samples,
+        outputWidth: 1920,
       });
-      const elapsed = Date.now() - started;
-      if (elapsed >= slowestMs) {
-        slowestMs = elapsed;
-        slowestFrame = frame;
-      }
-      ordered.set(frame, still.bytes.join(","));
-    }
-    if (slowestMs >= SLOW_SAMPLE_FRAME_MS) {
-      const names = project.document.scenes.map((scene) => scene.id).join(", ") || "frames";
-      warnings.push({
-        severity: "warning",
-        path: names,
-        message: `Sample frame ${slowestFrame} took ${slowestMs}ms. The CPU render will be slow and cost more. Use fewer filtered layers, a pre-blurred image, a smaller shader loop, or a smaller canvas scaled up.`,
-      });
-    }
-    const shuffled = new Map<number, string>();
-    for (const frame of shuffledFrames(samples)) {
-      const still = await platform.render.renderStill({
-        document: project.document,
-        frame,
-        width: 8,
-        scenes,
-      });
-      shuffled.set(frame, still.bytes.join(","));
-    }
-    for (const frame of samples) {
-      if (ordered.get(frame) !== shuffled.get(frame)) {
-        errors.push({
-          severity: "error",
-          path: "seek-order",
-          message: `Frame ${frame} changes when seeks arrive in a different order`,
+      if (timing.belowCpuLine) {
+        const names = project.document.scenes.map((scene) => scene.id).join(", ") || "frames";
+        warnings.push({
+          severity: "warning",
+          path: names,
+          message: `Sample frames ran at ${timing.framesPerSecond.toFixed(2)} fps, below ${3} fps at 1920 wide. The CPU render will be slow and cost more. Use fewer filtered layers, a pre-blurred image, a smaller shader loop, or a smaller canvas scaled up.`,
         });
+      }
+    } else {
+      const ordered = new Map<number, string>();
+      for (const frame of samples) {
+        const still = await platform.render.renderStill({
+          document: project.document,
+          frame,
+          width: 8,
+          scenes,
+        });
+        ordered.set(frame, still.bytes.join(","));
+      }
+      const shuffled = new Map<number, string>();
+      for (const frame of shuffledFrames(samples)) {
+        const still = await platform.render.renderStill({
+          document: project.document,
+          frame,
+          width: 8,
+          scenes,
+        });
+        shuffled.set(frame, still.bytes.join(","));
+      }
+      for (const frame of samples) {
+        if (ordered.get(frame) !== shuffled.get(frame)) {
+          errors.push({
+            severity: "error",
+            path: "seek-order",
+            message: `Frame ${frame} changes when seeks arrive in a different order`,
+          });
+        }
       }
     }
   }
@@ -245,7 +269,16 @@ export async function startRender(
   await platform.projects.saveSnapshot(project.id, project.document.revision, project.document);
   const now = platform.now();
   const renderId = platform.newId("rnd");
-  const duration = projectDurationFrames(project.document);
+  const sceneText = [];
+  for (const scene of project.document.scenes) {
+    let content = "";
+    for (const file of scene.files) {
+      const stored = await platform.blobs.get(sceneKey(file.hash));
+      content += stored ? new TextDecoder().decode(stored.body) : "";
+    }
+    sceneText.push({ id: scene.id, content });
+  }
+  const plan = planDocumentRender(project.document, sceneText);
   await platform.renders.insert({
     id: renderId,
     projectId: project.id,
@@ -255,7 +288,7 @@ export async function startRender(
     preset: input.preset ?? "1080p",
     format: "mp4",
     progressCompleted: 0,
-    progressTotal: Math.max(1, Math.ceil(duration / 240)),
+    progressTotal: Math.max(1, plan.chunks.length),
     outputKey: null,
     contentType: null,
     engine: platform.renderEngine,

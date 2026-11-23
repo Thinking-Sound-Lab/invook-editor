@@ -4,6 +4,7 @@
 import type { JobRef } from "@invook/ports";
 import { MAX_SEQUENCE_FRAMES, frameRate, projectDurationFrames } from "@invook/schema";
 import type { Platform } from "./platform.js";
+import { planDocumentRender } from "./render-plan.js";
 import { sceneKey } from "./services.js";
 
 export async function runJob(platform: Platform, job: JobRef): Promise<void> {
@@ -112,46 +113,55 @@ export async function runRender(platform: Platform, renderId: string): Promise<v
     await platform.renders.update(render.id, { status: "running", updatedAt: platform.now() });
     const document = project.document;
     const duration = Math.max(1, projectDurationFrames(document));
-    const chunkSize = 240;
-    const chunkCount = Math.max(1, Math.ceil(duration / chunkSize));
     const scenes = [];
+    const sceneText = [];
     for (const scene of document.scenes) {
       const files = [];
+      let content = "";
       for (const file of scene.files) {
         const stored = await platform.blobs.get(sceneKey(file.hash));
-        files.push({
-          path: file.path,
-          content: stored ? new TextDecoder().decode(stored.body) : "",
-        });
+        const text = stored ? new TextDecoder().decode(stored.body) : "";
+        content += text;
+        files.push({ path: file.path, content: text });
       }
       scenes.push({ id: scene.id, files });
+      sceneText.push({ id: scene.id, content });
     }
+    const plan = planDocumentRender(document, sceneText);
+    const chunks =
+      plan.chunks.length > 0 ? plan.chunks : [{ index: 0, frameStart: 0, frameEnd: duration }];
     const width =
       render.preset === "draft" ? 640 : render.preset === "720p" ? 1280 : document.settings.width;
     const still = await platform.render.renderStill({ document, frame: 0, width, scenes });
     const posterKey = `renders/${render.id}/poster.png`;
     await platform.blobs.put(posterKey, still.bytes, "image/png");
     const chunkKeys: string[] = [];
-    for (let index = 0; index < chunkCount; index += 1) {
+    for (const planned of chunks) {
       const current = await platform.renders.get(render.id);
       if (current?.status === "cancelled") {
         return;
       }
       const chunk = await platform.render.renderChunk({
         renderId: render.id,
-        index,
-        frameStart: index * chunkSize,
-        frameEnd: Math.min(duration, (index + 1) * chunkSize),
+        index: planned.index,
+        frameStart: planned.frameStart,
+        frameEnd: Math.max(planned.frameStart, planned.frameEnd),
+        document,
+        width,
+        scenes,
       });
+      if (chunk.bytes) {
+        await platform.blobs.put(chunk.key, chunk.bytes, "image/png");
+      }
       chunkKeys.push(chunk.key);
       await platform.renders.update(render.id, {
-        progressCompleted: index + 1,
-        progressTotal: chunkCount,
+        progressCompleted: chunkKeys.length,
+        progressTotal: chunks.length,
         updatedAt: platform.now(),
       });
       await platform.realtime.publish({
         topic: `render:${render.id}`,
-        payload: { completed: index + 1, total: chunkCount },
+        payload: { completed: chunkKeys.length, total: chunks.length },
       });
     }
     const hasAudio = document.tracks.some((track) =>
@@ -169,8 +179,8 @@ export async function runRender(platform: Platform, renderId: string): Promise<v
       status: "completed",
       outputKey,
       contentType,
-      progressCompleted: chunkCount,
-      progressTotal: chunkCount,
+      progressCompleted: chunks.length,
+      progressTotal: chunks.length,
       updatedAt: platform.now(),
     });
   } catch (error) {

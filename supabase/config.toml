@@ -3,7 +3,7 @@
 
 # Local Supabase stack. No keys or passwords belong in this file.
 # Start it with `npx supabase start` when you want Postgres and Auth on the machine.
-# The default API process does not require it: it uses in-memory adapters.
+# pnpm dev runs this when nothing is already listening on 5432 or 54322.
 
 project_id = "invook"
 
@@ -29,7 +29,7 @@ enabled = false
 enabled = true
 port = 54323
 
-[inbucket]
+[local_smtp]
 enabled = false
 
 [storage]

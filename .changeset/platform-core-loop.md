@@ -27,4 +27,4 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: Apache-2.0
 -->
 
-Add the local platform loop: the project document, timeline operations, REST, MCP and the CLI. `pnpm dev` runs it against Postgres, MinIO and the Temporal development server, with row-level security on user requests. `render_frames` is still a schematic stand-in, not Chromium. `validate_project` warns when a scene looks too heavy for CPU rendering and when a sample frame is slow.
+Add the local platform loop: the project document, timeline operations, REST, MCP and the CLI. `pnpm dev` starts Supabase, MinIO and the Temporal development server, then the API and the worker, with row-level security on user requests. `render_frames` draws scene HTML with Chromium. The schematic PNG remains the test double. `validate_project` uses scene-lint and sample-frame timing.

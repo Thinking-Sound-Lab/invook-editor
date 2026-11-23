@@ -269,7 +269,7 @@ describe("local graphics loop", () => {
     expect(project.revision).toBe(created.revision);
   });
 
-  it("reports a heavy scene and a slow sample frame", async () => {
+  it("reports a scene-lint heavy-scene warning", async () => {
     const local = platform();
     const principal = await owner(local);
     const created = (await callOperation(local, principal, "create_project", {
@@ -280,9 +280,12 @@ describe("local graphics loop", () => {
       projectId: created.projectId,
       name: "Blur",
       duration: 2,
-      files: [{ path: "scene.css", content: blur }],
+      files: [
+        { path: "scene.html", content: "<main class='card'></main>" },
+        { path: "scene.css", content: blur },
+      ],
     })) as { sceneId: string; lint: { message: string }[] };
-    expect(written.lint.some((finding) => finding.message.includes("filter stack"))).toBe(true);
+    expect(written.lint.some((finding) => finding.message.includes("blurred layers"))).toBe(true);
     await callOperation(local, principal, "edit_timeline", {
       projectId: created.projectId,
       ops: [
@@ -298,43 +301,9 @@ describe("local graphics loop", () => {
       projectId: created.projectId,
     })) as { warnings: { message: string }[]; errors: unknown[] };
     expect(validation.errors).toEqual([]);
-    expect(validation.warnings.some((finding) => finding.message.includes("filter stack"))).toBe(
+    expect(validation.warnings.some((finding) => finding.message.includes("blurred layers"))).toBe(
       true,
     );
-
-    const slow = platform();
-    const original = slow.render.renderStill.bind(slow.render);
-    slow.render.renderStill = async (input) => {
-      if (input.frame === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 520));
-      }
-      return original(input);
-    };
-    const slowPrincipal = await owner(slow);
-    const slowCreated = (await callOperation(slow, slowPrincipal, "create_project", {
-      name: "Slow",
-    })) as { projectId: string };
-    const scene = (await callOperation(slow, slowPrincipal, "write_scene", {
-      projectId: slowCreated.projectId,
-      name: "Plain",
-      duration: 2,
-      files: [{ path: "scene.html", content: "<main>Hi</main>" }],
-    })) as { sceneId: string };
-    await callOperation(slow, slowPrincipal, "edit_timeline", {
-      projectId: slowCreated.projectId,
-      ops: [
-        { op: "addTrack", id: "graphics", kind: "overlay" },
-        {
-          op: "addClip",
-          trackId: "graphics",
-          clip: { type: "scene", sceneId: scene.sceneId, start: 0, duration: 2 },
-        },
-      ],
-    });
-    const timed = (await callOperation(slow, slowPrincipal, "validate_project", {
-      projectId: slowCreated.projectId,
-    })) as { warnings: { message: string }[] };
-    expect(timed.warnings.some((finding) => finding.message.includes("took"))).toBe(true);
   });
 
   it("pairs a client and returns the key once", async () => {

@@ -62,10 +62,11 @@ export const renderRecordSchema = z.object({
   outputKey: z.string().nullable(),
   contentType: z.string().nullable(),
   /**
-   * Which renderer produced the bytes. `schematic-stand-in` is not Chromium.
-   * `docker` is the slot Milestone 1's renderer fills. `lambda` is Milestone 5.
+   * Which renderer produced the bytes. `chromium` is `@invook/renderer`.
+   * `schematic-stand-in` is the test double. `docker` runs the renderer image.
+   * `lambda` is Milestone 5.
    */
-  engine: z.enum(["schematic-stand-in", "docker", "lambda"]),
+  engine: z.enum(["chromium", "schematic-stand-in", "docker", "lambda"]),
   error: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
