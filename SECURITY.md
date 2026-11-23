@@ -49,3 +49,5 @@ These are GitHub settings, not files in the tree:
 - Branch protection on `main`: no direct pushes, no force pushes, no deletion, required status checks, and one approving review from someone other than the author.
 - Discussions, so [SUPPORT.md](SUPPORT.md) has a place for questions.
 - Two-factor authentication for maintainers.
+
+Code scanning and dependency review are not workflows yet. [ADR 0025](docs/adr/0025-defer-codeql-and-dependency-review.md) says when to put them back.

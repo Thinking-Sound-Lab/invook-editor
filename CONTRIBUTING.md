@@ -77,7 +77,7 @@ Code, scenes, and examples are Apache-2.0. Documentation is CC-BY-4.0. [CODE_OF_
 
 A new dependency is allowed only under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0, Unlicense, MPL-2.0 used unmodified, OFL-1.1 for fonts, or CC-BY-4.0 for documentation and data. GPL, AGPL, LGPL, SSPL, the Business Source License, source-available licences, and packages with no licence are not linked into Invook. GSAP is out. GPL ffmpeg is allowed only as the separate program in `third_party/ffmpeg`. Do not add `ffmpeg-static` or any other bundled ffmpeg.
 
-ESLint 10 depends on minimatch 11, which is BlueOak-1.0.0, along with `@isaacs/nonrecursive-glob-match` and `graceful-fs`. That permissive licence is included in the dependency-review allowlist because the lint stack cannot be installed without it. Next.js lists `sharp` as an optional dependency. Invook removes it in `pnpm-workspace.yaml` so the LGPL libvips binary is not installed. Do not use `next/image` until that choice is revisited in an ADR.
+ESLint 10 depends on minimatch 11, `@isaacs/nonrecursive-glob-match`, and `graceful-fs`, which use the permissive BlueOak-1.0.0 licence. That exception is accepted for the lint stack. Next.js lists `sharp` as an optional dependency. Invook removes it in `pnpm-workspace.yaml` so the LGPL libvips binary is not installed. Do not use `next/image` until that choice is revisited in an ADR.
 
 ## Secrets
 
