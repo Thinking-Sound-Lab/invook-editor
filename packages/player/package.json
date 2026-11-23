@@ -27,7 +27,9 @@
   },
   "dependencies": {
     "@invook/audio-plan": "workspace:*",
+    "@invook/ops": "workspace:*",
     "@invook/runtime": "workspace:*",
+    "@invook/schema": "workspace:*",
     "@invook/timeline": "workspace:*"
   },
   "devDependencies": {

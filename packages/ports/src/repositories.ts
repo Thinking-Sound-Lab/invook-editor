@@ -132,6 +132,8 @@ export interface ShareRecord {
 export interface ShareRepo {
   insert(record: ShareRecord): Promise<void>;
   getActive(token: string): Promise<ShareRecord | null>;
+  /** Marks a live link revoked. Returns false when the token is unknown or already revoked. */
+  revoke(token: string, revokedAt: string): Promise<boolean>;
 }
 
 export interface UserRecord {

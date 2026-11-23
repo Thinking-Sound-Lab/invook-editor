@@ -17,6 +17,7 @@ import {
   patchScene,
   previewLink,
   readScene,
+  revokePreviewLink,
   setSubtitles,
   undo,
   whoami,
@@ -58,6 +59,12 @@ async function route(
       return getProject(platform, principal, input as Parameters<typeof getProject>[2]);
     case "get_preview_link":
       return previewLink(platform, principal, input as Parameters<typeof previewLink>[2]);
+    case "revoke_preview_link":
+      return revokePreviewLink(
+        platform,
+        principal,
+        input as Parameters<typeof revokePreviewLink>[2],
+      );
     case "create_upload":
       return createUpload(platform, principal, input as Parameters<typeof createUpload>[2]);
     case "complete_upload":

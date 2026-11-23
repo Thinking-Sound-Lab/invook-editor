@@ -35,6 +35,8 @@ export interface ServiceConfig {
   readonly jwksUrl?: string;
   readonly audience: string;
   readonly dev: boolean;
+  readonly webOrigin?: string;
+  readonly previewOrigin?: string;
   readonly renderBackend: "chromium" | "schematic-stand-in" | "docker";
   readonly renderCommand?: string;
 }
@@ -62,6 +64,8 @@ export function serviceConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Serv
     ...(env.INVOOK_SUPABASE_JWKS_URL ? { jwksUrl: env.INVOOK_SUPABASE_JWKS_URL } : {}),
     audience,
     dev: env.INVOOK_DEV === "1",
+    webOrigin: env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173",
+    previewOrigin: env.INVOOK_PREVIEW_ORIGIN ?? "http://127.0.0.1:5174",
     renderBackend:
       env.INVOOK_RENDER_BACKEND === "schematic-stand-in"
         ? "schematic-stand-in"
@@ -140,6 +144,7 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
         return `${prefix}_${sequence.toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
       },
       appOrigin: config.origin,
+      previewPageOrigin: config.webOrigin ?? "http://127.0.0.1:5173",
       renderEngine: config.renderBackend,
       async describeUpload(input) {
         const uploadUrl = await blobs.presignPut({
@@ -168,6 +173,8 @@ export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
     openPlatform: runtime.openPlatform,
     dev: config.dev,
     origin: config.origin,
+    webOrigin: config.webOrigin ?? "http://127.0.0.1:5173",
+    previewOrigin: config.previewOrigin ?? "http://127.0.0.1:5174",
     ...(issuer && jwksUrl
       ? {
           tokenVerifier: createRemoteSupabaseVerifier({

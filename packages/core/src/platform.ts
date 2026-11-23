@@ -34,6 +34,8 @@ export interface Platform {
   now(): string;
   newId(prefix: string): string;
   readonly appOrigin: string;
+  /** Page that opens a preview link. Falls back to `appOrigin` when unset. */
+  readonly previewPageOrigin?: string;
   readonly renderEngine: "chromium" | "schematic-stand-in" | "docker" | "lambda";
   describeUpload(input: {
     readonly assetId: string;

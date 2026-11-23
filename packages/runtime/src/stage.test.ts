@@ -121,4 +121,60 @@ describe("createRuntime", () => {
     expect(seen).toEqual([0, 0.25, 0]);
     runtime.dispose();
   });
+
+  it("keeps a clip node when the title changes and remounts a scene when its parameters change", async () => {
+    const graph = resolve(documentModel, () => undefined);
+    const root = window.document.createElement("div");
+    window.document.body.append(root);
+    const runtime = createRuntime({
+      document: window.document,
+      root,
+      graph,
+      clock: installClock(window),
+      scenes: {
+        badge: {
+          html: "<p>{{label}}</p>",
+          css: "",
+          module: defineScene({
+            duration: 0.5,
+            params: { label: { type: "string", default: "" } },
+            setup(ctx) {
+              ctx.onFrame(() => undefined);
+            },
+          }),
+        },
+      },
+    });
+    await runtime.seek(6);
+    const title = root.querySelector("[data-clip-id='title']");
+    const badge = root.querySelector("[data-clip-id='badge']");
+    const retitled = resolve(
+      {
+        ...documentModel,
+        revision: 2,
+        tracks: documentModel.tracks.map((track) =>
+          track.id === "type"
+            ? {
+                ...track,
+                clips: track.clips.map((clip) =>
+                  clip.type === "text" ? { ...clip, text: "After" } : clip,
+                ),
+              }
+            : {
+                ...track,
+                clips: track.clips.map((clip) =>
+                  clip.type === "scene" ? { ...clip, params: { label: "Next" } } : clip,
+                ),
+              },
+        ),
+      },
+      () => undefined,
+    );
+    await runtime.updateGraph(retitled);
+    expect(root.querySelector("[data-clip-id='title']")).toBe(title);
+    expect(title?.textContent).toBe("After");
+    expect(root.querySelector("[data-clip-id='badge']")).not.toBe(badge);
+    expect(runtime.frame).toBe(6);
+    runtime.dispose();
+  });
 });

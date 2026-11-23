@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type {
@@ -394,6 +394,14 @@ function createShares(db: Database): ShareRepo {
         db.select().from(tables.shareLinks).where(eq(tables.shareLinks.token, token)),
       );
       return row && row.revokedAt === null ? row : null;
+    },
+    async revoke(token, revokedAt) {
+      const rows = await db
+        .update(tables.shareLinks)
+        .set({ revokedAt })
+        .where(and(eq(tables.shareLinks.token, token), isNull(tables.shareLinks.revokedAt)))
+        .returning({ token: tables.shareLinks.token });
+      return rows.length > 0;
     },
   };
 }

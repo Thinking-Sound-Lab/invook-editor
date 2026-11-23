@@ -11,8 +11,11 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@invook/ops": "workspace:*",
     "@invook/player": "workspace:*",
-    "@invook/runtime": "workspace:*"
+    "@invook/runtime": "workspace:*",
+    "@invook/schema": "workspace:*",
+    "@invook/timeline": "workspace:*"
   },
   "devDependencies": {
     "typescript": "catalog:",

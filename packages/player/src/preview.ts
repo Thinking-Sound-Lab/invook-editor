@@ -2,8 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { planAudio, type PlannedSource } from "@invook/audio-plan";
-import type { MediaHandle, Runtime } from "@invook/runtime";
+import { reconcileByClipId, type GraphUpdate, type Runtime } from "@invook/runtime";
+import type { MediaHandle } from "@invook/runtime";
 import { framesPerSecond, secondsToFrame, type RenderGraph } from "@invook/timeline";
+
+const nativeNow = performance.now.bind(performance);
+const nativeTimeout = setTimeout.bind(globalThis);
+const nativeDelay = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    nativeTimeout(resolve, ms);
+  });
 
 export type PreviewMeasurement = {
   frame: number;
@@ -15,6 +23,15 @@ export type PreviewController = {
   play(): Promise<void>;
   pause(): void;
   seek(frame: number): Promise<void>;
+  /**
+   * Apply a resolved graph without restarting playback. Unchanged clip ids
+   * keep their DOM node and media clock.
+   */
+  replaceGraph(
+    graph: RenderGraph,
+    update?: GraphUpdate,
+  ): Promise<ReturnType<typeof reconcileByClipId>>;
+  setVolume(volume: number): void;
   measure(): PreviewMeasurement;
   dispose(): void;
   readonly playing: boolean;
@@ -49,34 +66,51 @@ export async function createPreview(options: {
   cancelFrame: (handle: number) => void;
   loadBuffer: (url: string) => Promise<AudioBuffer>;
 }): Promise<PreviewController> {
-  const plan = planAudio(options.graph);
+  let graph = options.graph;
+  let plan = planAudio(graph);
   const buffers = new Map<string, AudioBuffer>();
-  for (const source of plan.sources) {
-    if (source.volume <= 0 && source.fadeInSeconds <= 0) continue;
-    buffers.set(source.id, await options.loadBuffer(source.url));
-  }
-  const fps = framesPerSecond(options.graph.fps);
-  const secondsPerFrame = 1 / fps;
+  await loadMissing(plan.sources);
+  const master = options.context.createGain();
+  master.gain.value = 1;
+  master.connect(options.context.destination);
   let origin = 0;
   let playing = false;
+  let audioClock = false;
   let handle = 0;
   const nodes: AudioNode[] = [];
 
+  async function loadMissing(sources: readonly PlannedSource[]): Promise<void> {
+    for (const source of sources) {
+      if (buffers.has(source.id)) continue;
+      if (source.volume <= 0 && source.fadeInSeconds <= 0) continue;
+      buffers.set(source.id, await options.loadBuffer(source.url));
+    }
+  }
+
+  function secondsPerFrame(): number {
+    return 1 / framesPerSecond(graph.fps);
+  }
+
+  function clockSeconds(): number {
+    return audioClock ? options.context.currentTime : nativeNow() / 1000;
+  }
+
   function masterSeconds(): number {
-    if (!playing) return options.runtime.frame / fps;
-    return Math.max(0, options.context.currentTime - origin);
+    if (!playing) return options.runtime.frame / framesPerSecond(graph.fps);
+    return Math.max(0, clockSeconds() - origin);
   }
 
   function frameNow(): number {
+    const fps = framesPerSecond(graph.fps);
     const frame = Math.floor(masterSeconds() * fps + 1e-8);
-    return Math.max(0, Math.min(options.graph.duration - 1, frame));
+    return Math.max(0, Math.min(Math.max(graph.duration - 1, 0), frame));
   }
 
   async function tick(): Promise<void> {
     if (!playing) return;
     const frame = frameNow();
     await options.runtime.seek(frame, { holdMedia: true });
-    correct(options.runtime.media(), frame, secondsPerFrame);
+    correct(options.runtime.media(), frame, secondsPerFrame());
     handle = options.scheduleFrame(() => {
       void tick();
     });
@@ -85,12 +119,23 @@ export async function createPreview(options: {
   return {
     async play() {
       if (playing) return;
-      if (options.context.state === "suspended") await options.context.resume();
-      origin = options.context.currentTime - options.runtime.frame / fps;
-      for (const source of plan.sources) {
-        const buffer = buffers.get(source.id);
-        if (!buffer) continue;
-        nodes.push(scheduleSource(options.context, source, buffer, origin));
+      if (options.context.state === "suspended") {
+        await Promise.race([
+          options.context.resume().then(
+            () => undefined,
+            () => undefined,
+          ),
+          nativeDelay(40),
+        ]);
+      }
+      audioClock = options.context.state === "running";
+      origin = clockSeconds() - options.runtime.frame / framesPerSecond(graph.fps);
+      if (audioClock) {
+        for (const source of plan.sources) {
+          const buffer = buffers.get(source.id);
+          if (!buffer) continue;
+          nodes.push(scheduleSource(options.context, master, source, buffer, origin));
+        }
       }
       playing = true;
       await options.runtime.seek(frameNow(), { holdMedia: true });
@@ -104,22 +149,39 @@ export async function createPreview(options: {
     pause() {
       playing = false;
       options.cancelFrame(handle);
-      for (const node of nodes) {
-        if (node instanceof AudioBufferSourceNode) {
-          try {
-            node.stop();
-          } catch {
-            // Already stopped.
-          }
-        }
-      }
+      stopNodes(nodes);
       nodes.length = 0;
       for (const media of options.runtime.media()) media.element?.pause();
     },
     async seek(frame: number) {
-      const next = Math.max(0, Math.min(options.graph.duration - 1, frame));
+      const next = Math.max(0, Math.min(Math.max(graph.duration - 1, 0), frame));
       await options.runtime.seek(next);
-      if (playing) origin = options.context.currentTime - next / fps;
+      if (playing) origin = clockSeconds() - next / framesPerSecond(graph.fps);
+    },
+    async replaceGraph(next: RenderGraph, update?: GraphUpdate) {
+      const decision = reconcileByClipId(graph, next);
+      const nextPlan = planAudio(next);
+      const audioSame = JSON.stringify(plan.sources) === JSON.stringify(nextPlan.sources);
+      graph = next;
+      plan = nextPlan;
+      await loadMissing(plan.sources);
+      await options.runtime.updateGraph(next, {
+        ...(update?.scenes ? { scenes: update.scenes } : {}),
+        holdMedia: playing,
+      });
+      if (!audioSame && playing && audioClock) {
+        stopNodes(nodes);
+        nodes.length = 0;
+        for (const source of plan.sources) {
+          const buffer = buffers.get(source.id);
+          if (!buffer) continue;
+          nodes.push(scheduleSource(options.context, master, source, buffer, origin));
+        }
+      }
+      return decision;
+    },
+    setVolume(volume: number) {
+      master.gain.value = Math.min(1, Math.max(0, volume));
     },
     measure() {
       const frame = playing ? frameNow() : options.runtime.frame;
@@ -160,8 +222,21 @@ export function correct(
   }
 }
 
+function stopNodes(nodes: AudioNode[]): void {
+  for (const node of nodes) {
+    if (node instanceof AudioBufferSourceNode) {
+      try {
+        node.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+  }
+}
+
 function scheduleSource(
   context: AudioContext,
+  master: GainNode,
   source: PlannedSource,
   buffer: AudioBuffer,
   origin: number,
@@ -176,7 +251,7 @@ function scheduleSource(
     gain.gain.linearRampToValueAtTime(point.gain, origin + point.seconds);
   }
   player.connect(gain);
-  gain.connect(context.destination);
+  gain.connect(master);
   const when = origin + source.startSeconds;
   const offset = source.sourceOffsetSeconds;
   const duration = source.durationSeconds / source.speed;

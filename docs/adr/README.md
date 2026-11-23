@@ -42,3 +42,4 @@ A later change to a port, the project document schema, the scene authoring API, 
 | [0029-schematic-frame-stand-in](0029-schematic-frame-stand-in.md)                     | Schematic frame stand-in until the engine renderer lands                |
 | [0030-activity-heartbeat](0030-activity-heartbeat.md)                                 | Two-minute heartbeat timeout and TRY_CANCEL cancellation                |
 | [0031-ingest-artifacts](0031-ingest-artifacts.md)                                     | Ingest returns the proxy, the soundtrack and the frames                 |
+| [0032-preview-read-and-sandbox](0032-preview-read-and-sandbox.md)                     | Preview read access and the composition sandbox                         |
