@@ -17,6 +17,8 @@ The design document lists CodeQL and GitHub dependency review as day-one checks.
 
 `.github/workflows/codeql.yml` and `.github/workflows/dependency-review.yml` are removed. `CI / verify`, OpenSSF Scorecard, and Dependabot stay.
 
+Until dependency review returns, `pnpm licences` (`scripts/check-dependency-licences.mjs`) is the pull-request gate for dependency licences. It reads `pnpm licenses list --json` and fails when a licence is outside the allowlist in section 15.8, including BlueOak-1.0.0. `CI / verify` runs it. It does not detect known vulnerabilities, and it needs no GitHub setting. When `packages/scene-kit/libraries.json` exists, the same allowlist is applied to each library's `licence` field.
+
 Restore both workflows when the repository is public, or when Code security is enabled at the repository's code-security settings (and the dependency graph, if that switch is separate). Do not skip the jobs to make a red check go green.
 
 ## How to restore

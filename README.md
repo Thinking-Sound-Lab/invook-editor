@@ -29,9 +29,10 @@ pnpm lint
 pnpm test
 pnpm architecture
 pnpm licence
+pnpm licences
 ```
 
-`pnpm licence` needs the [REUSE tool](https://reuse.software/) (`pip install reuse`).
+`pnpm licence` needs the [REUSE tool](https://reuse.software/) (`pip install reuse`). `pnpm licences` checks dependency licences in the lockfile and needs no extra tool.
 
 There is nothing to deploy yet. Deployment is described in section 12 of the design document and lands with the cloud-render milestone. Do not add AWS, Supabase, or Temporal credentials to the repository.
 
