@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Fade } from "./document.js";
+import type { VisualTransition } from "./document.js";
 
 function clamp01(value: number): number {
   if (value < 0) return 0;
@@ -10,23 +10,22 @@ function clamp01(value: number): number {
 }
 
 /**
- * Opacity of a clip at a local frame. Enter and exit fades are linear.
- * Keyframe tracks are Milestone 6; this is the static opacity plus fades.
+ * Opacity of a clip at a local frame. A fade is linear over its duration in
+ * frames. Keyframe tracks are Milestone 6.
  */
 export function opacityAtFrame(
   localFrameIndex: number,
   duration: number,
   opacity: number,
-  enter: Fade | undefined,
-  exit: Fade | undefined,
+  enter: VisualTransition,
+  exit: VisualTransition,
 ): number {
   let multiplier = 1;
-  if (enter && enter.duration > 0) {
+  if (enter.kind === "fade" && enter.duration > 0) {
     multiplier *= clamp01(localFrameIndex / enter.duration);
   }
-  if (exit && exit.duration > 0) {
-    const remaining = duration - localFrameIndex;
-    multiplier *= clamp01(remaining / exit.duration);
+  if (exit.kind === "fade" && exit.duration > 0) {
+    multiplier *= clamp01((duration - localFrameIndex) / exit.duration);
   }
   return opacity * multiplier;
 }

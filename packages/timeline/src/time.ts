@@ -12,10 +12,14 @@ export function frameToSeconds(frame: number, fps: FrameRate): number {
   return (frame * fps.denominator) / fps.numerator;
 }
 
+export const framesToSeconds = frameToSeconds;
+
 /** Snap a time in seconds to the nearest whole frame. */
 export function secondsToFrame(seconds: number, fps: FrameRate): number {
   return Math.round((seconds * fps.numerator) / fps.denominator);
 }
+
+export const secondsToFrames = secondsToFrame;
 
 export function frameRatesEqual(left: FrameRate, right: FrameRate): boolean {
   return left.numerator === right.numerator && left.denominator === right.denominator;

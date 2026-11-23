@@ -39,6 +39,7 @@ export async function prepareComposition(
   source: RenderSource,
   origin: string,
   files: Map<string, ServedFile>,
+  scale = 1,
 ): Promise<{ graph: RenderGraph; notes: string[]; html: string }> {
   const resolver: AssetResolver = (assetId) => {
     const asset = source.assets[assetId];
@@ -72,7 +73,7 @@ export async function prepareComposition(
         throw new Error(`Scene ${scene.id} is missing ${file.path}.`);
       }
       const hash = createHash("sha256").update(content).digest("hex");
-      if (hash !== file.contentHash) {
+      if (hash !== file.hash) {
         throw new Error(`Scene ${scene.id} ${file.path} does not match its content hash.`);
       }
       if (file.path.endsWith(".js") || file.path.endsWith(".mjs")) {
@@ -103,7 +104,7 @@ export async function prepareComposition(
   };
   const notes =
     graph.audio.length > 0 ? ["Audio sources were ignored. Milestone 1 renders a silent MP4."] : [];
-  return { graph, notes, html: compositionHtml(payload, graph) };
+  return { graph, notes, html: compositionHtml(payload, graph, scale) };
 }
 
 const importMap = `{
@@ -120,15 +121,17 @@ const importMap = `{
 export function compositionHtml(
   payload: unknown,
   graph: { background: string; width: number; height: number },
+  scale = 1,
 ): string {
   const json = JSON.stringify(payload).replaceAll("<", "\\u003c");
+  const zoom = scale === 1 ? "" : ` zoom: ${scale};`;
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy(importMap)}">
 <style>
-  html, body { margin: 0; padding: 0; width: ${graph.width}px; height: ${graph.height}px; overflow: hidden; background: ${cssColor(graph.background)}; }
+  html, body { margin: 0; padding: 0; width: ${graph.width}px; height: ${graph.height}px; overflow: hidden; background: ${cssColor(graph.background)};${zoom} }
   @font-face { font-family: "Invook Inter"; src: url("/fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
 </style>
 <script type="importmap">${importMap}</script>

@@ -4,12 +4,12 @@
 /**
  * Structural project document for the engine.
  *
- * `@invook/schema` owns the real schema (Milestone 2). Field names follow
- * section 4 of the platform plan so replacing this module with a re-export
- * from that package is a mechanical swap. Do not add a second document model.
+ * This matches `@invook/schema` (Milestone 2). Replacing the types below
+ * with a re-export from that package is the swap. Resolved assets and the
+ * scene object key are engine concerns; they are not document fields.
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 1 as const;
 
 export const ACCEPTED_FRAME_RATES = [
   { numerator: 24, denominator: 1 },
@@ -23,6 +23,138 @@ export type FrameRate = {
   denominator: number;
 };
 
+export type JsonValue =
+  null | string | number | boolean | JsonValue[] | { readonly [key: string]: JsonValue };
+
+export type Transform = {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+};
+
+export type VisualTransition = { kind: "none" } | { kind: "fade"; duration: number };
+
+export type TextAlign = "left" | "center" | "right";
+export type ShapeKind = "rect" | "ellipse";
+export type SequenceEnd = "hold" | "loop" | "none";
+
+type ClipCommon = {
+  id: string;
+  name?: string;
+  start: number;
+  duration: number;
+  transform: Transform;
+  opacity: number;
+  enter: VisualTransition;
+  exit: VisualTransition;
+};
+
+type MediaTiming = {
+  assetId: string;
+  sourceIn: number;
+  speed: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+};
+
+export type VideoClip = { type: "video" } & ClipCommon & MediaTiming;
+export type AudioClip = { type: "audio" } & ClipCommon & MediaTiming;
+export type ImageClip = { type: "image" } & ClipCommon & MediaTiming;
+
+export type SequenceClip = ClipCommon & {
+  type: "sequence";
+  assetId: string;
+  sourceIn: number;
+  speed: number;
+  atEnd: SequenceEnd;
+};
+
+export type TextClip = ClipCommon & {
+  type: "text";
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fill: string;
+  align: TextAlign;
+};
+
+export type ShapeClip = ClipCommon & {
+  type: "shape";
+  shape: ShapeKind;
+  fill: string;
+  width: number;
+  height: number;
+};
+
+export type SceneClip = ClipCommon & {
+  type: "scene";
+  sceneId: string;
+  params: Record<string, JsonValue>;
+};
+
+export type Clip =
+  VideoClip | AudioClip | ImageClip | SequenceClip | TextClip | ShapeClip | SceneClip;
+export type ClipType = Clip["type"];
+
+export type TrackKind = "video" | "audio" | "overlay";
+
+export type Track = {
+  id: string;
+  name?: string;
+  kind: TrackKind;
+  muted: boolean;
+  hidden: boolean;
+  locked: boolean;
+  clips: Clip[];
+};
+
+export type SceneFile = {
+  path: string;
+  hash: string;
+};
+
+export type Scene = {
+  id: string;
+  name: string;
+  files: SceneFile[];
+  paramsSchema?: Record<string, JsonValue>;
+  duration: number;
+};
+
+export type SubtitleWord = {
+  start: number;
+  end: number;
+  text: string;
+  confidence?: number;
+};
+
+export type SubtitleCue = {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+  words?: SubtitleWord[];
+};
+
+export type SubtitleStyle = {
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  background: string;
+  position: "bottom" | "middle" | "top";
+};
+
+export type SubtitleTrack = {
+  id: string;
+  name?: string;
+  cues: SubtitleCue[];
+  style: SubtitleStyle;
+  burnIn: boolean;
+  transcriptId?: string;
+};
+
 export type ProjectSettings = {
   width: number;
   height: number;
@@ -30,159 +162,28 @@ export type ProjectSettings = {
   background: string;
 };
 
-export type TrackKind = "video" | "audio" | "overlay";
-
-export type Fade = {
-  type: "fade";
-  duration: number;
-};
-
-export type Transform = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotation: number;
-  scaleX: number;
-  scaleY: number;
-  anchorX: number;
-  anchorY: number;
-};
-
-export type TextAlign = "left" | "center" | "right";
-
-export type TextStyle = {
-  fontFamily?: string;
-  fontAssetId?: string;
-  fontSize?: number;
-  fontWeight?: number;
-  color?: string;
-  align?: TextAlign;
-  lineHeight?: number;
-};
-
-export type ClipBase = {
-  id: string;
-  start: number;
-  duration: number;
-  transform?: Partial<Transform>;
-  opacity?: number;
-  enter?: Fade;
-  exit?: Fade;
-};
-
-export type ImageFit = "contain" | "cover" | "fill";
-
-export type ImageClip = ClipBase & {
-  type: "image";
-  assetId: string;
-  fit?: ImageFit;
-};
-
-export type TextClip = ClipBase & {
-  type: "text";
-  text: string;
-  style?: TextStyle;
-};
-
-export type ShapeKind = "rect" | "ellipse";
-
-export type ShapeClip = ClipBase & {
-  type: "shape";
-  shape: ShapeKind;
-  fill?: string;
-  stroke?: string;
-  strokeWidth?: number;
-  cornerRadius?: number;
-};
-
-export type SceneClip = ClipBase & {
-  type: "scene";
-  sceneId: string;
-  params?: Record<string, unknown>;
-};
-
-export type SequenceEnd = "hold" | "loop" | "nothing";
-
-export type VideoClip = ClipBase & {
-  type: "video";
-  assetId: string;
-  sourceIn: number;
-  speed?: number;
-  volume?: number;
-  fadeIn?: number;
-  fadeOut?: number;
-};
-
-export type AudioClip = ClipBase & {
-  type: "audio";
-  assetId: string;
-  sourceIn: number;
-  speed?: number;
-  volume?: number;
-  fadeIn?: number;
-  fadeOut?: number;
-};
-
-export type SequenceClip = ClipBase & {
-  type: "sequence";
-  assetId: string;
-  sourceIn: number;
-  speed?: number;
-  atEnd?: SequenceEnd;
-};
-
-export type Clip =
-  ImageClip | TextClip | ShapeClip | SceneClip | VideoClip | AudioClip | SequenceClip;
-
-export type Track = {
-  id: string;
-  kind: TrackKind;
-  muted?: boolean;
-  hidden?: boolean;
-  locked?: boolean;
-  clips: Clip[];
-};
-
-export type SceneFileRef = {
-  path: string;
-  contentHash: string;
-};
-
-export type SceneRecord = {
-  id: string;
-  files: SceneFileRef[];
-  paramsSchema?: Record<string, unknown>;
-  duration: number;
-};
-
-export type SubtitleCue = {
-  start: number;
-  end: number;
-  text: string;
-  words?: { start: number; end: number; text: string }[];
-};
-
-export type SubtitleTrack = {
-  id: string;
-  cues: SubtitleCue[];
-  style?: Record<string, unknown>;
-  burnIn?: boolean;
-  transcriptId?: string;
-};
-
 export type ProjectDocument = {
   id: string;
-  schemaVersion: number;
+  schemaVersion: typeof SCHEMA_VERSION;
   revision: number;
   settings: ProjectSettings;
   tracks: Track[];
-  scenes: SceneRecord[];
-  subtitleTracks?: SubtitleTrack[];
+  scenes: Scene[];
+  subtitleTracks: SubtitleTrack[];
 };
+
+/** Immutable scene bytes. Milestone 2 stores the file at this key. */
+export function sceneContentKey(hash: string): string {
+  return `scenes/${hash}`;
+}
+
+export const defaultTransform: Transform = { x: 0, y: 0, scale: 1, rotation: 0 };
+export const defaultEnter: VisualTransition = { kind: "none" };
+export const defaultExit: VisualTransition = { kind: "none" };
 
 export type AssetKind = "video" | "audio" | "image" | "sequence" | "font";
 
+/** What the asset resolver returns. `hasAlpha` comes from the asset, never the clip. */
 export type ResolvedAsset = {
   id: string;
   kind: AssetKind;

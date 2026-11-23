@@ -22,6 +22,10 @@ describe("silent video encoding", () => {
         "+cgop",
       ]),
     );
+    expect(silentVideoArguments({ fps: 24, gop: 24, outputPath: "out.mp4" })).toContain("png");
+    expect(silentVideoArguments({ fps: 24, gop: 24, outputPath: "out.mp4" }).join(" ")).not.toMatch(
+      /mjpeg|q:v/,
+    );
     expect(() => assertEvenFrameSize(320, 180)).not.toThrow();
     expect(() => assertEvenFrameSize(321, 180)).toThrow(/even dimensions/);
   });

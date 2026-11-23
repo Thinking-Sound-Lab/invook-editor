@@ -12,24 +12,15 @@ import {
   type SequenceClip,
   type ShapeClip,
   type TextClip,
-  type TextStyle,
   type Track,
   type VideoClip,
 } from "./document.js";
 import { TimelineError } from "./errors.js";
-import type { AudioSource, RenderGraph, TextStyleResolved, VisualLayer } from "./graph.js";
+import type { AudioSource, LayerBox, RenderGraph, VisualLayer } from "./graph.js";
 import { assertAcceptedFrameRate } from "./time.js";
-import { resolveTransform } from "./transform.js";
+import { placeBox } from "./transform.js";
 
-const DEFAULT_TEXT: TextStyleResolved = {
-  fontFamily: "Invook Inter",
-  fontAssetId: undefined,
-  fontSize: 64,
-  fontWeight: 400,
-  color: "#ffffff",
-  align: "center",
-  lineHeight: 1.2,
-};
+const TEXT_LINE_HEIGHT = 1.2;
 
 export function resolve(document: ProjectDocument, assetResolver: AssetResolver): RenderGraph {
   const problems: string[] = [];
@@ -105,6 +96,10 @@ export function resolve(document: ProjectDocument, assetResolver: AssetResolver)
     duration,
     layers,
     audio,
+    scenes: document.scenes.map((scene) => ({
+      id: scene.id,
+      files: scene.files.map((file) => ({ path: file.path, hash: file.hash })),
+    })),
   };
 }
 
@@ -122,12 +117,15 @@ function clipTiming(
   if (!Number.isInteger(clip.duration) || clip.duration <= 0) {
     problems.push(`Clip ${clip.id} duration must be a positive whole number of frames.`);
   }
-  if (clip.opacity !== undefined && (clip.opacity < 0 || clip.opacity > 1)) {
+  if (clip.opacity < 0 || clip.opacity > 1) {
     problems.push(`Clip ${clip.id} opacity must be between 0 and 1.`);
   }
+  if (!(clip.transform.scale > 0) || !Number.isFinite(clip.transform.scale)) {
+    problems.push(`Clip ${clip.id} scale must be positive.`);
+  }
   for (const fade of [clip.enter, clip.exit]) {
-    if (!fade) continue;
-    if (fade.type !== "fade" || !Number.isInteger(fade.duration) || fade.duration < 0) {
+    if (fade.kind === "none") continue;
+    if (!Number.isInteger(fade.duration) || fade.duration < 0) {
       problems.push(`Clip ${clip.id} fades must be whole frames.`);
     }
   }
@@ -156,11 +154,11 @@ function layerBase(
   clip: Clip,
   trackId: string,
   stacking: number,
-  settings: ProjectDocument["settings"],
+  box: LayerBox,
   speed: number,
   sourceIn: number,
 ) {
-  const base = {
+  return {
     id: clip.id,
     trackId,
     stacking,
@@ -168,13 +166,10 @@ function layerBase(
     duration: clip.duration,
     speed,
     sourceIn,
-    opacity: clip.opacity ?? 1,
-    transform: resolveTransform(settings, clip.transform),
-  };
-  return {
-    ...base,
-    ...(clip.enter ? { enter: clip.enter } : {}),
-    ...(clip.exit ? { exit: clip.exit } : {}),
+    opacity: clip.opacity,
+    box,
+    enter: clip.enter,
+    exit: clip.exit,
   };
 }
 
@@ -190,7 +185,7 @@ function visualLayer(
   if (clip.type === "image")
     return imageLayer(clip, trackId, stacking, settings, assetResolver, problems);
   if (clip.type === "text") return textLayer(clip, trackId, stacking, settings);
-  if (clip.type === "shape") return shapeLayer(clip, trackId, stacking, settings);
+  if (clip.type === "shape") return shapeLayer(clip, trackId, stacking);
   if (clip.type === "scene")
     return sceneLayer(clip, trackId, stacking, settings, sceneIds, problems);
   if (clip.type === "video")
@@ -208,11 +203,19 @@ function imageLayer(
 ): VisualLayer | undefined {
   const asset = requireAsset(clip.assetId, "image", clip.id, assetResolver, problems);
   if (!asset) return undefined;
+  const speed = positiveSpeed(clip.speed, clip.id, problems);
   return {
     kind: "image",
-    ...layerBase(clip, trackId, stacking, settings, 1, 0),
+    ...layerBase(
+      clip,
+      trackId,
+      stacking,
+      placeBox(clip.transform, asset.width ?? settings.width, asset.height ?? settings.height),
+      speed,
+      wholeFrame(clip.sourceIn, clip.id, "sourceIn", problems),
+    ),
+    assetId: clip.assetId,
     url: asset.url,
-    fit: clip.fit ?? "contain",
     hasAlpha: asset.hasAlpha ?? false,
   };
 }
@@ -225,38 +228,28 @@ function textLayer(
 ): VisualLayer {
   return {
     kind: "text",
-    ...layerBase(clip, trackId, stacking, settings, 1, 0),
+    ...layerBase(
+      clip,
+      trackId,
+      stacking,
+      placeBox(clip.transform, settings.width, clip.fontSize * TEXT_LINE_HEIGHT),
+      1,
+      0,
+    ),
     text: clip.text,
-    style: resolveTextStyle(clip.style),
+    fontFamily: clip.fontFamily,
+    fontSize: clip.fontSize,
+    fill: clip.fill,
+    align: clip.align,
   };
 }
 
-function resolveTextStyle(style: TextStyle | undefined): TextStyleResolved {
-  return {
-    fontFamily: style?.fontFamily ?? DEFAULT_TEXT.fontFamily,
-    fontAssetId: style?.fontAssetId,
-    fontSize: style?.fontSize ?? DEFAULT_TEXT.fontSize,
-    fontWeight: style?.fontWeight ?? DEFAULT_TEXT.fontWeight,
-    color: style?.color ?? DEFAULT_TEXT.color,
-    align: style?.align ?? DEFAULT_TEXT.align,
-    lineHeight: style?.lineHeight ?? DEFAULT_TEXT.lineHeight,
-  };
-}
-
-function shapeLayer(
-  clip: ShapeClip,
-  trackId: string,
-  stacking: number,
-  settings: ProjectDocument["settings"],
-): VisualLayer {
+function shapeLayer(clip: ShapeClip, trackId: string, stacking: number): VisualLayer {
   return {
     kind: "shape",
-    ...layerBase(clip, trackId, stacking, settings, 1, 0),
+    ...layerBase(clip, trackId, stacking, placeBox(clip.transform, clip.width, clip.height), 1, 0),
     shape: clip.shape,
-    fill: clip.fill ?? "#ffffff",
-    stroke: clip.stroke ?? "transparent",
-    strokeWidth: clip.strokeWidth ?? 0,
-    cornerRadius: clip.cornerRadius ?? 0,
+    fill: clip.fill,
   };
 }
 
@@ -274,9 +267,16 @@ function sceneLayer(
   }
   return {
     kind: "scene",
-    ...layerBase(clip, trackId, stacking, settings, 1, 0),
+    ...layerBase(
+      clip,
+      trackId,
+      stacking,
+      placeBox(clip.transform, settings.width, settings.height),
+      1,
+      0,
+    ),
     sceneId: clip.sceneId,
-    params: clip.params ?? {},
+    params: clip.params,
   };
 }
 
@@ -297,10 +297,11 @@ function videoLayer(
       clip,
       trackId,
       stacking,
-      settings,
+      placeBox(clip.transform, asset.width ?? settings.width, asset.height ?? settings.height),
       speed,
       wholeFrame(clip.sourceIn, clip.id, "sourceIn", problems),
     ),
+    assetId: clip.assetId,
     url: asset.url,
     hasAlpha: asset.hasAlpha ?? false,
   };
@@ -327,15 +328,16 @@ function sequenceLayer(
       clip,
       trackId,
       stacking,
-      settings,
+      placeBox(clip.transform, asset.width ?? settings.width, asset.height ?? settings.height),
       speed,
       wholeFrame(clip.sourceIn, clip.id, "sourceIn", problems),
     ),
+    assetId: clip.assetId,
     url: asset.url,
     hasAlpha: asset.hasAlpha ?? false,
     frameCount: asset.frameCount,
     assetFps: asset.fps,
-    atEnd: clip.atEnd ?? "hold",
+    atEnd: clip.atEnd,
   };
 }
 
@@ -356,9 +358,9 @@ function audioSource(
     duration: clip.duration,
     sourceIn: wholeFrame(clip.sourceIn, clip.id, "sourceIn", problems),
     speed: positiveSpeed(clip.speed, clip.id, problems),
-    volume: clip.volume ?? 1,
-    fadeIn: clip.fadeIn ?? 0,
-    fadeOut: clip.fadeOut ?? 0,
+    volume: clip.volume,
+    fadeIn: clip.fadeIn,
+    fadeOut: clip.fadeOut,
     muted: track.muted === true,
   };
 }
@@ -382,10 +384,9 @@ function requireAsset(
   return asset;
 }
 
-function positiveSpeed(speed: number | undefined, clipId: string, problems: string[]): number {
-  const value = speed ?? 1;
-  if (!(value > 0)) problems.push(`Clip ${clipId} speed must be positive.`);
-  return value;
+function positiveSpeed(speed: number, clipId: string, problems: string[]): number {
+  if (!(speed > 0)) problems.push(`Clip ${clipId} speed must be positive.`);
+  return speed;
 }
 
 function wholeFrame(value: number, clipId: string, field: string, problems: string[]): number {

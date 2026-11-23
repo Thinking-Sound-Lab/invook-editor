@@ -3,13 +3,30 @@
 
 import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core";
 
-export const CHROME_ARGS = [
-  "--no-sandbox",
-  "--disable-dev-shm-usage",
+/**
+ * Software GL. SwiftShader on this host opens an X display unless Ozone is
+ * headless, so the flag is always set. HOME is left as the process environment:
+ * replacing it drops the X authority file and WebGL then fails to initialise.
+ */
+const SWIFTSHADER_ARGS = [
   "--use-gl=angle",
   "--use-angle=swiftshader",
   "--enable-unsafe-swiftshader",
+  "--enable-webgl",
+  "--ignore-gpu-blocklist",
+  "--ozone-platform=headless",
+];
+
+/** These make Page.captureScreenshot time out. A screenshot browser does not get them. */
+const BEGIN_FRAME_ARGS = [
+  "--enable-begin-frame-control",
   "--run-all-compositor-stages-before-draw",
+];
+
+export const CHROME_ARGS = [
+  "--no-sandbox",
+  "--disable-dev-shm-usage",
+  ...SWIFTSHADER_ARGS,
   "--disable-threaded-animation",
   "--disable-threaded-scrolling",
   "--disable-checker-imaging",
@@ -34,12 +51,29 @@ export const CHROME_ARGS = [
 
 export type CaptureKind = "begin-frame" | "screenshot";
 
-export async function launchChrome(executablePath: string): Promise<Browser> {
+/** One capture kind per browser. Screenshot launches omit the begin-frame flags. */
+export function chromeLaunchArgs(kind: CaptureKind): string[] {
+  return kind === "begin-frame" ? [...CHROME_ARGS, ...BEGIN_FRAME_ARGS] : [...CHROME_ARGS];
+}
+
+/**
+ * The child inherits this process environment, including HOME. Do not point
+ * HOME at an empty directory: SwiftShader then fails with eglInitialize.
+ */
+export function chromeEnvironment(): NodeJS.ProcessEnv {
+  return process.env;
+}
+
+export async function launchChrome(
+  executablePath: string,
+  kind: CaptureKind = "begin-frame",
+): Promise<Browser> {
   return puppeteer.launch({
     executablePath,
     headless: true,
     protocolTimeout: 30_000,
-    args: CHROME_ARGS,
+    args: chromeLaunchArgs(kind),
+    env: chromeEnvironment(),
     defaultViewport: null,
   });
 }

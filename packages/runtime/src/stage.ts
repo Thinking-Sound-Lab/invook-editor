@@ -159,7 +159,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     const element = document.createElement("div");
     element.dataset["clipId"] = layer.id;
     root.append(element);
-    if (layer.kind === "image") mountImage(document, element, layer.url, layer.fit);
+    if (layer.kind === "image") mountImage(document, element, layer.url);
     if (layer.kind === "text") mountText(element, layer);
     if (layer.kind === "shape") mountShape(element, layer);
     if (layer.kind === "scene") return mountScene(document, element, layer, options, assets, fps);
@@ -239,35 +239,31 @@ async function mountScene(
   return { layer, element, shadow, context, frames, random };
 }
 
-function mountImage(document: Document, element: HTMLElement, url: string, fit: string): void {
+function mountImage(document: Document, element: HTMLElement, url: string): void {
   const image = document.createElement("img");
   image.alt = "";
   image.src = url;
   image.style.width = "100%";
   image.style.height = "100%";
-  image.style.objectFit = fit;
+  image.style.objectFit = "fill";
   image.style.display = "block";
   element.append(image);
 }
 
 function mountText(element: HTMLElement, layer: TextLayer): void {
   const align =
-    layer.style.align === "left"
-      ? "flex-start"
-      : layer.style.align === "right"
-        ? "flex-end"
-        : "center";
+    layer.align === "left" ? "flex-start" : layer.align === "right" ? "flex-end" : "center";
   const label = element.ownerDocument.createElement("div");
   label.style.display = "flex";
   label.style.alignItems = "center";
   label.style.justifyContent = align;
   label.style.width = "100%";
   label.style.height = "100%";
-  label.style.color = layer.style.color;
-  label.style.fontFamily = `"${layer.style.fontFamily}", sans-serif`;
-  label.style.fontSize = `${layer.style.fontSize}px`;
-  label.style.fontWeight = String(layer.style.fontWeight);
-  label.style.lineHeight = String(layer.style.lineHeight);
+  label.style.color = layer.fill;
+  label.style.fontFamily = `"${layer.fontFamily}", sans-serif`;
+  label.style.fontSize = `${layer.fontSize}px`;
+  label.style.fontWeight = "400";
+  label.style.lineHeight = "1.2";
   label.style.whiteSpace = "pre-wrap";
   // A layer of its own, painted at full opacity. The clip opacity is applied
   // when that layer is composited, so a fade does not re-rasterise the glyphs.
@@ -278,10 +274,7 @@ function mountText(element: HTMLElement, layer: TextLayer): void {
 
 function mountShape(element: HTMLElement, layer: Extract<VisualLayer, { kind: "shape" }>): void {
   element.style.background = layer.fill;
-  element.style.boxSizing = "border-box";
-  element.style.border =
-    layer.strokeWidth > 0 ? `${layer.strokeWidth}px solid ${layer.stroke}` : "none";
-  element.style.borderRadius = layer.shape === "ellipse" ? "50%" : `${layer.cornerRadius}px`;
+  element.style.borderRadius = layer.shape === "ellipse" ? "50%" : "0";
 }
 
 function applyBox(
@@ -290,15 +283,15 @@ function applyBox(
   opacity: number,
   visible: boolean,
 ): void {
-  const box = layer.transform;
+  const box = layer.box;
   element.style.position = "absolute";
   element.style.margin = "0";
-  element.style.left = `${box.x - box.anchorX * box.width}px`;
-  element.style.top = `${box.y - box.anchorY * box.height}px`;
+  element.style.left = `${box.x}px`;
+  element.style.top = `${box.y}px`;
   element.style.width = `${box.width}px`;
   element.style.height = `${box.height}px`;
-  element.style.transformOrigin = `${box.anchorX * 100}% ${box.anchorY * 100}%`;
-  element.style.transform = `rotate(${box.rotation}deg) scale(${box.scaleX}, ${box.scaleY})`;
+  element.style.transformOrigin = "center";
+  element.style.transform = `rotate(${box.rotation}deg) scale(${box.scale})`;
   element.style.opacity = visible ? String(opacity) : "0";
   element.style.visibility = visible ? "visible" : "hidden";
   element.style.zIndex = String(layer.stacking);

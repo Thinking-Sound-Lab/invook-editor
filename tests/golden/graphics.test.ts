@@ -41,6 +41,11 @@ function sha256(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+const identity = { x: 0, y: 0, scale: 1, rotation: 0 };
+const none = { kind: "none" as const };
+const media = { sourceIn: 0, speed: 1, volume: 1, fadeIn: 0, fadeOut: 0 };
+const flags = { muted: false, hidden: false, locked: false };
+
 function project(): ProjectDocument {
   return {
     id: "graphics",
@@ -56,53 +61,69 @@ function project(): ProjectDocument {
       {
         id: "base",
         kind: "overlay",
+        ...flags,
         clips: [
           {
             id: "panel",
             type: "shape",
             shape: "rect",
             fill: "#e24a4a",
-            cornerRadius: 10,
+            width: 100,
+            height: 64,
             start: 0,
             duration: 12,
-            transform: { x: 78, y: 90, width: 100, height: 64, anchorX: 0.5, anchorY: 0.5 },
+            transform: { x: 28, y: 58, scale: 1, rotation: 0 },
+            opacity: 1,
+            enter: none,
+            exit: none,
           },
         ],
       },
       {
         id: "media",
         kind: "overlay",
+        ...flags,
         clips: [
           {
             id: "mark",
             type: "image",
             assetId: "mark",
-            fit: "contain",
             start: 0,
             duration: 12,
-            transform: { x: 250, y: 78, width: 72, height: 72 },
+            transform: { x: 226, y: 54, scale: 1.5, rotation: 0 },
+            opacity: 1,
+            enter: none,
+            exit: none,
+            ...media,
           },
         ],
       },
       {
         id: "type",
         kind: "overlay",
+        ...flags,
         clips: [
           {
             id: "title",
             type: "text",
             text: "Invook",
+            fontFamily: "Invook Inter",
+            fontSize: 42,
+            fill: "#f4f1ea",
+            align: "center",
             start: 0,
             duration: 12,
-            enter: { type: "fade", duration: 8 },
-            style: { fontFamily: "Invook Inter", fontSize: 42, color: "#f4f1ea", align: "center" },
-            transform: { x: 160, y: 36, width: 280, height: 56 },
+            transform: { x: 0, y: 8, scale: 1, rotation: 0 },
+            opacity: 1,
+            enter: { kind: "fade", duration: 8 },
+            exit: none,
           },
         ],
       },
       {
         id: "code",
         kind: "overlay",
+        ...flags,
         clips: [
           {
             id: "lower",
@@ -111,7 +132,10 @@ function project(): ProjectDocument {
             start: 0,
             duration: 12,
             params: { label: "Scene" },
-            transform: { x: 160, y: 140, width: 280, height: 64 },
+            transform: identity,
+            opacity: 1,
+            enter: none,
+            exit: none,
           },
         ],
       },
@@ -119,14 +143,16 @@ function project(): ProjectDocument {
     scenes: [
       {
         id: "lower",
+        name: "Lower third",
         duration: 12,
         files: [
-          { path: "scene.html", contentHash: sha256(sceneHtml) },
-          { path: "scene.css", contentHash: sha256(sceneCss) },
-          { path: "scene.js", contentHash: sha256(sceneJs) },
+          { path: "scene.html", hash: sha256(sceneHtml) },
+          { path: "scene.css", hash: sha256(sceneCss) },
+          { path: "scene.js", hash: sha256(sceneJs) },
         ],
       },
     ],
+    subtitleTracks: [],
   };
 }
 
@@ -155,6 +181,8 @@ function source(directory: string) {
         path: join(directory, "mark.png"),
         mediaType: "image/png",
         hasAlpha: true,
+        width: 48,
+        height: 48,
       },
     },
     scenes: {

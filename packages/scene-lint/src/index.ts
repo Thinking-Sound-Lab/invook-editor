@@ -3,5 +3,12 @@
 
 export const packageId = "@invook/scene-lint" as const;
 
-export { lintScene, MAX_SCENE_FILE_BYTES } from "./lint.js";
+export {
+  HEAVY_BLUR_LAYERS,
+  HEAVY_SHADER_ITERATIONS,
+  lintScene,
+  lintSceneFile,
+  MAX_SCENE_FILE_BYTES,
+  sceneUsesWebGL,
+} from "./lint.js";
 export type { Finding, LintResult, SceneLintFile } from "./lint.js";

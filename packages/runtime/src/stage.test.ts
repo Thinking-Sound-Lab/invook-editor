@@ -9,6 +9,10 @@ import { describe, expect, it } from "vitest";
 import { installClock } from "./clock.js";
 import { createRuntime } from "./stage.js";
 
+const identity = { x: 0, y: 0, scale: 1, rotation: 0 };
+const none = { kind: "none" as const };
+const flags = { muted: false, hidden: false, locked: false };
+
 const documentModel: ProjectDocument = {
   id: "p",
   schemaVersion: 1,
@@ -23,22 +27,29 @@ const documentModel: ProjectDocument = {
     {
       id: "type",
       kind: "overlay",
+      ...flags,
       clips: [
         {
           id: "title",
           type: "text",
           text: "Invook",
+          fontFamily: "Invook Inter",
+          fontSize: 24,
+          fill: "#ffffff",
+          align: "center",
           start: 0,
           duration: 12,
           opacity: 1,
-          enter: { type: "fade", duration: 6 },
-          transform: { x: 100, y: 20, width: 120, height: 30 },
+          enter: { kind: "fade", duration: 6 },
+          exit: none,
+          transform: identity,
         },
       ],
     },
     {
       id: "scenes",
       kind: "overlay",
+      ...flags,
       clips: [
         {
           id: "badge",
@@ -47,12 +58,23 @@ const documentModel: ProjectDocument = {
           start: 0,
           duration: 12,
           params: { label: "Cut" },
-          transform: { x: 40, y: 70, width: 80, height: 24 },
+          transform: identity,
+          opacity: 1,
+          enter: none,
+          exit: none,
         },
       ],
     },
   ],
-  scenes: [{ id: "badge", files: [{ path: "scene.html", contentHash: "h" }], duration: 12 }],
+  scenes: [
+    {
+      id: "badge",
+      name: "Badge",
+      files: [{ path: "scene.html", hash: "ab".repeat(32) }],
+      duration: 12,
+    },
+  ],
+  subtitleTracks: [],
 };
 
 describe("createRuntime", () => {

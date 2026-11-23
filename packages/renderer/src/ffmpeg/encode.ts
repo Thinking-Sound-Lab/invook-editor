@@ -3,6 +3,11 @@
 
 import type { FfmpegRunner } from "./runner.js";
 
+/**
+ * Frames stay PNG. JPEG q=2 identified the spike's flat test clip, and a
+ * synthetic hard edge erred by 12. It is not the transport until a golden of
+ * text over a video frame exists. Video clips themselves are Milestone 3.
+ */
 export function silentVideoArguments(options: {
   fps: number;
   gop: number;

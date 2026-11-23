@@ -5,6 +5,9 @@
  * chrome-headless-shell 158.0.8127.36, the Stable channel on 22 November 2026.
  * The sha256 is of the zip downloaded from the Chrome for Testing URL below.
  * Platforms that are not listed here are not pinned: do not invent a checksum.
+ *
+ * System Google Chrome 157 does not expose HeadlessExperimental.beginFrame in
+ * either headless mode. The renderer uses this pin and does not fall back to it.
  */
 export const CHROME_VERSION = "158.0.8127.36";
 

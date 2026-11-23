@@ -2,23 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
-  Fade,
   FrameRate,
-  ImageFit,
+  JsonValue,
+  SceneFile,
   SequenceEnd,
   ShapeKind,
   TextAlign,
-  Transform,
+  VisualTransition,
 } from "./document.js";
 
-export type TextStyleResolved = {
-  fontFamily: string;
-  fontAssetId: string | undefined;
-  fontSize: number;
-  fontWeight: number;
-  color: string;
-  align: TextAlign;
-  lineHeight: number;
+/** Placement derived from the document transform plus an intrinsic size. Not a document field. */
+export type LayerBox = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scale: number;
+  rotation: number;
 };
 
 type LayerBase = {
@@ -30,47 +30,49 @@ type LayerBase = {
   speed: number;
   sourceIn: number;
   opacity: number;
-  transform: Transform;
-  enter?: Fade;
-  exit?: Fade;
+  box: LayerBox;
+  enter: VisualTransition;
+  exit: VisualTransition;
 };
 
 export type ImageLayer = LayerBase & {
   kind: "image";
+  assetId: string;
   url: string;
-  fit: ImageFit;
   hasAlpha: boolean;
 };
 
 export type TextLayer = LayerBase & {
   kind: "text";
   text: string;
-  style: TextStyleResolved;
+  fontFamily: string;
+  fontSize: number;
+  fill: string;
+  align: TextAlign;
 };
 
 export type ShapeLayer = LayerBase & {
   kind: "shape";
   shape: ShapeKind;
   fill: string;
-  stroke: string;
-  strokeWidth: number;
-  cornerRadius: number;
 };
 
 export type SceneLayer = LayerBase & {
   kind: "scene";
   sceneId: string;
-  params: Record<string, unknown>;
+  params: Record<string, JsonValue>;
 };
 
 export type VideoLayer = LayerBase & {
   kind: "video";
+  assetId: string;
   url: string;
   hasAlpha: boolean;
 };
 
 export type SequenceLayer = LayerBase & {
   kind: "sequence";
+  assetId: string;
   url: string;
   hasAlpha: boolean;
   frameCount: number;
@@ -107,6 +109,7 @@ export type RenderGraph = {
   duration: number;
   layers: VisualLayer[];
   audio: AudioSource[];
+  scenes: { id: string; files: SceneFile[] }[];
 };
 
 export const GRAPHICS_KINDS = ["image", "text", "shape", "scene"] as const;

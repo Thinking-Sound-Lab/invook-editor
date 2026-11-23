@@ -33,6 +33,7 @@ COPY --from=ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 COPY --from=ffmpeg /usr/local/share/licenses/ffmpeg /usr/local/share/licenses/ffmpeg
 
+# chrome-headless-shell, not system Chrome: Chrome 157 has no begin-frame capture.
 ARG CHROME_URL=https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.36/linux64/chrome-headless-shell-linux64.zip
 ARG CHROME_SHA256=2d3a23017323c54fd457a678e4351f895c4076d8050e39d5aa6247f93448b73a
 RUN curl -fsSL "$CHROME_URL" -o /tmp/chrome.zip \

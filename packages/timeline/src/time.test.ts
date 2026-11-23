@@ -28,8 +28,8 @@ describe("time", () => {
 
 describe("opacity", () => {
   it("fades in and out linearly", () => {
-    const enter = { type: "fade" as const, duration: 10 };
-    const exit = { type: "fade" as const, duration: 10 };
+    const enter = { kind: "fade" as const, duration: 10 };
+    const exit = { kind: "fade" as const, duration: 10 };
     expect(opacityAtFrame(0, 30, 1, enter, exit)).toBe(0);
     expect(opacityAtFrame(5, 30, 1, enter, exit)).toBeCloseTo(0.5);
     expect(opacityAtFrame(15, 30, 1, enter, exit)).toBe(1);

@@ -1,37 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ProjectSettings, Transform } from "./document.js";
+import type { Transform } from "./document.js";
+import type { LayerBox } from "./graph.js";
 
-export function defaultTransform(settings: ProjectSettings): Transform {
-  return {
-    x: settings.width / 2,
-    y: settings.height / 2,
-    width: settings.width,
-    height: settings.height,
-    rotation: 0,
-    scaleX: 1,
-    scaleY: 1,
-    anchorX: 0.5,
-    anchorY: 0.5,
-  };
-}
+export { defaultTransform } from "./document.js";
 
-export function resolveTransform(
-  settings: ProjectSettings,
-  partial: Partial<Transform> | undefined,
-): Transform {
-  const base = defaultTransform(settings);
-  if (!partial) return base;
+/**
+ * x and y are the top left of the unscaled box. Scale and rotation are around
+ * its centre. Text uses the project frame as its box, because a text clip has
+ * alignment but no width. Shapes use their own width and height. Images, video
+ * and sequences use the asset's dimensions.
+ */
+export function placeBox(transform: Transform, width: number, height: number): LayerBox {
   return {
-    x: partial.x ?? base.x,
-    y: partial.y ?? base.y,
-    width: partial.width ?? base.width,
-    height: partial.height ?? base.height,
-    rotation: partial.rotation ?? base.rotation,
-    scaleX: partial.scaleX ?? base.scaleX,
-    scaleY: partial.scaleY ?? base.scaleY,
-    anchorX: partial.anchorX ?? base.anchorX,
-    anchorY: partial.anchorY ?? base.anchorY,
+    x: transform.x,
+    y: transform.y,
+    width,
+    height,
+    scale: transform.scale,
+    rotation: transform.rotation,
   };
 }

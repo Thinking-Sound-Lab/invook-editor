@@ -6,9 +6,10 @@ import { join } from "node:path";
 import type { Browser, CDPSession, Page } from "puppeteer-core";
 import { framesPerSecond } from "@invook/timeline";
 import { ensureChrome } from "./browser/chrome.js";
+import { createFrameClock, advanceFrameClock, type FrameClock } from "./browser/frame-clock.js";
 import { type CaptureKind, launchChrome, openCapturePage } from "./browser/launch.js";
 import { bundleRuntime } from "./bundle.js";
-import { type RenderSource, prepareComposition } from "./compose.js";
+import { type LocalAsset, type RenderSource, prepareComposition } from "./compose.js";
 import { encodePngFrames, assertEvenFrameSize } from "./ffmpeg/encode.js";
 import {
   assertH264Encoder,
@@ -47,6 +48,22 @@ export type RenderOptions = RenderSource & {
   capture?: CaptureKind;
   frameTimeoutMs?: number;
   ffmpeg?: FfmpegRunner;
+  /** Output width. Height keeps the project aspect. Omit to render at project size. */
+  outputWidth?: number;
+};
+
+export type DocumentScene = {
+  id: string;
+  files: readonly { path: string; content: string }[];
+};
+
+/** The still request Milestone 2's render backend already builds. */
+export type DocumentStillRequest = {
+  document: RenderSource["document"];
+  frame: number;
+  width: number;
+  scenes: readonly DocumentScene[];
+  assets?: Record<string, LocalAsset>;
 };
 
 declare global {
@@ -58,33 +75,71 @@ declare global {
   }
 }
 
+export async function renderDocumentStill(request: DocumentStillRequest): Promise<{
+  contentType: "image/png";
+  bytes: Uint8Array;
+  notes: string[];
+  metadata: RenderMetadata;
+}> {
+  if (!(request.width > 0)) throw new Error("A still needs a positive output width.");
+  const scenes: Record<string, Record<string, string>> = {};
+  for (const scene of request.scenes) {
+    scenes[scene.id] = Object.fromEntries(scene.files.map((file) => [file.path, file.content]));
+  }
+  const result = await renderStill({
+    document: request.document,
+    assets: request.assets ?? {},
+    scenes,
+    frame: request.frame,
+    outputWidth: request.width,
+  });
+  return {
+    contentType: "image/png",
+    bytes: result.png,
+    notes: result.notes,
+    metadata: result.metadata,
+  };
+}
+
 export async function captureFrames(
   options: RenderOptions & { frames: readonly number[] },
 ): Promise<{ pngs: Buffer[]; metadata: RenderMetadata; notes: string[] }> {
   const capture = options.capture ?? "begin-frame";
-  return usingPage(options, capture, async ({ page, session, graph, notes, metadata }) => {
+  return usingPage(options, capture, async ({ page, session, graph, notes, metadata, clock }) => {
     const pngs: Buffer[] = [];
     for (const frame of options.frames) {
       if (frame < 0 || frame >= graph.duration) {
         throw new Error(`Frame ${frame} is outside 0..${graph.duration - 1}.`);
       }
       await seekTo(page, frame, options.frameTimeoutMs ?? 10_000);
-      pngs.push(await captureFrame(session, page, capture, frame, graph.fps));
+      pngs.push(await captureFrame(session, page, capture, frame, graph.fps, clock));
     }
     return { pngs, metadata, notes };
   });
+}
+
+/** Frame capture used by a chunk worker. `frames` are whole composition frames. */
+export const renderFrames = captureFrames;
+
+/** Half-open range `[frameStart, frameEnd)`, the shape of a planned chunk. */
+export function renderFrameRange(
+  options: RenderOptions & { frameStart: number; frameEnd: number },
+): ReturnType<typeof renderFrames> {
+  const frames: number[] = [];
+  for (let frame = options.frameStart; frame < options.frameEnd; frame += 1) frames.push(frame);
+  return renderFrames({ ...options, frames });
 }
 
 export async function renderStill(
   options: RenderOptions & { frame: number },
 ): Promise<StillResult> {
   const capture = options.capture ?? "begin-frame";
-  return usingPage(options, capture, async ({ page, session, graph, notes, metadata }) => {
+  return usingPage(options, capture, async ({ page, session, graph, notes, metadata, clock }) => {
     if (options.frame < 0 || options.frame >= graph.duration) {
       throw new Error(`Frame ${options.frame} is outside 0..${graph.duration - 1}.`);
     }
     await seekTo(page, options.frame, options.frameTimeoutMs ?? 10_000);
-    const png = await captureFrame(session, page, capture, options.frame, graph.fps);
+    const png = await captureFrame(session, page, capture, options.frame, graph.fps, clock);
     return { png, metadata, notes };
   });
 }
@@ -99,7 +154,9 @@ export async function renderVideo(
       ? createProcessFfmpegRunner(options.ffmpegPath)
       : createProcessFfmpegRunner());
   await assertH264Encoder(runner);
-  return usingPage(options, capture, async ({ page, session, graph, notes, metadata }) => {
+  // Every frame of this file uses the same capture path. A screenshot check is a
+  // separate browser, launched without begin-frame flags.
+  return usingPage(options, capture, async ({ page, session, graph, notes, metadata, clock }) => {
     assertEvenFrameSize(graph.width, graph.height);
     if (graph.duration <= 0) throw new Error("The project has no frames.");
     const fps = framesPerSecond(graph.fps);
@@ -110,7 +167,7 @@ export async function renderVideo(
       for (let frame = 0; frame < graph.duration; frame += 1) {
         const started = Date.now();
         await seekTo(page, frame, options.frameTimeoutMs ?? 10_000);
-        const png = await captureFrame(session, page, capture, frame, graph.fps);
+        const png = await captureFrame(session, page, capture, frame, graph.fps, clock);
         captureMs += Date.now() - started;
         yield png;
       }
@@ -139,6 +196,7 @@ async function usingPage<T>(
     graph: Awaited<ReturnType<typeof prepareComposition>>["graph"];
     notes: string[];
     metadata: RenderMetadata;
+    clock: FrameClock;
   }) => Promise<T>,
 ): Promise<T> {
   const executablePath = options.chromePath
@@ -148,14 +206,15 @@ async function usingPage<T>(
   const loopback = await startLoopback();
   let browser: Browser | undefined;
   try {
-    const prepared = await prepareComposition(options, loopback.origin, loopback.files);
+    const scale = outputScale(options.document.settings.width, options.outputWidth);
+    const prepared = await prepareComposition(options, loopback.origin, loopback.files, scale);
     loopback.html = prepared.html;
     await publishBundle(bundled.directory, loopback.files);
-    browser = await launchChrome(executablePath);
+    browser = await launchChrome(executablePath, capture);
     const opened = await openCapturePage(browser, {
       kind: capture,
-      width: prepared.graph.width,
-      height: prepared.graph.height,
+      width: Math.max(1, Math.round(prepared.graph.width * scale)),
+      height: Math.max(1, Math.round(prepared.graph.height * scale)),
       url: `${loopback.origin}/`,
       port: loopback.port,
     });
@@ -185,6 +244,7 @@ async function usingPage<T>(
       graph: prepared.graph,
       notes: prepared.notes,
       metadata,
+      clock: createFrameClock(),
     });
   } finally {
     await browser?.close();
@@ -211,6 +271,12 @@ async function publishBundle(
       type: "text/javascript; charset=utf-8",
     });
   }
+}
+
+function outputScale(projectWidth: number, outputWidth: number | undefined): number {
+  if (outputWidth === undefined) return 1;
+  if (!(projectWidth > 0)) throw new Error("The project width must be positive.");
+  return outputWidth / projectWidth;
 }
 
 async function seekTo(page: Page, frame: number, timeoutMs: number): Promise<void> {
@@ -241,18 +307,20 @@ async function captureFrame(
   capture: CaptureKind,
   frame: number,
   fps: { numerator: number; denominator: number },
+  clock: FrameClock,
 ): Promise<Buffer> {
   if (capture === "screenshot") {
     const bytes = await page.screenshot({ type: "png", captureBeyondViewport: false });
     return Buffer.from(bytes);
   }
-  // Virtual time only moves forward. The frame's appearance comes from the
-  // runtime seek, so the timestamp here is not the composition clock.
+  // The picture comes from the runtime seek. The timestamp only has to move
+  // forward: a backwards tick makes Chrome return the previous frame.
   // A fixed attempt count keeps a cold page and a warm page on the same path.
   const interval = (1000 * fps.denominator) / fps.numerator;
   let png: Buffer | undefined;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const result = await session.send("HeadlessExperimental.beginFrame", {
+      frameTimeTicks: advanceFrameClock(clock, interval),
       interval,
       screenshot: { format: "png" },
     });
