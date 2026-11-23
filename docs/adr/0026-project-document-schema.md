@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# ADR 0025: Project document schema version 1
+# ADR 0026: Project document schema version 1
 
 - Status: accepted
 - Date: 2026-11-23

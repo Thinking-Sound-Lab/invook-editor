@@ -15,7 +15,7 @@ Invook is maintainer-led. The licence is Apache-2.0 and stays an OSI-approved li
 | Reviewer    | Approve changes in the areas named in [MAINTAINERS.md](MAINTAINERS.md) |
 | Maintainer  | Merge, release, and vote                                               |
 
-Release credentials and incoming security reports are limited to maintainers. Releases are built in CI from a tag. Nobody publishes a release from a laptop.
+The current maintainer is [@abhishekucs](https://github.com/abhishekucs), listed in [MAINTAINERS.md](MAINTAINERS.md). Release credentials and incoming security reports are limited to maintainers. Reports can also go to [abhishek@thinkingsoundlab.com](mailto:abhishek@thinkingsoundlab.com). Releases are built in CI from a tag. Nobody publishes a release from a laptop.
 
 ## Decisions
 

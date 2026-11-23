@@ -19,4 +19,4 @@ Dependencies point inward, as section 13 describes, and dependency-cruiser fails
 
 ## Consequences
 
-A port, schema, or governance change needs an ADR. The scaffold does not declare port interfaces, because an interface is added only with a second implementation or a test fake.
+A port, schema, or governance change needs an ADR. The scaffold does not declare port interfaces, because an interface is added only with a second implementation or a test fake. CodeQL and dependency review are deferred by [ADR 0025](0025-defer-codeql-and-dependency-review.md).

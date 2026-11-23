@@ -19,7 +19,7 @@ Use GitHub private vulnerability reporting:
 
 <https://github.com/Thinking-Sound-Lab/invook-editor/security/advisories/new>
 
-A public mailbox is not published yet. [MAINTAINERS.md](MAINTAINERS.md) will list one when the maintainers have one. Until then, the advisory form is the only channel.
+If that form is unavailable, email [abhishek@thinkingsoundlab.com](mailto:abhishek@thinkingsoundlab.com). Do not send a vulnerability to a public list.
 
 ## What to expect
 
@@ -49,3 +49,5 @@ These are GitHub settings, not files in the tree:
 - Branch protection on `main`: no direct pushes, no force pushes, no deletion, required status checks, and one approving review from someone other than the author.
 - Discussions, so [SUPPORT.md](SUPPORT.md) has a place for questions.
 - Two-factor authentication for maintainers.
+
+Code scanning and dependency review are not workflows yet. [ADR 0025](docs/adr/0025-defer-codeql-and-dependency-review.md) says when to put them back.

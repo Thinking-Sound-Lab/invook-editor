@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# ADR 0026: Ports ship with a local adapter and a fake
+# ADR 0027: Ports ship with a local adapter and a fake
 
 - Status: accepted
 - Date: 2026-11-23

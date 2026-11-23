@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# ADR 0027: One registry for MCP, REST and the CLI
+# ADR 0028: One registry for MCP, REST and the CLI
 
 - Status: accepted
 - Date: 2026-11-23
