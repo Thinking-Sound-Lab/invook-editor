@@ -26,10 +26,14 @@
     "access": "public"
   },
   "dependencies": {
+    "@fontsource/inter": "5.3.0",
     "@invook/runtime": "workspace:*",
-    "@invook/timeline": "workspace:*"
+    "@invook/timeline": "workspace:*",
+    "esbuild": "0.28.2",
+    "puppeteer-core": "25.18.1"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

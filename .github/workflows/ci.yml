@@ -56,6 +56,15 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Install ffmpeg and the headless-shell libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+            libgbm1 libpango-1.0-0 libcairo2 libxshmfence1 fonts-liberation
+          sudo apt-get install -y libasound2t64 || sudo apt-get install -y libasound2
+
       - name: Test
         run: pnpm test
 
@@ -150,3 +159,50 @@ jobs:
           TEMPORAL_ADDRESS: 127.0.0.1:7233
           TEMPORAL_NAMESPACE: default
         run: pnpm test:services
+
+  renderer-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+
+      - name: Build the pinned ffmpeg image
+        run: third_party/ffmpeg/build.sh
+
+      - name: Build the renderer image
+        run: docker build -f functions/render/Dockerfile -t invook-render:local .
+
+      - name: Render the sample inside the image
+        run: |
+          mkdir -p "$RUNNER_TEMP/render-out"
+          docker run --rm \
+            -v "$RUNNER_TEMP/render-out:/out" \
+            invook-render:local \
+            functions/render/sample/project.json /out/sample.mp4
+          docker run --rm --entrypoint ffprobe \
+            -v "$RUNNER_TEMP/render-out:/out" \
+            invook-render:local \
+            -v error -count_frames \
+            -show_entries stream=codec_type,codec_name,width,height,nb_read_frames \
+            -of json /out/sample.mp4 > "$RUNNER_TEMP/render-out/probe.json"
+          node --input-type=module -e "
+            import { readFile } from 'node:fs/promises';
+            const probe = JSON.parse(await readFile(process.env.RUNNER_TEMP + '/render-out/probe.json', 'utf8'));
+            const video = probe.streams?.find((stream) => stream.codec_type === 'video');
+            const audio = probe.streams?.some((stream) => stream.codec_type === 'audio');
+            if (!video || video.codec_name !== 'h264' || video.width !== 320 || video.height !== 180) {
+              throw new Error('Unexpected video stream: ' + JSON.stringify(probe));
+            }
+            if (Number(video.nb_read_frames) !== 12) {
+              throw new Error('Expected 12 frames, got ' + video.nb_read_frames);
+            }
+            if (audio) throw new Error('The sample MP4 is not silent.');
+          "

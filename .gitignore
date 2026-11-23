@@ -16,3 +16,4 @@ coverage/
 *.pem
 .supabase/
 .invook/
+third_party/ffmpeg/.cache/
