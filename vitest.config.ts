@@ -13,7 +13,13 @@ export default defineConfig({
       "infra/**/*.test.ts",
       "scripts/**/*.test.mjs",
     ],
-    exclude: ["**/dist/**", "**/fixtures/**", "**/node_modules/**", "**/.next/**"],
+    exclude: [
+      "**/dist/**",
+      "**/fixtures/**",
+      "**/node_modules/**",
+      "**/.next/**",
+      "**/*.services.test.ts",
+    ],
     passWithNoTests: false,
   },
 });

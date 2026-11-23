@@ -56,7 +56,7 @@ describe("port contracts on the in-memory fakes", () => {
         },
       }),
     );
-    expect(starts).toBe(1);
+    expect(starts).toBe(2);
     await renderBackendContract(createMemoryRenderBackend());
     await mediaFunctionsContract(createMemoryMedia());
     await realtimeBusContract(createMemoryRealtimeBus());

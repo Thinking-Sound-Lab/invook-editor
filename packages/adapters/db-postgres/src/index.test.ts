@@ -23,17 +23,43 @@ describe("@invook/db-postgres", () => {
       "utf8",
     );
     await client.exec(migration);
+    await client.exec("SELECT set_config('invook.mcp_audience', 'https://example/mcp', false)");
     const db = drizzle(client, { schema: tables }) as unknown as Database;
-    const repos = createRepositories(db);
+    const repos = createRepositories(db, { kind: "system" });
     await projectRepoContract(repos.projects);
     await assetAndRenderContract(repos.assets, repos.renders);
 
-    await client.exec("SET ROLE invook_rls");
-    await client.exec("SELECT set_config('request.jwt.claim.sub', 'user_1', false)");
-    const own = await client.query<{ id: string }>("SELECT id FROM projects");
-    expect(own.rows.map((row) => row.id)).toEqual(["prj_contract"]);
-    await client.exec("SELECT set_config('request.jwt.claim.sub', 'user_2', false)");
-    const other = await client.query<{ id: string }>("SELECT id FROM projects");
-    expect(other.rows).toEqual([]);
+    const other = createRepositories(db, { kind: "user", userId: "user_2" });
+    expect(await other.projects.get("prj_contract")).toBeNull();
+    const owner = createRepositories(db, { kind: "user", userId: "user_1" });
+    expect((await owner.projects.get("prj_contract"))?.ownerId).toBe("user_1");
+    expect(await other.assets.get("ast_1")).toBeNull();
+    expect(await other.renders.get("rnd_1")).toBeNull();
+    await repos.apiKeys.insert({
+      id: "key_1",
+      userId: "user_1",
+      hash: "hash_1",
+      prefix: "inv_hash",
+      permissions: ["projects:read"],
+      createdAt: "2026-11-23T00:00:00.000Z",
+      expiresAt: null,
+      revokedAt: null,
+    });
+    expect(await other.apiKeys.getByHash("hash_1")).toBeNull();
+    expect((await owner.apiKeys.getByHash("hash_1"))?.userId).toBe("user_1");
+
+    const withClient = await client.query<{ claims: { aud?: string } }>(
+      `SELECT public.custom_access_token_hook('{"claims":{"sub":"user_1","client_id":"claude"}}'::jsonb)->'claims' AS claims`,
+    );
+    expect(withClient.rows[0]?.claims.aud).toBe("https://example/mcp");
+    const password = await client.query<{ claims: { aud?: string; sub?: string } }>(
+      `SELECT public.custom_access_token_hook('{"claims":{"sub":"user_1","aud":"authenticated"}}'::jsonb)->'claims' AS claims`,
+    );
+    expect(password.rows[0]?.claims.aud).toBe("authenticated");
+    expect(password.rows[0]?.claims.sub).toBe("user_1");
+    const logged = await client.query<{ id: string }>(
+      "SELECT event->'claims'->>'client_id' AS id FROM hook_events",
+    );
+    expect(logged.rows.map((row) => row.id)).toEqual(["claude", null]);
   });
 });

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type {
@@ -26,8 +25,9 @@ import {
   type RenderRecord,
 } from "@invook/schema";
 import * as tables from "./schema.js";
+import { withActor, type Actor, type Database } from "./session.js";
 
-export type Database = PostgresJsDatabase<typeof tables>;
+export type { Actor, Database } from "./session.js";
 
 export interface Repositories {
   readonly projects: ProjectRepo;
@@ -40,25 +40,70 @@ export interface Repositories {
   readonly users: UserRepo;
 }
 
-export function createPostgresRepositories(
-  connectionString: string,
-): Repositories & { close(): Promise<void> } {
-  const sqlClient = postgres(connectionString, { max: 10 });
-  const db = drizzle(sqlClient, { schema: tables });
-  return { ...createRepositories(db), close: () => sqlClient.end() };
+/** Runs SQL that has more than one statement. Used by migrations and policy tests. */
+export async function execSql(connectionString: string, statement: string): Promise<unknown[]> {
+  const sqlClient = postgres(connectionString, { max: 1, onnotice: () => undefined });
+  try {
+    return await sqlClient.unsafe(statement);
+  } finally {
+    await sqlClient.end({ timeout: 5 });
+  }
 }
 
-export function createRepositories(db: Database): Repositories {
+export function createPostgresGateway(connectionString: string): {
+  forActor(actor: Actor): Repositories;
+  close(): Promise<void>;
+} {
+  const sqlClient = postgres(connectionString, { max: 10 });
+  const db = drizzle(sqlClient, { schema: tables });
   return {
-    projects: createProjects(db),
-    assets: createAssets(db),
-    renders: createRenders(db),
-    grants: createGrants(db),
-    apiKeys: createApiKeys(db),
-    pairing: createPairing(db),
-    shares: createShares(db),
-    users: createUsers(db),
+    forActor: (actor) => createRepositories(db, actor),
+    close: () => sqlClient.end({ timeout: 5 }),
   };
+}
+
+export function createPostgresRepositories(
+  connectionString: string,
+  actor: Actor,
+): Repositories & { close(): Promise<void> } {
+  const gateway = createPostgresGateway(connectionString);
+  return { ...gateway.forActor(actor), close: () => gateway.close() };
+}
+
+export function createRepositories(db: Database, actor: Actor): Repositories {
+  return {
+    projects: bindRepo(db, actor, createProjects),
+    assets: bindRepo(db, actor, createAssets),
+    renders: bindRepo(db, actor, createRenders),
+    grants: bindRepo(db, actor, createGrants),
+    apiKeys: bindRepo(db, actor, createApiKeys),
+    pairing: bindRepo(db, actor, createPairing),
+    shares: bindRepo(db, actor, createShares),
+    users: bindRepo(db, actor, createUsers),
+  };
+}
+
+function bindRepo<T extends object>(
+  db: Database,
+  actor: Actor,
+  factory: (database: Database) => T,
+): T {
+  return new Proxy({} as T, {
+    get(_target, property) {
+      if (property === "then") {
+        return undefined;
+      }
+      return (...args: unknown[]) =>
+        withActor(db, actor, async (tx) => {
+          const repo = factory(tx) as Record<PropertyKey, unknown>;
+          const method = repo[property];
+          if (typeof method !== "function") {
+            throw new TypeError(`${String(property)} is not a repository method`);
+          }
+          return (method as (...inner: unknown[]) => Promise<unknown>).apply(repo, args);
+        });
+    },
+  });
 }
 
 function createProjects(db: Database): ProjectRepo {

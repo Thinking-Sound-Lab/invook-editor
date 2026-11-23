@@ -27,4 +27,4 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: Apache-2.0
 -->
 
-Add the local platform loop: the project document, timeline operations, REST, MCP and the CLI. A fresh clone can build a graphics-only video with the in-memory adapters and no cloud account.
+Add the local platform loop: the project document, timeline operations, REST, MCP and the CLI. `pnpm dev` runs it against Postgres, MinIO and the Temporal development server, with row-level security on user requests. `render_frames` is still a schematic stand-in, not Chromium. `validate_project` warns when a scene looks too heavy for CPU rendering and when a sample frame is slow.

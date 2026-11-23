@@ -3,9 +3,12 @@
 
 console.error(`setup:auth does not contact Supabase.
 
+The section 5.2 thin authorization server was not chosen. The API stays a
+protected resource and verifies Supabase access tokens itself.
+
 Local stand-in:
   npx supabase start
-  # then set INVOOK_SUPABASE_URL and point the API at the local JWKS
+  # then set SUPABASE_URL and point the API at the local JWKS
 
 To verify the hosted adapter, supply:
   SUPABASE_URL              project URL

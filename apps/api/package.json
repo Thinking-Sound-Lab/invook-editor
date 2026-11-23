@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "jose": "6.2.18",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

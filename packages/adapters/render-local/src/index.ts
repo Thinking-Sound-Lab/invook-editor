@@ -19,10 +19,12 @@ export interface SpawnedProcess {
 }
 
 /**
- * Schematic stills. The colour depends on the frame and the scene text, so an
- * agent can see that a patch changed the picture. This is not a video encode.
+ * Schematic stand-in. The colour depends on the frame and the scene text, so a
+ * test can see that a patch changed the picture. It does not draw scene HTML
+ * and it does not start Chromium. Milestone 1's renderer replaces this behind
+ * the same RenderBackend port. See ADR 0029.
  */
-export function createBuiltinRenderBackend(): RenderBackend {
+export function createSchematicStandInBackend(): RenderBackend {
   return {
     async renderStill(input) {
       const digest = createHash("sha256").update(stillText(input)).digest();

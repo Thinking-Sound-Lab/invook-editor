@@ -136,7 +136,7 @@ export async function assetAndRenderContract(
     progressTotal: 1,
     outputKey: null,
     contentType: null,
-    engine: "builtin",
+    engine: "schematic-stand-in",
     error: null,
     createdAt: asset.createdAt,
     updatedAt: asset.updatedAt,
@@ -174,6 +174,7 @@ export async function workflowEngineContract(engine: WorkflowEngine): Promise<vo
     (await engine.status({ kind: "ingest", id: "ast_1" })) === "completed",
     "a started job completes once",
   );
+  await engine.start({ kind: "render", id: "rnd_1" });
   await engine.cancel({ kind: "render", id: "rnd_1" });
   assert(
     (await engine.status({ kind: "render", id: "rnd_1" })) === "cancelled",
@@ -252,7 +253,20 @@ export async function realtimeBusContract(bus: RealtimeBus): Promise<void> {
   });
   await bus.publish({ topic: "project:prj_1", payload: { revision: 2 } });
   await bus.publish({ topic: "project:other", payload: { revision: 9 } });
+  await waitFor(() => seen.length >= 1);
   await unsubscribe();
   await bus.publish({ topic: "project:prj_1", payload: { revision: 3 } });
-  assert(seen.length === 1, "a subscriber receives only its topic until it unsubscribes");
+  await waitFor(() => false, 80);
+  assert(
+    seen.length === 1 && JSON.stringify(seen[0]) === JSON.stringify({ revision: 2 }),
+    "a subscriber receives only its topic until it unsubscribes",
+  );
+}
+
+/** Postgres NOTIFY is delivered after publish resolves. The in-memory bus is immediate. */
+async function waitFor(ready: () => boolean, budgetMs = 1000): Promise<void> {
+  const started = Date.now();
+  while (!ready() && Date.now() - started < budgetMs) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
 }

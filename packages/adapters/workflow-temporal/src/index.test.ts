@@ -39,6 +39,6 @@ describe("@invook/workflow-temporal", () => {
       },
     };
     await workflowEngineContract(createTemporalEngine(client));
-    expect(starts).toBe(2);
+    expect(starts).toBe(3);
   });
 });

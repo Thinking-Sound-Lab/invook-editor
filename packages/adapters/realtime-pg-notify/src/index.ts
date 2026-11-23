@@ -45,9 +45,26 @@ export function createPgNotifyBus(client: NotifyClient): RealtimeBus {
   };
 }
 
+/**
+ * LISTEN only works on a session-mode connection. Supabase's session pooler is
+ * port 5432. Port 6543 is transaction mode: it drops the session, and with it
+ * the subscription, after each statement. Milestone 0 did not measure the
+ * pooler; this guard keeps the wrong port from looking like a working bus.
+ */
+export function assertSessionMode(connectionString: string): void {
+  const host = connectionString.slice(connectionString.lastIndexOf("@") + 1);
+  const port = /:(\d+)/.exec(host)?.[1] ?? "5432";
+  if (port === "6543") {
+    throw new Error(
+      "LISTEN needs the Postgres session pooler on port 5432. Port 6543 is transaction mode and does not keep LISTEN.",
+    );
+  }
+}
+
 export function createPostgresNotify(
   connectionString: string,
 ): NotifyClient & { close(): Promise<void> } {
+  assertSessionMode(connectionString);
   const sql = postgres(connectionString, { max: 1 });
   const stops = new Map<string, () => Promise<void>>();
   return {

@@ -61,8 +61,11 @@ export const renderRecordSchema = z.object({
   progressTotal: z.number().int().nonnegative(),
   outputKey: z.string().nullable(),
   contentType: z.string().nullable(),
-  /** Which renderer produced the bytes. `builtin` is the schematic stand-in. */
-  engine: z.enum(["builtin", "docker", "lambda"]),
+  /**
+   * Which renderer produced the bytes. `schematic-stand-in` is not Chromium.
+   * `docker` is the slot Milestone 1's renderer fills. `lambda` is Milestone 5.
+   */
+  engine: z.enum(["schematic-stand-in", "docker", "lambda"]),
   error: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

@@ -486,7 +486,7 @@ export const operations = [
     name: "projects.validate",
     tool: "validate_project",
     description:
-      "Check assets, scene files, timeline gaps and that stills do not depend on seek order.",
+      "Check assets, gaps, scene lint (including scenes too heavy for CPU), sample-frame timing, text outside the frame, and seek order.",
     permission: "projects:read",
     readOnly: true,
     destructive: false,

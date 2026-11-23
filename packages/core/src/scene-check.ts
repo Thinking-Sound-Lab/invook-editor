@@ -7,9 +7,24 @@ import type { LintFinding } from "./errors.js";
 const pathPattern = /^(scene\.(html|css|js)|[A-Za-z0-9][A-Za-z0-9._/-]*)$/;
 
 /**
- * Structural checks from the scene contract. The engine linter in
- * `@invook/scene-lint` is owned by the engine milestone and is not imported
- * while that package is still a scaffold.
+ * The spike's failing blur stack had 40 filtered layers. A single blur is
+ * ordinary. Milestone 1 replaces this count after measuring those scenes.
+ */
+const HEAVY_FILTER_DECLARATIONS = 8;
+
+/**
+ * The spike's 800-iteration shader missed the cost band. Loops of 8 and 48
+ * did not. Milestone 1 replaces this bound.
+ */
+const HEAVY_SHADER_ITERATIONS = 200;
+
+/** A sample frame slower than this gets the same warning. Provisional until Milestone 1. */
+export const SLOW_SAMPLE_FRAME_MS = 500;
+
+/**
+ * Structural checks from the scene contract, plus the CPU-weight warning from
+ * plan section 6.3. `@invook/scene-lint` stays the engine milestone's scaffold
+ * and is not imported here. Thresholds above are provisional.
  */
 export function lintSceneFile(path: string, content: string): LintFinding[] {
   const findings: LintFinding[] = [];
@@ -49,6 +64,28 @@ export function lintSceneFile(path: string, content: string): LintFinding[] {
   }
   if (path.endsWith(".js") && /\bdocument\./.test(content)) {
     findings.push({ severity: "warning", path, message: "Query the scene root, not document" });
+  }
+  const filters = content.match(/blur\s*\(|backdrop-filter\s*:|box-shadow\s*:/gi)?.length ?? 0;
+  if (filters >= HEAVY_FILTER_DECLARATIONS) {
+    findings.push({
+      severity: "warning",
+      path,
+      message: `Large CSS filter stack (${filters} blur, backdrop-filter or shadow declarations). The CPU render will be slow and cost more. Use fewer filtered layers, a pre-blurred image, or a smaller canvas scaled up.`,
+    });
+  }
+  let heaviestLoop = 0;
+  for (const match of content.matchAll(/for\s*\([^;]{0,120};\s*[^;]{0,80}<\s*(\d+)/g)) {
+    const bound = Number(match[1]);
+    if (bound > heaviestLoop) {
+      heaviestLoop = bound;
+    }
+  }
+  if (heaviestLoop >= HEAVY_SHADER_ITERATIONS) {
+    findings.push({
+      severity: "warning",
+      path,
+      message: `Heavy shader loop (${heaviestLoop} iterations). The CPU render will be slow and cost more. Use a smaller shader loop or a smaller canvas scaled up.`,
+    });
   }
   return findings;
 }

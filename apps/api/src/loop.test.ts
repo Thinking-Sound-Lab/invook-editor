@@ -82,7 +82,10 @@ describe("local API loop", () => {
     const finished = await app.request(`/v1/renders/${render.renderId}?waitSeconds=2`, {
       headers: auth,
     });
-    expect(await finished.json()).toMatchObject({ status: "completed", engine: "builtin" });
+    expect(await finished.json()).toMatchObject({
+      status: "completed",
+      engine: "schematic-stand-in",
+    });
   });
 
   it("answers whoami over MCP", async () => {

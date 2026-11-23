@@ -34,7 +34,7 @@ export interface Platform {
   now(): string;
   newId(prefix: string): string;
   readonly appOrigin: string;
-  readonly renderEngine: "builtin" | "docker" | "lambda";
+  readonly renderEngine: "schematic-stand-in" | "docker" | "lambda";
   describeUpload(input: {
     readonly assetId: string;
     readonly key: string;

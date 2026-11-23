@@ -5,8 +5,8 @@ import { fetchPublicUrl } from "@invook/function-fetch";
 import { inspectMedia } from "@invook/function-ingest";
 import { createLocalMedia } from "@invook/media-local";
 import { runJob, type Platform } from "@invook/core";
-import { createPostgresRepositories } from "@invook/db-postgres";
-import { createBuiltinRenderBackend, createDockerRenderBackend } from "@invook/render-local";
+import { createPostgresGateway } from "@invook/db-postgres";
+import { createDockerRenderBackend, createSchematicStandInBackend } from "@invook/render-local";
 import { createBlobStore, createS3ObjectClient } from "@invook/storage-s3";
 import { spawn } from "node:child_process";
 import { main } from "./index.js";
@@ -23,11 +23,15 @@ export async function startFromEnv(): Promise<void> {
   }
   const databaseUrl = process.env.DATABASE_URL;
   const bucket = process.env.INVOOK_BUCKET;
-  const repos = createPostgresRepositories(databaseUrl);
+  const gateway = createPostgresGateway(databaseUrl);
   const blobs = createBlobStore(
     createS3ObjectClient({
-      region: process.env.AWS_REGION ?? "ap-south-1",
+      region: process.env.AWS_REGION ?? "us-east-1",
       bucket,
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID ?? "invook",
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY ?? "invooksecret",
+      },
       ...(process.env.S3_ENDPOINT
         ? { endpoint: process.env.S3_ENDPOINT, forcePathStyle: true }
         : {}),
@@ -39,9 +43,9 @@ export async function startFromEnv(): Promise<void> {
           command: process.env.INVOOK_RENDER_COMMAND ?? "invook-render",
           spawn: spawnCommand,
         })
-      : createBuiltinRenderBackend();
+      : createSchematicStandInBackend();
   const platform: Platform = {
-    ...repos,
+    ...gateway.forActor({ kind: "system" }),
     blobs,
     render,
     media: createLocalMedia({
@@ -66,7 +70,7 @@ export async function startFromEnv(): Promise<void> {
     now: () => new Date().toISOString(),
     newId: (prefix) => `${prefix}_${crypto.randomUUID()}`,
     appOrigin: process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000",
-    renderEngine: process.env.INVOOK_RENDER_BACKEND === "docker" ? "docker" : "builtin",
+    renderEngine: process.env.INVOOK_RENDER_BACKEND === "docker" ? "docker" : "schematic-stand-in",
     async describeUpload() {
       throw new Error("The worker does not sign uploads");
     },
@@ -80,6 +84,13 @@ export async function startFromEnv(): Promise<void> {
       ingestAsset: (id) => runJob(platform, { kind: "ingest", id }),
       fetchAsset: (id) => runJob(platform, { kind: "import-url", id }),
       renderProject: (id) => runJob(platform, { kind: "render", id }),
+      cancelRender: async (id) => {
+        const render = await platform.renders.get(id);
+        if (!render || render.status === "completed" || render.status === "failed") {
+          return;
+        }
+        await platform.renders.update(id, { status: "cancelled", updatedAt: platform.now() });
+      },
     },
   });
 }

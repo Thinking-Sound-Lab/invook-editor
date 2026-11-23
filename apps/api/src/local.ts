@@ -7,7 +7,7 @@ import { inspectMedia } from "@invook/function-ingest";
 import { createLocalMedia } from "@invook/media-local";
 import type { Platform } from "@invook/core";
 import { runJob } from "@invook/core";
-import { createBuiltinRenderBackend } from "@invook/render-local";
+import { createSchematicStandInBackend } from "@invook/render-local";
 import {
   createMemoryApiKeyRepo,
   createMemoryAssetRepo,
@@ -38,7 +38,7 @@ export function createLocalPlatform(options: {
     shares: createMemoryShareRepo(),
     users: createMemoryUserRepo(),
     blobs: createMemoryBlobStore(),
-    render: options.render ?? createBuiltinRenderBackend(),
+    render: options.render ?? createSchematicStandInBackend(),
     media: createLocalMedia({
       ingest: async (input) => inspectMedia(input),
       fetchUrl: (input) => fetchPublicUrl(input.url, input.maxBytes),
@@ -50,7 +50,7 @@ export function createLocalPlatform(options: {
       return `${prefix}_${sequence.toString(36)}_${randomBytes(3).toString("hex")}`;
     },
     appOrigin: options.origin,
-    renderEngine: "builtin",
+    renderEngine: "schematic-stand-in",
     async describeUpload(input) {
       const expires = Date.now() + 60 * 60 * 1000;
       const token = signUpload(options.uploadSecret, input.assetId, expires);

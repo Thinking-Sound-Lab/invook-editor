@@ -4,9 +4,11 @@
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
+  CreateBucketCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -89,6 +91,19 @@ export function createS3ObjectClient(
 ): ObjectClient {
   const client = new S3Client(config);
   return createS3ObjectClientFrom(client, config.bucket);
+}
+
+/** Creates the bucket when a local MinIO (or other S3) does not have it yet. */
+export async function ensureBucket(
+  config: S3ClientConfig & { readonly bucket: string },
+): Promise<void> {
+  const { bucket, ...clientConfig } = config;
+  const client = new S3Client(clientConfig);
+  try {
+    await client.send(new HeadBucketCommand({ Bucket: bucket }));
+  } catch {
+    await client.send(new CreateBucketCommand({ Bucket: bucket }));
+  }
 }
 
 export function createS3ObjectClientFrom(client: CommandSender, bucket: string): ObjectClient {

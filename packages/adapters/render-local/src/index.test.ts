@@ -6,7 +6,7 @@ import { renderBackendContract } from "@invook/testing";
 import { describe, expect, it } from "vitest";
 import {
   adapterId,
-  createBuiltinRenderBackend,
+  createSchematicStandInBackend,
   createDockerRenderBackend,
   dependsOn,
   packageId,
@@ -20,7 +20,7 @@ describe("@invook/render-local", () => {
   });
 
   it("paints different frames and different scene text", async () => {
-    const backend = createBuiltinRenderBackend();
+    const backend = createSchematicStandInBackend();
     await renderBackendContract(backend);
     const document = createProjectDocument({ id: "prj_local" });
     const hello = await backend.renderStill({

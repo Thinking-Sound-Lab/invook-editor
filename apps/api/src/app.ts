@@ -19,8 +19,17 @@ import { composition } from "./composition.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
 import { handleMcp } from "./mcp.js";
 
+export type RequestActor =
+  { readonly kind: "system" } | { readonly kind: "user"; readonly userId: string };
+
 export interface AppOptions {
   readonly platform?: Platform;
+  /**
+   * One platform per request actor. User actors run as the `authenticated`
+   * role so Postgres policies enforce tenancy. System actors run job and
+   * pairing paths. When this is set, `platform` is not used.
+   */
+  readonly openPlatform?: (actor: RequestActor) => Platform;
   readonly tokenVerifier?: TokenVerifier;
   readonly dev?: boolean;
   readonly origin?: string;
@@ -41,7 +50,19 @@ export function createApp(options: AppOptions = {}): Hono {
   const dev = options.dev ?? process.env.INVOOK_DEV === "1";
   const uploadSecret =
     options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET ?? "local-upload-secret";
-  const platform = options.platform ?? createLocalPlatform({ origin, uploadSecret });
+  const fallback =
+    options.openPlatform === undefined
+      ? (options.platform ?? createLocalPlatform({ origin, uploadSecret }))
+      : options.platform;
+  const use = (actor: RequestActor): Platform => {
+    if (options.openPlatform) {
+      return options.openPlatform(actor);
+    }
+    if (!fallback) {
+      throw new Error("The API has no platform");
+    }
+    return fallback;
+  };
   const verifier = options.tokenVerifier ?? {
     async verify() {
       return null;
@@ -65,16 +86,11 @@ export function createApp(options: AppOptions = {}): Hono {
     return next();
   });
   app.post("/mcp", async (context) => {
-    const principal = await authenticate(
-      platform,
-      verifier,
-      context.req.header("authorization"),
-      true,
-    );
+    const principal = await authenticate(use, verifier, context.req.header("authorization"), true);
     if (!principal) {
       return unauthorized(context, origin);
     }
-    return handleMcp(platform, principal, context.req.raw);
+    return handleMcp(use({ kind: "user", userId: principal.userId }), principal, context.req.raw);
   });
 
   app.put("/v1/uploads/:assetId", async (context) => {
@@ -87,7 +103,7 @@ export function createApp(options: AppOptions = {}): Hono {
         401,
       );
     }
-    const asset = await platform.assets.get(assetId);
+    const asset = await use({ kind: "system" }).assets.get(assetId);
     if (!asset?.originalKey) {
       return context.json(
         { error: { code: "E_NOT_FOUND", message: "The upload does not exist" } },
@@ -101,7 +117,7 @@ export function createApp(options: AppOptions = {}): Hono {
         400,
       );
     }
-    await platform.blobs.put(
+    await use({ kind: "system" }).blobs.put(
       asset.originalKey,
       body,
       context.req.header("content-type") ?? asset.contentType,
@@ -114,27 +130,24 @@ export function createApp(options: AppOptions = {}): Hono {
     const asked = Array.isArray(body.permissions)
       ? body.permissions.filter(isPermission)
       : undefined;
-    return context.json(await startPairing(platform, asked));
+    return context.json(await startPairing(use({ kind: "system" }), asked));
   });
   app.get("/v1/pairing/:code", async (context) => {
     try {
-      return context.json(await pollPairing(platform, context.req.param("code")));
+      return context.json(await pollPairing(use({ kind: "system" }), context.req.param("code")));
     } catch (error) {
       return fail(context, error);
     }
   });
   app.post("/v1/pairing/:code/confirm", async (context) => {
-    const principal = await authenticate(
-      platform,
-      verifier,
-      context.req.header("authorization"),
-      false,
-    );
+    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
     if (!principal) {
       return unauthorized(context, origin);
     }
     try {
-      return context.json(await confirmPairing(platform, principal, context.req.param("code")));
+      return context.json(
+        await confirmPairing(use({ kind: "system" }), principal, context.req.param("code")),
+      );
     } catch (error) {
       return fail(context, error);
     }
@@ -144,17 +157,12 @@ export function createApp(options: AppOptions = {}): Hono {
     app.post("/v1/dev/keys", async (context) => {
       const body = await readJson(context.req.raw);
       const email = typeof body.email === "string" ? body.email : undefined;
-      return context.json(await issueDevKey(platform, email ? { email } : {}));
+      return context.json(await issueDevKey(use({ kind: "system" }), email ? { email } : {}));
     });
   }
 
   app.all("/v1/*", async (context) => {
-    const principal = await authenticate(
-      platform,
-      verifier,
-      context.req.header("authorization"),
-      false,
-    );
+    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
     if (!principal) {
       return unauthorized(context, origin);
     }
@@ -165,11 +173,16 @@ export function createApp(options: AppOptions = {}): Hono {
     const body = context.req.method === "GET" ? {} : await readJson(context.req.raw);
     const query = coerceQuery(context.req.query());
     try {
-      const result = await callOperation(platform, principal, matched.operation.tool, {
-        ...query,
-        ...body,
-        ...matched.params,
-      });
+      const result = await callOperation(
+        use({ kind: "user", userId: principal.userId }),
+        principal,
+        matched.operation.tool,
+        {
+          ...query,
+          ...body,
+          ...matched.params,
+        },
+      );
       return context.json(result);
     } catch (error) {
       return fail(context, error);
@@ -180,7 +193,7 @@ export function createApp(options: AppOptions = {}): Hono {
 }
 
 async function authenticate(
-  platform: Platform,
+  use: (actor: RequestActor) => Platform,
   verifier: TokenVerifier,
   header: string | undefined,
   requireClient: boolean,
@@ -190,7 +203,7 @@ async function authenticate(
     return null;
   }
   if (token.startsWith("inv_")) {
-    return principalFromApiKey(platform, token);
+    return principalFromApiKey(use({ kind: "system" }), token);
   }
   const verified = await verifier.verify(token);
   if (!verified) {
@@ -200,7 +213,10 @@ async function authenticate(
     return null;
   }
   if (verified.clientId) {
-    const grant = await platform.grants.getActive(verified.userId, verified.clientId);
+    const grant = await use({ kind: "user", userId: verified.userId }).grants.getActive(
+      verified.userId,
+      verified.clientId,
+    );
     if (!grant) {
       return null;
     }

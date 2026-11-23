@@ -5,6 +5,7 @@ import type { Principal } from "@invook/ports";
 import { projectDurationFrames, secondsToFrames, type ProjectDocument } from "@invook/schema";
 import { InvookError, type LintFinding } from "./errors.js";
 import type { Platform } from "./platform.js";
+import { lintSceneFile, SLOW_SAMPLE_FRAME_MS } from "./scene-check.js";
 import { ownedProject, sceneKey } from "./services.js";
 
 export async function renderFrames(
@@ -120,17 +121,40 @@ export async function validateProject(
             message: `Asset ${clip.assetId} is not ready`,
           });
         }
+        if (
+          clip.type === "sequence" &&
+          asset?.fps &&
+          (asset.fps.numerator !== project.document.settings.fps.numerator ||
+            asset.fps.denominator !== project.document.settings.fps.denominator)
+        ) {
+          warnings.push({
+            severity: "warning",
+            path: clip.id,
+            message: `Sequence frame rate ${asset.fps.numerator}/${asset.fps.denominator} does not match the project. Matching rates look best.`,
+          });
+        }
       }
     }
   }
   for (const scene of project.document.scenes) {
     for (const file of scene.files) {
-      if (!(await platform.blobs.get(sceneKey(file.hash)))) {
+      const stored = await platform.blobs.get(sceneKey(file.hash));
+      if (!stored) {
         errors.push({
           severity: "error",
           path: scene.id,
           message: `Scene file ${file.path} is missing from storage`,
         });
+        continue;
+      }
+      const content = new TextDecoder().decode(stored.body);
+      for (const finding of lintSceneFile(file.path, content)) {
+        const named = { ...finding, path: scene.id, message: `${file.path}: ${finding.message}` };
+        if (finding.severity === "error") {
+          errors.push(named);
+        } else {
+          warnings.push(named);
+        }
       }
     }
   }
@@ -138,32 +162,78 @@ export async function validateProject(
   if (duration > 0) {
     const samples = [0, Math.floor(duration / 2), duration - 1];
     const scenes = await sceneContents(platform, project.document);
-    const ordered = [];
+    const ordered = new Map<number, string>();
+    let slowestFrame = samples[0] ?? 0;
+    let slowestMs = 0;
     for (const frame of samples) {
-      ordered.push(
-        await platform.render.renderStill({ document: project.document, frame, width: 8, scenes }),
-      );
+      const started = Date.now();
+      const still = await platform.render.renderStill({
+        document: project.document,
+        frame,
+        width: 8,
+        scenes,
+      });
+      const elapsed = Date.now() - started;
+      if (elapsed >= slowestMs) {
+        slowestMs = elapsed;
+        slowestFrame = frame;
+      }
+      ordered.set(frame, still.bytes.join(","));
     }
-    const reversed = [];
-    for (const frame of [...samples].reverse()) {
-      reversed.push(
-        await platform.render.renderStill({ document: project.document, frame, width: 8, scenes }),
-      );
+    if (slowestMs >= SLOW_SAMPLE_FRAME_MS) {
+      const names = project.document.scenes.map((scene) => scene.id).join(", ") || "frames";
+      warnings.push({
+        severity: "warning",
+        path: names,
+        message: `Sample frame ${slowestFrame} took ${slowestMs}ms. The CPU render will be slow and cost more. Use fewer filtered layers, a pre-blurred image, a smaller shader loop, or a smaller canvas scaled up.`,
+      });
     }
-    reversed.reverse();
-    for (let index = 0; index < ordered.length; index += 1) {
-      const left = ordered[index]?.bytes.join(",");
-      const right = reversed[index]?.bytes.join(",");
-      if (left !== right) {
+    const shuffled = new Map<number, string>();
+    for (const frame of shuffledFrames(samples)) {
+      const still = await platform.render.renderStill({
+        document: project.document,
+        frame,
+        width: 8,
+        scenes,
+      });
+      shuffled.set(frame, still.bytes.join(","));
+    }
+    for (const frame of samples) {
+      if (ordered.get(frame) !== shuffled.get(frame)) {
         errors.push({
           severity: "error",
           path: "seek-order",
-          message: `Frame ${samples[index] ?? index} changes when seeks arrive in a different order`,
+          message: `Frame ${frame} changes when seeks arrive in a different order`,
         });
       }
     }
   }
   return { errors, warnings };
+}
+
+function shuffledFrames(frames: readonly number[]): number[] {
+  const copy = [...frames];
+  let seed = 0x5eed;
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const swap = seed % (index + 1);
+    const left = copy[index];
+    const right = copy[swap];
+    if (left === undefined || right === undefined) {
+      continue;
+    }
+    copy[index] = right;
+    copy[swap] = left;
+  }
+  if (copy.every((frame, index) => frame === frames[index])) {
+    const first = copy[0];
+    const second = copy[1];
+    if (first !== undefined && second !== undefined) {
+      copy[0] = second;
+      copy[1] = first;
+    }
+  }
+  return copy;
 }
 
 export async function startRender(

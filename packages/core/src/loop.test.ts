@@ -84,7 +84,7 @@ function platform(): Platform {
       return `${prefix}_${sequence}`;
     },
     appOrigin: "http://127.0.0.1:8787",
-    renderEngine: "builtin",
+    renderEngine: "schematic-stand-in",
     async describeUpload(input) {
       return {
         uploadUrl: `http://127.0.0.1:8787/v1/uploads/${input.assetId}`,
@@ -173,7 +173,11 @@ describe("local graphics loop", () => {
     });
     const renderId = (started as { renderId: string }).renderId;
     const finished = await callOperation(local, principal, "get_render", { renderId });
-    expect(finished).toMatchObject({ status: "completed", engine: "builtin", error: null });
+    expect(finished).toMatchObject({
+      status: "completed",
+      engine: "schematic-stand-in",
+      error: null,
+    });
     expect((finished as { outputUrl: string | null }).outputUrl).toContain("poster.png");
   });
 
@@ -244,6 +248,93 @@ describe("local graphics loop", () => {
       detail: "timeline",
     })) as { document: { tracks: unknown[] } };
     expect(project.document.tracks).toEqual([]);
+  });
+
+  it("rejects a stale baseRevision and does not bump the revision", async () => {
+    const local = platform();
+    const principal = await owner(local);
+    const created = (await callOperation(local, principal, "create_project", {
+      name: "Conflict",
+    })) as { projectId: string; revision: number };
+    await expect(
+      callOperation(local, principal, "edit_timeline", {
+        projectId: created.projectId,
+        baseRevision: 4,
+        ops: [{ op: "addTrack", kind: "video" }],
+      }),
+    ).rejects.toMatchObject({ code: "E_CONFLICT" });
+    const project = (await callOperation(local, principal, "get_project", {
+      projectId: created.projectId,
+    })) as { revision: number };
+    expect(project.revision).toBe(created.revision);
+  });
+
+  it("reports a heavy scene and a slow sample frame", async () => {
+    const local = platform();
+    const principal = await owner(local);
+    const created = (await callOperation(local, principal, "create_project", {
+      name: "Heavy",
+    })) as { projectId: string };
+    const blur = Array.from({ length: 40 }, () => "filter: blur(18px);").join("\n");
+    const written = (await callOperation(local, principal, "write_scene", {
+      projectId: created.projectId,
+      name: "Blur",
+      duration: 2,
+      files: [{ path: "scene.css", content: blur }],
+    })) as { sceneId: string; lint: { message: string }[] };
+    expect(written.lint.some((finding) => finding.message.includes("filter stack"))).toBe(true);
+    await callOperation(local, principal, "edit_timeline", {
+      projectId: created.projectId,
+      ops: [
+        { op: "addTrack", id: "graphics", kind: "overlay" },
+        {
+          op: "addClip",
+          trackId: "graphics",
+          clip: { type: "scene", sceneId: written.sceneId, start: 0, duration: 2 },
+        },
+      ],
+    });
+    const validation = (await callOperation(local, principal, "validate_project", {
+      projectId: created.projectId,
+    })) as { warnings: { message: string }[]; errors: unknown[] };
+    expect(validation.errors).toEqual([]);
+    expect(validation.warnings.some((finding) => finding.message.includes("filter stack"))).toBe(
+      true,
+    );
+
+    const slow = platform();
+    const original = slow.render.renderStill.bind(slow.render);
+    slow.render.renderStill = async (input) => {
+      if (input.frame === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 520));
+      }
+      return original(input);
+    };
+    const slowPrincipal = await owner(slow);
+    const slowCreated = (await callOperation(slow, slowPrincipal, "create_project", {
+      name: "Slow",
+    })) as { projectId: string };
+    const scene = (await callOperation(slow, slowPrincipal, "write_scene", {
+      projectId: slowCreated.projectId,
+      name: "Plain",
+      duration: 2,
+      files: [{ path: "scene.html", content: "<main>Hi</main>" }],
+    })) as { sceneId: string };
+    await callOperation(slow, slowPrincipal, "edit_timeline", {
+      projectId: slowCreated.projectId,
+      ops: [
+        { op: "addTrack", id: "graphics", kind: "overlay" },
+        {
+          op: "addClip",
+          trackId: "graphics",
+          clip: { type: "scene", sceneId: scene.sceneId, start: 0, duration: 2 },
+        },
+      ],
+    });
+    const timed = (await callOperation(slow, slowPrincipal, "validate_project", {
+      projectId: slowCreated.projectId,
+    })) as { warnings: { message: string }[] };
+    expect(timed.warnings.some((finding) => finding.message.includes("took"))).toBe(true);
   });
 
   it("pairs a client and returns the key once", async () => {

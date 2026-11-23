@@ -19,4 +19,4 @@ The API-key check is a second verifier implemented in core, not an adapter. Tran
 
 ## Consequences
 
-The default local process uses the in-memory fakes, the builtin still renderer, and the in-process media functions, so a fresh clone needs no cloud account. Postgres, S3 or MinIO, Supabase JWT verification and Temporal are selected by environment variables. Their cloud paths are unit-tested with an injected client.
+`pnpm dev` expects Postgres on port 5432, MinIO, and `temporal server start-dev`. The API connects as `invook_login` and sets the `authenticated` role per request so row-level security applies (plan section 12.2). In-memory fakes stay in `@invook/testing` for unit tests. The frame backend in this milestone is the schematic stand-in (ADR 0029), not Chromium. `LISTEN` uses the session connection on port 5432 and refuses port 6543.

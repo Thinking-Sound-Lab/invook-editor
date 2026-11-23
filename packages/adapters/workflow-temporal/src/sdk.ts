@@ -21,11 +21,17 @@ export async function connectTemporal(options: {
   const client = new Client({ connection, namespace: options.namespace });
   return {
     async start(input) {
-      await client.workflow.start(workflowName(input.kind), {
-        taskQueue: "invook",
-        workflowId: input.workflowId,
-        args: [input.id],
-      });
+      try {
+        await client.workflow.start(workflowName(input.kind), {
+          taskQueue: "invook",
+          workflowId: input.workflowId,
+          args: [input.id],
+        });
+      } catch (error) {
+        if (!alreadyStarted(error)) {
+          throw error;
+        }
+      }
     },
     async cancel(workflowId) {
       await client.workflow.getHandle(workflowId).cancel();
@@ -39,6 +45,13 @@ export async function connectTemporal(options: {
       }
     },
   };
+}
+
+function alreadyStarted(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("name" in error)) {
+    return false;
+  }
+  return String(error.name).includes("AlreadyStarted");
 }
 
 function mapStatus(name: string): JobStatus {

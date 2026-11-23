@@ -38,13 +38,17 @@ pnpm licences
 
 No cloud account is required. The API process keeps projects, files and jobs in memory and paints schematic PNG frames.
 
+Start Postgres, MinIO and the Temporal development server, apply the migrations, then run the API and the worker:
+
 ```sh
 pnpm install
 pnpm build
-INVOOK_DEV=1 pnpm --filter @invook/api start
+docker compose up -d          # Postgres on 5432 and MinIO on 9000
+temporal server start-dev --ip 127.0.0.1 --port 7233 --ui-port 8233
+pnpm dev                       # migrates, then starts the API and the worker
 ```
 
-In another shell, mint a local key and build a project:
+`supabase start` is the plan's Postgres and Auth command when Docker and the Supabase CLI are available. `docker compose` is the Postgres and MinIO stand-in used here. `pnpm dev` does not download either. In another shell:
 
 ```sh
 curl -s -X POST http://127.0.0.1:3000/v1/dev/keys
@@ -53,9 +57,9 @@ pnpm --filter @invook/cli exec invook whoami
 pnpm --filter @invook/cli exec invook project create --name "Demo"
 ```
 
-`POST /mcp` speaks MCP with the same bearer token. `INVOOK_DEV` is what exposes `POST /v1/dev/keys`. Leave it unset for anything that is not a local machine.
+`POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. It does not implement the section 5.2 authorization-server fallback. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else.
 
-Postgres (`DATABASE_URL` and `supabase/`), S3 or MinIO (`INVOOK_BUCKET`, optional `S3_ENDPOINT`), Supabase JWT verification, and Temporal (`temporal server start-dev`, then `TEMPORAL_ADDRESS`) are wired behind the same ports. `pnpm setup:auth`, `pnpm setup:temporal`, and `pnpm secrets:set` print what those paths need and do not call the network. A builtin render is a poster PNG labelled `engine: "builtin"`, not an MP4. The Docker renderer runs only when `INVOOK_RENDER_BACKEND=docker` and `INVOOK_RENDER_COMMAND` are set.
+`render_frames` in this milestone returns a schematic PNG (`engine: "schematic-stand-in"`). It does not draw scene HTML in Chromium. That swap is ADR 0029, and it waits on Milestone 1. `LISTEN` uses the session pooler on port 5432. Port 6543 is refused.
 
 Do not add AWS, Supabase, or Temporal credentials to the repository.
 

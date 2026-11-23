@@ -39,3 +39,5 @@ A later change to a port, the project document schema, the scene authoring API, 
 | [0026-project-document-schema](0026-project-document-schema.md)                       | Project document schema version 1                                       |
 | [0027-ports-and-local-adapters](0027-ports-and-local-adapters.md)                     | Ports ship with a local adapter and a fake                              |
 | [0028-public-tool-contract](0028-public-tool-contract.md)                             | One registry for MCP, REST and the CLI                                  |
+| [0029-schematic-frame-stand-in](0029-schematic-frame-stand-in.md)                     | Schematic frame stand-in until the engine renderer lands                |
+| [0030-activity-heartbeat](0030-activity-heartbeat.md)                                 | Two-minute heartbeat timeout and TRY_CANCEL cancellation                |
