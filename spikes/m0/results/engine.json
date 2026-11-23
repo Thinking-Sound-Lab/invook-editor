@@ -1,0 +1,553 @@
+{
+  "testedAt": "2026-11-23T12:13:34.671Z",
+  "videoSeek": {
+    "clip": "640x360",
+    "frames": 30,
+    "codec": "libx264 yuv420p closed GOP",
+    "rows": [
+      {
+        "index": 0,
+        "select": {
+          "index": 0,
+          "distance": 0,
+          "second": 44.56455991031438
+        },
+        "selectBits": {
+          "value": 0,
+          "samples": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "fastSeek": {
+          "index": 0,
+          "distance": 0,
+          "second": 44.56455991031438
+        },
+        "fastSeekBits": {
+          "value": 0,
+          "samples": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "index": 1,
+        "select": {
+          "index": 1,
+          "distance": 0,
+          "second": 45.803929962395145
+        },
+        "selectBits": {
+          "value": 1,
+          "samples": [
+            255,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "fastSeek": {
+          "index": 1,
+          "distance": 0,
+          "second": 45.803929962395145
+        },
+        "fastSeekBits": {
+          "value": 1,
+          "samples": [
+            255,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "index": 15,
+        "select": {
+          "index": 15,
+          "distance": 0,
+          "second": 46.57252408878007
+        },
+        "selectBits": {
+          "value": 15,
+          "samples": [
+            255,
+            255,
+            255,
+            255,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "fastSeek": {
+          "index": 15,
+          "distance": 0,
+          "second": 46.57252408878007
+        },
+        "fastSeekBits": {
+          "value": 15,
+          "samples": [
+            255,
+            255,
+            255,
+            255,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "index": 29,
+        "select": {
+          "index": 29,
+          "distance": 0,
+          "second": 76.88953114696434
+        },
+        "selectBits": {
+          "value": 29,
+          "samples": [
+            255,
+            0,
+            255,
+            255,
+            255,
+            0,
+            0,
+            0
+          ]
+        },
+        "fastSeek": {
+          "index": 29,
+          "distance": 0,
+          "second": 76.88953114696434
+        },
+        "fastSeekBits": {
+          "value": 29,
+          "samples": [
+            255,
+            0,
+            255,
+            255,
+            255,
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    ],
+    "selectExact": true,
+    "fastSeekExact": true
+  },
+  "seekOrder": {
+    "scene": "pure DOM, CSS animation, WAAPI, canvas, clock shim",
+    "frames": [
+      {
+        "frame": 0,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 5,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 10,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 15,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 20,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 30,
+        "maxDelta": 0,
+        "sameHash": true
+      }
+    ],
+    "maxDelta": 0,
+    "pass": true,
+    "domMoved": true,
+    "clock": {
+      "frame0VirtualMs": 0,
+      "frame30VirtualMs": 1000,
+      "frame30DateDelta": 1000,
+      "frame30PerformanceDelta": 1000,
+      "rafMatchesPerformanceNow": true
+    }
+  },
+  "statefulControl": {
+    "maxDelta": 221,
+    "frames": [
+      {
+        "frame": 0,
+        "maxDelta": 221,
+        "sameHash": false
+      },
+      {
+        "frame": 5,
+        "maxDelta": 221,
+        "sameHash": false
+      },
+      {
+        "frame": 10,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 15,
+        "maxDelta": 221,
+        "sameHash": false
+      }
+    ],
+    "pass": true,
+    "note": "A counter incremented on every seek must differ across seek orders. This checks that the comparison can see impurity."
+  },
+  "alpha": {
+    "samples": [
+      {
+        "name": "opaque-red",
+        "at": [
+          130,
+          130
+        ],
+        "expected": [
+          255,
+          0,
+          0
+        ],
+        "actual": [
+          255,
+          0,
+          0
+        ],
+        "maxDelta": 0
+      },
+      {
+        "name": "white-50",
+        "at": [
+          230,
+          130
+        ],
+        "expected": [
+          145,
+          162,
+          213
+        ],
+        "actual": [
+          145,
+          162,
+          213
+        ],
+        "maxDelta": 0
+      },
+      {
+        "name": "clear",
+        "at": [
+          130,
+          230
+        ],
+        "expected": [
+          34,
+          68,
+          170
+        ],
+        "actual": [
+          34,
+          68,
+          170
+        ],
+        "maxDelta": 0
+      },
+      {
+        "name": "black-50",
+        "at": [
+          230,
+          230
+        ],
+        "expected": [
+          17,
+          34,
+          85
+        ],
+        "actual": [
+          17,
+          34,
+          85
+        ],
+        "maxDelta": 0
+      }
+    ],
+    "maxDelta": 0,
+    "pass": true,
+    "threshold": "max channel error <= 1 against sRGB source-over"
+  },
+  "videoComposite": {
+    "rows": [
+      {
+        "format": "raw",
+        "frame": 0,
+        "identity": 0,
+        "distance": 0,
+        "second": 44.56455991031438,
+        "flatMaxDelta": 0,
+        "jsMs": 6
+      },
+      {
+        "format": "raw",
+        "frame": 29,
+        "identity": 29,
+        "distance": 0,
+        "second": 76.88953114696434,
+        "flatMaxDelta": 0,
+        "jsMs": 4.100000000093132
+      },
+      {
+        "format": "raw",
+        "frame": 15,
+        "identity": 15,
+        "distance": 0,
+        "second": 46.57252408878007,
+        "flatMaxDelta": 0,
+        "jsMs": 4.099999999627471
+      },
+      {
+        "format": "raw",
+        "frame": 3,
+        "identity": 3,
+        "distance": 0,
+        "second": 46.57252408878007,
+        "flatMaxDelta": 0,
+        "jsMs": 4.7999999998137355
+      },
+      {
+        "format": "jpeg",
+        "frame": 0,
+        "identity": 0,
+        "distance": 1.4142135623730951,
+        "second": 44.24929377967518,
+        "flatMaxDelta": 1,
+        "jsMs": 60.799999999813735
+      },
+      {
+        "format": "jpeg",
+        "frame": 29,
+        "identity": 29,
+        "distance": 1.4142135623730951,
+        "second": 75.82875444051551,
+        "flatMaxDelta": 1,
+        "jsMs": 72.6999999997206
+      },
+      {
+        "format": "jpeg",
+        "frame": 15,
+        "identity": 15,
+        "distance": 0,
+        "second": 46.57252408878007,
+        "flatMaxDelta": 0,
+        "jsMs": 57.3000000002794
+      },
+      {
+        "format": "jpeg",
+        "frame": 3,
+        "identity": 3,
+        "distance": 1,
+        "second": 46.151923036857305,
+        "flatMaxDelta": 1,
+        "jsMs": 55
+      }
+    ],
+    "rawPass": true,
+    "jpegPass": true,
+    "jpegFlatMax": 1,
+    "rawFlatMax": 0
+  },
+  "purePngCount": 16,
+  "screenshotFallback": {
+    "browser": "HeadlessChrome/158.0.8127.36",
+    "launchMs": 106,
+    "size": {
+      "width": 1920,
+      "height": 1080
+    },
+    "maxDeltaVersusBeginFrame": 0,
+    "clockDelta": 333.333251953125,
+    "virtualMs": 333.3333333333333
+  },
+  "crossProcess": {
+    "frames": [
+      {
+        "frame": 0,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 10,
+        "maxDelta": 0,
+        "sameHash": true
+      },
+      {
+        "frame": 20,
+        "maxDelta": 0,
+        "sameHash": true
+      }
+    ],
+    "maxDelta": 0,
+    "pass": true
+  },
+  "stitch": {
+    "frames": 16,
+    "probe": {
+      "codec_name": "h264",
+      "width": 1920,
+      "height": 1080,
+      "nb_read_frames": "16"
+    },
+    "perFrameMaxDeltaVersusIndependentDecode": [
+      {
+        "index": 0,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 1,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 2,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 3,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 4,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 5,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 6,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 7,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 8,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 9,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 10,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 11,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 12,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 13,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 14,
+        "max": 0,
+        "changedBytes": 0
+      },
+      {
+        "index": 15,
+        "max": 0,
+        "changedBytes": 0
+      }
+    ],
+    "maxDelta": 0,
+    "pass": true
+  },
+  "transport": {
+    "width": 1920,
+    "height": 1080,
+    "rawBytes": 8294400,
+    "pngBytes": 13286,
+    "jpegQ2Bytes": 28663,
+    "jpegEncodeMs": 82.51444300000003,
+    "jpegFlatMaxChannelDelta": 12,
+    "jpegMeanChannelDelta": 0.3106365740740741,
+    "choiceRule": "Opaque video uses JPEG q=2 only if the flat-region max channel error in the browser test is <= 2 and identity is exact. Otherwise raw RGBA. Alpha never uses JPEG.",
+    "jpegWithin2": true,
+    "chosen": "jpeg-q2"
+  },
+  "beginFrame": {
+    "primary": {
+      "shots": 50,
+      "retried": 0
+    },
+    "processA": {
+      "shots": 4,
+      "retried": 0
+    },
+    "processB": {
+      "shots": 4,
+      "retried": 0
+    },
+    "note": "frameTimeTicks only increases for the life of one browser. A beginFrame with no damage is retried at the next interval and is not a measured frame until a screenshot comes back."
+  }
+}

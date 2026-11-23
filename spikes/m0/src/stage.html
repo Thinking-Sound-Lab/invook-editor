@@ -1,0 +1,404 @@
+<!--
+SPDX-FileCopyrightText: 2026 Invook contributors
+SPDX-License-Identifier: Apache-2.0
+-->
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #111111;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+      }
+      .shape {
+        position: absolute;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      const fps = 30;
+      const params = new URLSearchParams(location.search);
+      const scene = params.get("scene") || "dom";
+      const iterations = Number(params.get("iterations") || "8");
+      const root = document.getElementById("root");
+
+      const realNow = Date.now.bind(Date);
+      const realPerf = performance.now.bind(performance);
+      const wallOrigin = realNow();
+      const perfOrigin = realPerf();
+      let frame = 0;
+      const rafQueue = [];
+
+      function virtualMs() {
+        return (frame / fps) * 1000;
+      }
+
+      function installClockShims() {
+        Date.now = () => wallOrigin + virtualMs();
+        performance.now = () => perfOrigin + virtualMs();
+        window.requestAnimationFrame = (callback) => {
+          rafQueue.push(callback);
+          return rafQueue.length;
+        };
+        window.cancelAnimationFrame = () => {};
+      }
+
+      function flushRaf() {
+        const batch = rafQueue.splice(0, rafQueue.length);
+        const time = performance.now();
+        for (const callback of batch) {
+          callback(time);
+        }
+        return time;
+      }
+
+      let counter = 0;
+      let glInfo = { renderer: null, vendor: null, ok: false };
+      let glDraw = () => {};
+      let canvasDraw = () => {};
+      let cssApply = () => {};
+      let domApply = () => {};
+      let mediaApply = async () => {};
+
+      function addShape(style) {
+        const node = document.createElement("div");
+        node.className = "shape";
+        Object.assign(node.style, style);
+        root.append(node);
+        return node;
+      }
+
+      function buildDom() {
+        root.style.background = "#f4f1ea";
+        const title = document.createElement("h1");
+        title.textContent = "Invook";
+        title.style.cssText =
+          "position:absolute;left:80px;top:70px;margin:0;font:64px sans-serif;color:#1b1b1b";
+        const copy = document.createElement("p");
+        copy.textContent =
+          "A frame is a pure function of the timeline. Shapes move. Text stays put.";
+        copy.style.cssText =
+          "position:absolute;left:80px;top:160px;margin:0;width:900px;font:28px sans-serif;color:#333";
+        root.append(title, copy);
+        const nodes = [];
+        for (let index = 0; index < 12; index += 1) {
+          nodes.push(
+            addShape({
+              width: "140px",
+              height: "90px",
+              borderRadius: index % 3 === 0 ? "45px" : "0",
+              background: `hsl(${index * 28} 70% 48%)`,
+            }),
+          );
+        }
+        domApply = (next) => {
+          title.style.transform = `translateX(${next * 3}px)`;
+          nodes.forEach((node, index) => {
+            const x = 80 + ((index * 150 + next * (4 + index)) % 1600);
+            const y = 280 + (index % 4) * 160;
+            node.style.transform = `translate(${x}px, ${y}px)`;
+          });
+        };
+      }
+
+      function buildCss() {
+        root.style.background = "#0e1a2b";
+        const layers = [];
+        for (let index = 0; index < 40; index += 1) {
+          layers.push(
+            addShape({
+              width: "320px",
+              height: "200px",
+              borderRadius: "28px",
+              opacity: "0.8",
+              filter: "blur(18px) contrast(1.2)",
+              boxShadow: "0 12px 40px rgba(0,0,0,0.45)",
+              background: `linear-gradient(135deg, hsl(${index * 18} 80% 55%), hsl(${index * 18 + 40} 70% 35%))`,
+            }),
+          );
+        }
+        domApply = (next) => {
+          layers.forEach((node, index) => {
+            const x = (index % 8) * 220 + ((next * (3 + (index % 5))) % 80);
+            const y = Math.floor(index / 8) * 180 + ((next * 2) % 40);
+            node.style.transform = `translate(${x}px, ${y}px)`;
+          });
+        };
+      }
+
+      function buildCanvas() {
+        root.style.background = "#101010";
+        const canvas = document.createElement("canvas");
+        canvas.width = 1920;
+        canvas.height = 1080;
+        canvas.style.cssText = "width:1920px;height:1080px";
+        root.append(canvas);
+        const context = canvas.getContext("2d", { alpha: false });
+        canvasDraw = (next) => {
+          context.fillStyle = "#101010";
+          context.fillRect(0, 0, 1920, 1080);
+          for (let index = 0; index < 300; index += 1) {
+            context.fillStyle = `hsl(${(index * 17 + next * 3) % 360} 75% 52%)`;
+            const x = (index * 47 + next * 11) % 1880;
+            const y = (index * 29 + next * 7) % 1000;
+            context.fillRect(x, y, 36, 24);
+          }
+          context.lineWidth = 3;
+          for (let index = 0; index < 50; index += 1) {
+            context.strokeStyle = "#ffffff";
+            context.beginPath();
+            context.arc(80 + index * 36, 540 + Math.sin((next + index) / 6) * 180, 16, 0, Math.PI * 2);
+            context.stroke();
+          }
+          context.fillStyle = "#ffffff";
+          context.font = "48px sans-serif";
+          context.fillText(String(next), 80, 80);
+        };
+      }
+
+      function buildWebgl() {
+        root.style.background = "#000";
+        const canvas = document.createElement("canvas");
+        canvas.width = 1920;
+        canvas.height = 1080;
+        canvas.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px";
+        root.append(canvas);
+        let program = null;
+        let uTime = null;
+        glDraw = (next) => {
+          if (!program) {
+            const gl = canvas.getContext("webgl2", {
+              alpha: false,
+              antialias: false,
+              preserveDrawingBuffer: true,
+              failIfMajorPerformanceCaveat: false,
+            });
+            if (!gl) {
+              glInfo = { ok: false, renderer: null, vendor: null, error: "webgl2 context is null" };
+              glDraw = () => {};
+              return;
+            }
+            const debug = gl.getExtension("WEBGL_debug_renderer_info");
+            glInfo = {
+              ok: true,
+              vendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+              renderer: debug
+                ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)
+                : gl.getParameter(gl.RENDERER),
+            };
+            const vertex = `#version 300 es
+              void main() {
+                vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+              }`;
+            const fragment = `#version 300 es
+              precision highp float;
+              uniform float uTime;
+              out vec4 outColor;
+              void main() {
+                vec2 uv = gl_FragCoord.xy / vec2(1920.0, 1080.0);
+                float v = 0.0;
+                for (int i = 0; i < ${iterations}; i++) {
+                  float fi = float(i);
+                  vec2 p = uv * (3.0 + fi * 0.35) + vec2(uTime * 0.15, fi * 0.17);
+                  v += sin(p.x * 12.0 + fi) * cos(p.y * 9.0 - fi);
+                  p = vec2(v, p.x);
+                }
+                v /= float(${iterations});
+                outColor = vec4(0.5 + 0.5 * v, uv.x, uv.y, 1.0);
+              }`;
+            function compile(type, source) {
+              const shader = gl.createShader(type);
+              gl.shaderSource(shader, source);
+              gl.compileShader(shader);
+              if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                throw new Error(gl.getShaderInfoLog(shader) || "shader compile failed");
+              }
+              return shader;
+            }
+            program = gl.createProgram();
+            program.gl = gl;
+            gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
+            gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
+            gl.linkProgram(program);
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+              throw new Error(gl.getProgramInfoLog(program) || "program link failed");
+            }
+            uTime = gl.getUniformLocation(program, "uTime");
+            gl.bindVertexArray(gl.createVertexArray());
+            gl.viewport(0, 0, 1920, 1080);
+          }
+          const gl = program.gl;
+          gl.useProgram(program);
+          gl.uniform1f(uTime, next / fps);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.finish();
+        };
+      }
+
+      function buildPure() {
+        root.style.background = "#2244aa";
+        const block = addShape({
+          width: "80px",
+          height: "80px",
+          background: "#ffcc00",
+          top: "40px",
+        });
+        const cssBox = addShape({
+          width: "100px",
+          height: "100px",
+          background: "#00aaff",
+          top: "200px",
+        });
+        cssBox.style.animation = "slide 2s linear both";
+        const style = document.createElement("style");
+        style.textContent =
+          "@keyframes slide { from { transform: translateX(0px); } to { transform: translateX(600px); } }";
+        document.head.append(style);
+        const waapi = addShape({
+          width: "100px",
+          height: "100px",
+          background: "#ff4488",
+          top: "360px",
+        });
+        const animation = waapi.animate([{ transform: "translateY(0px)" }, { transform: "translateY(240px)" }], {
+          duration: 2000,
+          fill: "both",
+        });
+        animation.pause();
+        const canvas = document.createElement("canvas");
+        canvas.width = 1920;
+        canvas.height = 200;
+        canvas.style.cssText = "position:absolute;left:0;top:700px;width:1920px;height:200px";
+        root.append(canvas);
+        const context = canvas.getContext("2d", { alpha: true });
+        const clock = addShape({ height: "40px", top: "960px", left: "40px", background: "#ffffff" });
+        let rafStamp = null;
+        cssApply = (ms) => {
+          animation.currentTime = ms;
+          for (const item of document.getAnimations()) {
+            item.pause();
+            item.currentTime = ms;
+          }
+        };
+        domApply = (next) => {
+          block.style.left = `${40 + next * 8}px`;
+        };
+        canvasDraw = (next) => {
+          context.clearRect(0, 0, 1920, 200);
+          context.fillStyle = "#e8ff3a";
+          context.fillRect(next * 12, 40, 70, 70);
+          rafStamp = null;
+          requestAnimationFrame((time) => {
+            rafStamp = time;
+          });
+          const elapsed = Date.now() - wallOrigin;
+          clock.style.width = `${Math.round(elapsed / 10)}px`;
+        };
+        window.__rafStamp = () => rafStamp;
+      }
+
+      function buildStateful() {
+        root.style.background = "#222";
+        const bar = addShape({ left: "0px", top: "0px", height: "1080px", background: "#ff00aa" });
+        domApply = () => {
+          counter += 1;
+          bar.style.width = `${counter * 8}px`;
+        };
+      }
+
+      function buildAlpha() {
+        root.style.background = "#2244aa";
+        const image = document.createElement("img");
+        image.id = "overlay";
+        image.src = "/fixture/overlay.png";
+        image.style.cssText =
+          "position:absolute;left:80px;top:80px;width:200px;height:200px;image-rendering:pixelated";
+        root.append(image);
+        mediaApply = async () => {
+          if (!image.complete || image.naturalWidth === 0) {
+            await image.decode();
+          }
+        };
+      }
+
+      function buildVideo() {
+        root.style.background = "#000";
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 360;
+        canvas.style.cssText = "position:absolute;left:0;top:0;width:640px;height:360px";
+        root.append(canvas);
+        const context = canvas.getContext("2d", { alpha: false });
+        mediaApply = async (next) => {
+          const format = params.get("format") || "raw";
+          const response = await fetch(`/media/frame/${next}?format=${format}`);
+          if (!response.ok) {
+            throw new Error(`frame ${next} ${response.status}`);
+          }
+          const width = Number(response.headers.get("x-width"));
+          const height = Number(response.headers.get("x-height"));
+          if (format === "raw") {
+            const pixels = new Uint8ClampedArray(await response.arrayBuffer());
+            context.putImageData(new ImageData(pixels, width, height), 0, 0);
+          } else {
+            const blob = await response.blob();
+            const bitmap = await createImageBitmap(blob);
+            context.drawImage(bitmap, 0, 0);
+            bitmap.close();
+          }
+        };
+      }
+
+      if (scene === "dom") buildDom();
+      else if (scene === "css") buildCss();
+      else if (scene === "canvas") buildCanvas();
+      else if (scene === "webgl" || scene === "webgl-heavy") buildWebgl();
+      else if (scene === "pure") buildPure();
+      else if (scene === "stateful") buildStateful();
+      else if (scene === "alpha") buildAlpha();
+      else if (scene === "video") buildVideo();
+      else throw new Error(`unknown scene ${scene}`);
+      installClockShims();
+
+      window.__invook = {
+        scene,
+        async seek(next) {
+          const started = realPerf();
+          frame = next;
+          domApply(next);
+          cssApply(virtualMs());
+          canvasDraw(next);
+          glDraw(next);
+          await mediaApply(next);
+          const rafTime = flushRaf();
+          return {
+            frame: next,
+            scene,
+            jsMs: realPerf() - started,
+            virtualMs: virtualMs(),
+            dateNow: Date.now(),
+            performanceNow: performance.now(),
+            wallOrigin,
+            perfOrigin,
+            rafTime,
+            counter,
+            gl: glInfo,
+          };
+        },
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,109 @@
+{
+  "devServer": "temporal server start-dev",
+  "temporalCli": "/tmp/invook-m0/bin/temporal",
+  "happy": {
+    "plan": {
+      "chunkCount": 2,
+      "framesPerChunk": 4,
+      "hasAudio": false
+    },
+    "rendered": [
+      {
+        "index": 0,
+        "stopped": false,
+        "heartbeats": 1,
+        "standIn": "local-subprocess"
+      },
+      {
+        "index": 1,
+        "stopped": false,
+        "heartbeats": 1,
+        "standIn": "local-subprocess"
+      }
+    ],
+    "assembled": {
+      "renderId": "render-measured-1795436246620",
+      "stitched": true
+    }
+  },
+  "twoChunkHistory": {
+    "counts": {
+      "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED": 1,
+      "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED": 4,
+      "EVENT_TYPE_WORKFLOW_TASK_STARTED": 4,
+      "EVENT_TYPE_WORKFLOW_TASK_COMPLETED": 4,
+      "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED": 4,
+      "EVENT_TYPE_ACTIVITY_TASK_STARTED": 4,
+      "EVENT_TYPE_ACTIVITY_TASK_COMPLETED": 4,
+      "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED": 1
+    },
+    "actionsFromHistory": 5,
+    "note": "This sum follows Temporal Cloud's published action map: a workflow start, each ACTIVITY_TASK_SCHEDULED, each TIMER_STARTED, and each signal. Activity heartbeats are billable only when they reach the server and have no history event, so they are counted from activity logs. Workflow-task events are not actions. A local dev server is not a Cloud bill."
+  },
+  "heartbeatCallsRecorded": 8,
+  "cancel": {
+    "error": "WorkflowFailedError",
+    "lambdaStatus": {
+      "stopped": true,
+      "frame": 100,
+      "reason": "marker"
+    },
+    "history": {
+      "counts": {
+        "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED": 1,
+        "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED": 4,
+        "EVENT_TYPE_WORKFLOW_TASK_STARTED": 4,
+        "EVENT_TYPE_WORKFLOW_TASK_COMPLETED": 4,
+        "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED": 3,
+        "EVENT_TYPE_ACTIVITY_TASK_STARTED": 2,
+        "EVENT_TYPE_ACTIVITY_TASK_COMPLETED": 2,
+        "EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED": 1,
+        "EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED": 1,
+        "EVENT_TYPE_WORKFLOW_EXECUTION_CANCELED": 1
+      },
+      "actionsFromHistory": 4,
+      "note": "This sum follows Temporal Cloud's published action map: a workflow start, each ACTIVITY_TASK_SCHEDULED, each TIMER_STARTED, and each signal. Activity heartbeats are billable only when they reach the server and have no history event, so they are counted from activity logs. Workflow-task events are not actions. A local dev server is not a Cloud bill."
+    },
+    "markerWritten": true,
+    "stoppedBeforeEnd": true
+  },
+  "activityLog": [
+    {
+      "step": "planRender",
+      "renderId": "render-measured-1795436246620"
+    },
+    {
+      "step": "renderChunk",
+      "index": 0,
+      "heartbeats": 1,
+      "stopped": false
+    },
+    {
+      "step": "renderChunk",
+      "index": 1,
+      "heartbeats": 1,
+      "stopped": false
+    },
+    {
+      "step": "assemble",
+      "renderId": "render-measured-1795436246620"
+    },
+    {
+      "step": "planRender",
+      "renderId": "render-cancel-1795436246767"
+    },
+    {
+      "step": "cancelRender",
+      "renderId": "render-cancel-1795436246767",
+      "marker": "/tmp/invook-cancel-Gm8HTZ/cancel-marker"
+    },
+    {
+      "step": "renderChunk",
+      "index": 0,
+      "heartbeats": 6,
+      "code": 0,
+      "output": "{\"stopped\":true,\"frame\":100,\"reason\":\"marker\"}",
+      "stderr": ""
+    }
+  ]
+}

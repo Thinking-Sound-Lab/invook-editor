@@ -1,0 +1,13 @@
+{
+  "name": "@invook/spike-m0",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Throwaway Milestone 0 spike. Not a workspace package.",
+  "dependencies": {
+    "@temporalio/client": "1.26.0",
+    "@temporalio/worker": "1.26.0",
+    "@temporalio/workflow": "1.26.0"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "standIn": true,
+  "notSupabase": true,
+  "realClients": "not run",
+  "unauthenticatedStatus": 401,
+  "wwwAuthenticate": "Bearer resource_metadata=\"http://127.0.0.1:45527/.well-known/oauth-protected-resource\"",
+  "metadata": {
+    "resource": "http://127.0.0.1:45527/mcp",
+    "authorization_servers": [
+      "http://127.0.0.1:45527"
+    ]
+  },
+  "dynamicRegistration": {
+    "client_id": "client-71155a3d"
+  },
+  "authorizeStatus": 302,
+  "tokenStatus": 200,
+  "whoamiStatus": 200,
+  "whoami": {
+    "tool": "whoami",
+    "user": "local-stand-in",
+    "client": "measured-client"
+  },
+  "pass": true
+}

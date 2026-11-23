@@ -1,0 +1,134 @@
+{
+  "machine": {
+    "cpuModel": "Intel(R) Xeon(R) Processor",
+    "cores": 4,
+    "mhz": 0,
+    "memTotalBytes": 16780623872,
+    "memAvailableBytes": 5263192064,
+    "gpu": false,
+    "gpuNote": "No NVIDIA driver and no /dev/dri. GPU rates were not measured and are not estimated.",
+    "arch": "x64",
+    "lambdaVcpus": 6,
+    "lambdaMemoryMb": 10240,
+    "lambdaVcpuSource": "AWS Lambda documentation: 1,769 MB is one vCPU, and 10,240 MB provides 6 vCPUs."
+  },
+  "passFps": 3,
+  "timeoutFps": 0.5,
+  "scenes": {
+    "dom": {
+      "scene": "dom",
+      "capture": {
+        "k": 0.2639249433485812,
+        "measured4": 15.890309090413481,
+        "scaled": 18.71149870337091,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "encode": {
+        "k": 0.0018054962962064443,
+        "measured4": 33.83110656801952,
+        "scaled": 33.83110656801952,
+        "method": "Exponent under 0.2, so the 4-core rate is used for a 6-vCPU Lambda. Extra vCPUs are not credited."
+      },
+      "pipeline4": 13.168349951876017,
+      "gradedFps": 14.655688816403107,
+      "pass": true,
+      "finishes300FrameChunk": true,
+      "basis": "Measured 4-core pipeline was more than 15% slower than min(capture, encode), so the grade uses that measured pipeline scaled with the bottleneck exponent.",
+      "captureCostPerVideoMinuteUsd": 0.016375975432241924,
+      "wallClockSecondsFor10MinuteVideo": 34.11644490161284,
+      "threshold": "Pass if graded pipeline fps >= 3, the slow end of the plan's 3–10 fps band. Below 0.5 a 300-frame chunk exceeds the 10-minute Lambda timeout."
+    },
+    "canvas": {
+      "scene": "canvas",
+      "capture": {
+        "k": 0.5823657046382091,
+        "measured4": 13.009890330039614,
+        "scaled": 17.019517996615622,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "encode": {
+        "k": 0.28987280500049445,
+        "measured4": 34.0154688689536,
+        "scaled": 41.03747835710246,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "pipeline4": 9.517309303526384,
+      "gradedFps": 12.052126845454675,
+      "pass": true,
+      "finishes300FrameChunk": true,
+      "basis": "Measured 4-core pipeline was more than 15% slower than min(capture, encode), so the grade uses that measured pipeline scaled with the bottleneck exponent.",
+      "captureCostPerVideoMinuteUsd": 0.01991359724947749,
+      "wallClockSecondsFor10MinuteVideo": 41.48645350414391,
+      "threshold": "Pass if graded pipeline fps >= 3, the slow end of the plan's 3–10 fps band. Below 0.5 a 300-frame chunk exceeds the 10-minute Lambda timeout."
+    },
+    "webgl": {
+      "scene": "webgl",
+      "capture": {
+        "k": 0.1885606100224498,
+        "measured4": 3.8859231207000926,
+        "scaled": 3.8859231207000926,
+        "method": "Exponent under 0.2, so the 4-core rate is used for a 6-vCPU Lambda. Extra vCPUs are not credited."
+      },
+      "encode": {
+        "k": 0.32910115854707056,
+        "measured4": 28.693523270429438,
+        "scaled": 36.0752282775058,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "pipeline4": 3.445614086572448,
+      "gradedFps": 3.8859231207000926,
+      "pass": true,
+      "finishes300FrameChunk": true,
+      "basis": "min(scaled capture fps, scaled encode fps). Frames are piped, so the slower stage sets the rate. The 4-core pipeline measurement agreed.",
+      "captureCostPerVideoMinuteUsd": 0.061761695366932816,
+      "wallClockSecondsFor10MinuteVideo": 128.66955533333336,
+      "threshold": "Pass if graded pipeline fps >= 3, the slow end of the plan's 3–10 fps band. Below 0.5 a 300-frame chunk exceeds the 10-minute Lambda timeout."
+    },
+    "css": {
+      "scene": "css",
+      "capture": {
+        "k": 0.4492551353760933,
+        "measured4": 1.209121978458435,
+        "scaled": 1.5124404146392632,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "encode": {
+        "k": 0.38678827144181144,
+        "measured4": 32.230074775546136,
+        "scaled": 38.18369126150732,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "pipeline4": 1.3185145652748982,
+      "gradedFps": 1.5124404146392632,
+      "pass": false,
+      "finishes300FrameChunk": true,
+      "basis": "min(scaled capture fps, scaled encode fps). Frames are piped, so the slower stage sets the rate. The 4-core pipeline measurement agreed.",
+      "captureCostPerVideoMinuteUsd": 0.15868473076821568,
+      "wallClockSecondsFor10MinuteVideo": 330.5915361427687,
+      "threshold": "Pass if graded pipeline fps >= 3, the slow end of the plan's 3–10 fps band. Below 0.5 a 300-frame chunk exceeds the 10-minute Lambda timeout."
+    },
+    "webgl-heavy": {
+      "scene": "webgl-heavy",
+      "capture": {
+        "k": 0.8445201787485453,
+        "measured4": 0.636154766416147,
+        "scaled": 0.9231844008137935,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "encode": {
+        "k": 0.29825023767372555,
+        "measured4": 42.47574239553863,
+        "scaled": 51.735808507124204,
+        "method": "Power-law fit from the measured core counts, evaluated at 6 vCPUs."
+      },
+      "pipeline4": 0.5845633280234414,
+      "gradedFps": 0.9231844008137935,
+      "pass": false,
+      "finishes300FrameChunk": true,
+      "basis": "min(scaled capture fps, scaled encode fps). Frames are piped, so the slower stage sets the rate. The 4-core pipeline measurement agreed.",
+      "captureCostPerVideoMinuteUsd": 0.25997103047715847,
+      "wallClockSecondsFor10MinuteVideo": 541.6036054760527,
+      "threshold": "Pass if graded pipeline fps >= 3, the slow end of the plan's 3–10 fps band. Below 0.5 a 300-frame chunk exceeds the 10-minute Lambda timeout."
+    }
+  }
+}
