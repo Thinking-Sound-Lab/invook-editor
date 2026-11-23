@@ -38,6 +38,8 @@ path = [
   ".changeset/engine-core.md",
   "third_party/ffmpeg/pins.json",
   "tests/golden/expected/*.png",
+  "functions/render/sample/mark.png",
+  "functions/render/sample/project.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Invook contributors"

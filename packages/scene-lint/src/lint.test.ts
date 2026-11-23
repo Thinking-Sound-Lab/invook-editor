@@ -76,6 +76,10 @@ export default defineScene({
     );
     expect(blur.map((item) => item.code)).toContain("heavy-filter-stack");
     expect(blur.every((item) => item.severity === "warning")).toBe(true);
+    expect(blur.find((item) => item.code === "heavy-filter-stack")?.message).toContain("scene.js");
+    expect(blur.find((item) => item.code === "heavy-filter-stack")?.message).toMatch(
+      /slowly on CPU and cost more/,
+    );
 
     const lightBlur = lintSceneFile("scene.css", ".card { filter: blur(2px); }\n");
     expect(lightBlur.map((item) => item.code)).not.toContain("heavy-filter-stack");
@@ -101,6 +105,9 @@ const fragment = \`#version 300 es
     const heavy = lintSceneFile("scene.js", shader(800));
     expect(heavy.map((item) => item.code)).toContain("heavy-shader");
     expect(heavy.every((item) => item.severity === "warning")).toBe(true);
+    expect(heavy.find((item) => item.code === "heavy-shader")?.message).toMatch(
+      /scene\.js.*slowly on CPU and cost more.*smaller shader loop/,
+    );
     expect(
       lintScene([
         { path: "scene.html", content: "<p></p>" },

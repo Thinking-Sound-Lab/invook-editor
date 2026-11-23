@@ -9,7 +9,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { handler } from "../../functions/render/src/index.js";
-import { captureFrames, type VideoResult } from "../../packages/renderer/src/index.js";
+import {
+  captureFrames,
+  timeSampleFrames,
+  type VideoResult,
+} from "../../packages/renderer/src/index.js";
 import type { ProjectDocument } from "../../packages/timeline/src/index.js";
 import { decodePng, encodeRgbaPng } from "./png.js";
 
@@ -243,6 +247,11 @@ describe("graphics golden frames", () => {
         frames: 12,
         audio: false,
       });
+      const timed = await timeSampleFrames({ ...input, frames: samples });
+      expect(timed.samples.map((sample) => sample.frame)).toEqual([...samples]);
+      expect(timed.belowCpuLine).toBe(timed.framesPerSecond < 3);
+      expect(timed.metadata.capture).toBe("begin-frame");
+
       const shot = await captureFrames({ ...input, frames: [0], capture: "screenshot" });
       const shotPng = shot.pngs[0];
       if (!shotPng) throw new Error("Screenshot capture returned no frame.");
@@ -254,6 +263,8 @@ describe("graphics golden frames", () => {
         JSON.stringify({
           framesPerSecond: Number(video.framesPerSecond.toFixed(2)),
           captureMs: video.captureMs,
+          sampleFramesPerSecond: Number(timed.framesPerSecond.toFixed(2)),
+          sampleMs: timed.samples.map((sample) => sample.milliseconds),
           chrome: video.metadata.chromeVersion,
           ffmpeg: video.metadata.ffmpegVersion,
         }),

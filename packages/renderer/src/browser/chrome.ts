@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +25,10 @@ export async function ensureChrome(explicit?: string): Promise<string> {
   }
   const cache = join(homedir(), ".cache", "invook", "chrome", CHROME_VERSION);
   const binary = join(cache, pin.archiveFolder, pin.binaryName);
-  if (await exists(binary)) return binary;
+  if (await exists(binary)) {
+    await chmod(binary, 0o755);
+    return binary;
+  }
   await mkdir(cache, { recursive: true });
   const directory = await mkdtemp(join(tmpdir(), "invook-chrome-"));
   const zipPath = join(directory, "chrome.zip");
@@ -43,6 +46,7 @@ export async function ensureChrome(explicit?: string): Promise<string> {
   }
   if (!(await exists(binary)))
     throw new Error(`chrome-headless-shell did not unpack to ${binary}.`);
+  await chmod(binary, 0o755);
   return binary;
 }
 

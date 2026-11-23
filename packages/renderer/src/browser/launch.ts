@@ -57,11 +57,27 @@ export function chromeLaunchArgs(kind: CaptureKind): string[] {
 }
 
 /**
- * The child inherits this process environment, including HOME. Do not point
- * HOME at an empty directory: SwiftShader then fails with eglInitialize.
+ * Credential variables the Lambda function holds. Chromium's process must not
+ * see them. Everything else, including HOME, stays: replacing HOME drops the
+ * X authority file and SwiftShader then fails with eglInitialize.
  */
-export function chromeEnvironment(): NodeJS.ProcessEnv {
-  return process.env;
+export const AWS_CREDENTIAL_ENV = [
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_SECURITY_TOKEN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+  "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+  "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+  "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+] as const;
+
+/** A copy of the process environment with the AWS credential variables removed. */
+export function chromeEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...source };
+  for (const name of AWS_CREDENTIAL_ENV) delete env[name];
+  return env;
 }
 
 export async function launchChrome(

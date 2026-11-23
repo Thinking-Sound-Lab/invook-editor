@@ -130,6 +130,55 @@ export function renderFrameRange(
   return renderFrames({ ...options, frames });
 }
 
+/**
+ * The spike's slow line for a 1920×1080 CPU frame. `validate_project` times a
+ * few frames with {@link timeSampleFrames} and warns when the result is below
+ * this. Compare at that size (`outputWidth: 1920`); a smaller picture is faster
+ * and will not trip the line.
+ */
+export const CPU_SLOW_FRAMES_PER_SECOND = 3;
+
+export type SampleFrameTiming = {
+  frame: number;
+  milliseconds: number;
+};
+
+/**
+ * Seek and capture a handful of frames and return how long each one took.
+ * Nothing is encoded. One browser is launched, then closed.
+ */
+export async function timeSampleFrames(
+  options: RenderOptions & { frames: readonly number[] },
+): Promise<{
+  samples: SampleFrameTiming[];
+  framesPerSecond: number;
+  belowCpuLine: boolean;
+  metadata: RenderMetadata;
+}> {
+  if (options.frames.length === 0) throw new Error("timeSampleFrames needs at least one frame.");
+  const capture = options.capture ?? "begin-frame";
+  return usingPage(options, capture, async ({ page, session, graph, metadata, clock }) => {
+    const samples: SampleFrameTiming[] = [];
+    for (const frame of options.frames) {
+      if (frame < 0 || frame >= graph.duration) {
+        throw new Error(`Frame ${frame} is outside 0..${graph.duration - 1}.`);
+      }
+      const started = Date.now();
+      await seekTo(page, frame, options.frameTimeoutMs ?? 10_000);
+      await captureFrame(session, page, capture, frame, graph.fps, clock);
+      samples.push({ frame, milliseconds: Date.now() - started });
+    }
+    const total = samples.reduce((sum, sample) => sum + sample.milliseconds, 0);
+    const framesPerSecond = total > 0 ? samples.length / (total / 1000) : Number.POSITIVE_INFINITY;
+    return {
+      samples,
+      framesPerSecond,
+      belowCpuLine: framesPerSecond < CPU_SLOW_FRAMES_PER_SECOND,
+      metadata,
+    };
+  });
+}
+
 export async function renderStill(
   options: RenderOptions & { frame: number },
 ): Promise<StillResult> {

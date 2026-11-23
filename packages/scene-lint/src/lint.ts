@@ -336,7 +336,7 @@ function lintHeavyCost(file: SceneLintFile, findings: Finding[]): void {
       finding(
         "warning",
         "heavy-filter-stack",
-        `This scene builds about ${layers} blurred layers. A 40-layer blur(18px) stack measured about 1.5 fps on the CPU path, under the 3 fps line. The scene still renders. A GPU route is not decided.`,
+        `${file.path} stacks about ${layers} blurred layers. This scene will render slowly on CPU and cost more. Use fewer filtered layers, or a pre-blurred image.`,
         file.path,
         1,
         1,
@@ -349,7 +349,7 @@ function lintHeavyCost(file: SceneLintFile, findings: Finding[]): void {
       finding(
         "warning",
         "heavy-shader",
-        `A fragment shader loops ${steps} times with sin or cos. An 800-step loop measured under 1 fps on the CPU path. Eight steps stayed above the line. The scene still renders. A GPU route is not decided.`,
+        `${file.path} has a fragment shader of about ${steps} sin or cos steps. This scene will render slowly on CPU and cost more. Use a smaller shader loop, or a smaller canvas scaled up.`,
         file.path,
         1,
         1,

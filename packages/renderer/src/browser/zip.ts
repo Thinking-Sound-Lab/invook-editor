@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { chmod, readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
@@ -18,6 +18,7 @@ export async function extractZip(zipPath: string, destination: string): Promise<
     const flags = data.readUInt16LE(offset + 8);
     const method = data.readUInt16LE(offset + 10);
     const compressedSize = data.readUInt32LE(offset + 20);
+    const unixMode = data.readUInt32LE(offset + 38) >>> 16;
     const nameLength = data.readUInt16LE(offset + 28);
     const extraLength = data.readUInt16LE(offset + 30);
     const commentLength = data.readUInt16LE(offset + 32);
@@ -39,6 +40,7 @@ export async function extractZip(zipPath: string, destination: string): Promise<
     const target = safeJoin(root, name);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, bytes);
+    if ((unixMode & 0o111) !== 0) await chmod(target, unixMode & 0o7777);
   }
 }
 

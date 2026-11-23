@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /src
 
-RUN curl -fsSL "$LIBVPX_URL" -o libvpx.tar.gz \
+RUN curl -fsSL -A invook-ffmpeg-build "$LIBVPX_URL" -o libvpx.tar.gz \
   && echo "$LIBVPX_SHA256  libvpx.tar.gz" | sha256sum -c - \
   && mkdir libvpx && tar -xzf libvpx.tar.gz -C libvpx --strip-components=1 \
   && cd libvpx \
@@ -43,7 +43,7 @@ RUN curl -fsSL "$LIBVPX_URL" -o libvpx.tar.gz \
 
 RUN if [ "$INVOOK_FFMPEG_LGPL_ONLY" != "1" ]; then \
       test -n "$X264_URL" && test -n "$X264_SHA256" \
-      && curl -fsSL "$X264_URL" -o x264.tar.gz \
+      && curl -fsSL -A invook-ffmpeg-build "$X264_URL" -o x264.tar.gz \
       && echo "$X264_SHA256  x264.tar.gz" | sha256sum -c - \
       && mkdir x264 && tar -xzf x264.tar.gz -C x264 --strip-components=1 \
       && cd x264 \
@@ -53,7 +53,7 @@ RUN if [ "$INVOOK_FFMPEG_LGPL_ONLY" != "1" ]; then \
       && cp COPYING /usr/local/share/licenses/ffmpeg/x264-COPYING; \
     fi
 
-RUN curl -fsSL "$FFMPEG_URL" -o ffmpeg.tar.xz \
+RUN curl -fsSL -A invook-ffmpeg-build "$FFMPEG_URL" -o ffmpeg.tar.xz \
   && echo "$FFMPEG_SHA256  ffmpeg.tar.xz" | sha256sum -c - \
   && mkdir ffmpeg && tar -xJf ffmpeg.tar.xz -C ffmpeg --strip-components=1 \
   && cd ffmpeg \
