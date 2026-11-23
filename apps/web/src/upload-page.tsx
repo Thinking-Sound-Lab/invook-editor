@@ -20,7 +20,7 @@ export function UploadPage(props: { assetId: string; putUrl: string }) {
       const response = await fetch(props.putUrl, {
         method: "PUT",
         headers: { "content-type": contentType },
-        body: bytes,
+        body: new Blob([new Uint8Array(bytes)]),
       });
       setStatus(response.ok ? `Uploaded ${props.assetId}.` : "The upload was refused.");
     } catch {
