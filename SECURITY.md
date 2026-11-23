@@ -19,7 +19,7 @@ Use GitHub private vulnerability reporting:
 
 <https://github.com/Thinking-Sound-Lab/invook-editor/security/advisories/new>
 
-A public mailbox is not published yet. [MAINTAINERS.md](MAINTAINERS.md) will list one when the maintainers have one. Until then, the advisory form is the only channel.
+If that form is unavailable, email [abhishek@thinkingsoundlab.com](mailto:abhishek@thinkingsoundlab.com). Do not send a vulnerability to a public list.
 
 ## What to expect
 

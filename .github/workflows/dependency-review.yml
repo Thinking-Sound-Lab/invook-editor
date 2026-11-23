@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+# A 403 from the dependency review API means the dependency graph is off,
+# or GitHub Advanced Security is off on a private repository. Leave this job
+# required. Skipping it would hide that setting, not fix the review.
 jobs:
   review:
     runs-on: ubuntu-latest

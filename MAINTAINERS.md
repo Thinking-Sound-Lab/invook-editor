@@ -5,17 +5,15 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Maintainers
 
-The product plan does not name individual maintainers. Until people are nominated under [GOVERNANCE.md](GOVERNANCE.md), the repository administrators of the Thinking-Sound-Lab GitHub organisation hold the maintainer role.
+[@abhishekucs](https://github.com/abhishekucs) is the maintainer. That role covers merge, release, governance votes, and incoming security reports. Further maintainers are added here by the process in [GOVERNANCE.md](GOVERNANCE.md).
 
-| Role                | Who                                                                   | Scope                            |
-| ------------------- | --------------------------------------------------------------------- | -------------------------------- |
-| Maintainer          | Repository administrators of Thinking-Sound-Lab                       | Merge, release, governance votes |
-| Reviewer            | None named yet                                                        | —                                |
-| Security reports    | Those same administrators, via GitHub private vulnerability reporting | [SECURITY.md](SECURITY.md)       |
-| Release credentials | None issued. Releases, when they exist, are minted in CI              | —                                |
+| Role                | Who                                                      | Scope                                              |
+| ------------------- | -------------------------------------------------------- | -------------------------------------------------- |
+| Maintainer          | [@abhishekucs](https://github.com/abhishekucs)           | Merge, release, governance votes, security reports |
+| Reviewer            | None named yet                                           | —                                                  |
+| Security reports    | [@abhishekucs](https://github.com/abhishekucs)           | [SECURITY.md](SECURITY.md)                         |
+| Release credentials | None issued. Releases, when they exist, are minted in CI | —                                                  |
 
-Nominations are added to this file in the pull request that appoints the person. Do not list someone who has not agreed.
+Security reports go to GitHub private vulnerability reporting, with [abhishek@thinkingsoundlab.com](mailto:abhishek@thinkingsoundlab.com) as the fallback. Conduct reports use the same address. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
-There is no project mailbox yet. Conduct reports and vulnerability reports use the private channels in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md). When a mailbox exists, it is added here and those documents point at it.
-
-[.github/CODEOWNERS](.github/CODEOWNERS) stays without an owner entry until a GitHub team exists. An unknown owner breaks the file.
+[.github/CODEOWNERS](.github/CODEOWNERS) requests a review from `@abhishekucs` on every path.

@@ -19,4 +19,4 @@ Contributions use the Developer Certificate of Origin 1.1, enforced on pull requ
 
 ## Consequences
 
-CI runs `pnpm dco`. CODEOWNERS stays comment-only until a GitHub team exists, so an unknown owner does not fail the file.
+CI runs `pnpm dco`. `.github/CODEOWNERS` requests review from `@abhishekucs`.
