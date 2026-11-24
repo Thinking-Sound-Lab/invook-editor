@@ -74,8 +74,13 @@ export async function whoami(platform: Platform, principal: Principal) {
   if (principal.clientId) {
     await platform.grants.touch(principal.userId, principal.clientId, platform.now());
   }
+  const user = await platform.users.get(principal.userId);
   return {
-    user: { id: principal.userId, email: principal.email },
+    user: {
+      id: principal.userId,
+      email: principal.email,
+      displayName: user?.displayName ?? null,
+    },
     client: principal.clientId ? { id: principal.clientId } : null,
     limits: {
       maxUploadBytes: MAX_MEDIA_BYTES,
@@ -84,6 +89,22 @@ export async function whoami(platform: Platform, principal: Principal) {
       maxSequenceBytes: MAX_SEQUENCE_BYTES,
     },
   };
+}
+
+export async function updateProfile(
+  platform: Platform,
+  principal: Principal,
+  input: { readonly displayName: string },
+) {
+  const existing = await platform.users.get(principal.userId);
+  const now = platform.now();
+  await platform.users.upsert({
+    id: principal.userId,
+    email: principal.email ?? existing?.email ?? null,
+    displayName: input.displayName,
+    createdAt: existing?.createdAt ?? now,
+  });
+  return { userId: principal.userId, displayName: input.displayName };
 }
 
 export async function issueDevKey(

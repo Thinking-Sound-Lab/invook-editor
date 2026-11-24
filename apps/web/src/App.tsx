@@ -2,41 +2,36 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  RouterProvider,
-} from "@tanstack/react-router";
-import { Button } from "@invook/ui";
+import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { CutPage } from "./cut-page";
+import { HomePage } from "./home-page";
 import { PreviewPage } from "./preview-page";
+import { ProfilePage } from "./profile-page";
+import { Shell } from "./shell";
 import { UploadPage } from "./upload-page";
 
 const queryClient = new QueryClient();
 
-function Home() {
-  return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 p-8">
-      <h1 className="text-3xl font-semibold tracking-tight">Invook</h1>
-      <p className="text-neutral-600">Open-source AI video creation.</p>
-      <Button type="button" variant="outline">
-        Invook
-      </Button>
-    </main>
-  );
-}
-
 const rootRoute = createRootRoute({
-  component: function Root() {
-    return <Outlet />;
-  },
+  component: Shell,
 });
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: Home,
+  component: HomePage,
+});
+
+const cutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/cut",
+  component: CutPage,
+});
+
+const profileRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/profile",
+  component: ProfilePage,
 });
 
 const previewRoute = createRoute({
@@ -65,7 +60,13 @@ const uploadRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, previewRoute, uploadRoute]);
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  cutRoute,
+  profileRoute,
+  previewRoute,
+  uploadRoute,
+]);
 
 const router = createRouter({ routeTree });
 

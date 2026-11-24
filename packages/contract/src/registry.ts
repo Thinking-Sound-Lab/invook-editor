@@ -184,7 +184,11 @@ export const operations = [
     cli: ["whoami"],
     input: z.object({}),
     output: z.object({
-      user: z.object({ id: id, email: z.string().nullable() }),
+      user: z.object({
+        id: id,
+        email: z.string().nullable(),
+        displayName: z.string().nullable(),
+      }),
       client: z.object({ id: z.string() }).nullable(),
       limits: z.object({
         maxUploadBytes: z.number(),
@@ -193,6 +197,18 @@ export const operations = [
         maxSequenceBytes: z.number(),
       }),
     }),
+  }),
+  operation({
+    name: "session.profile",
+    tool: "update_profile",
+    description: "Set the signed-in user's display name.",
+    permission: null,
+    readOnly: false,
+    destructive: false,
+    rest: { method: "POST", path: "/v1/profile" },
+    cli: ["profile", "name"],
+    input: z.object({ displayName: z.string().trim().min(1).max(80) }),
+    output: z.object({ userId: id, displayName: z.string() }),
   }),
   operation({
     name: "projects.list",
@@ -623,6 +639,58 @@ export const operations = [
     cli: ["project", "undo"],
     input: z.object({ projectId: id, toRevision: z.number().int().nonnegative().optional() }),
     output: z.object({ revision: z.number().int(), previewUrl: z.string() }),
+  }),
+  operation({
+    name: "cuts.trim",
+    tool: "trim",
+    description:
+      "Keep the picture and sound from start to end of a video. Times are seconds. Returns a new video and leaves the source in place.",
+    permission: "assets:write",
+    readOnly: false,
+    destructive: false,
+    rest: { method: "POST", path: "/v1/assets/:assetId/trim" },
+    cli: ["cut", "trim"],
+    input: z.object({ assetId: id, start: seconds.nonnegative(), end: seconds.positive() }),
+    output: z.object({
+      assetId: id,
+      durationSeconds: z.number().positive(),
+      filename: z.string(),
+    }),
+  }),
+  operation({
+    name: "cuts.dropSpan",
+    tool: "drop_span",
+    description:
+      "Remove the span from start to end and join the parts that remain. Times are seconds. Returns a new video.",
+    permission: "assets:write",
+    readOnly: false,
+    destructive: false,
+    rest: { method: "POST", path: "/v1/assets/:assetId/drop" },
+    cli: ["cut", "drop"],
+    input: z.object({ assetId: id, start: seconds.nonnegative(), end: seconds.positive() }),
+    output: z.object({
+      assetId: id,
+      durationSeconds: z.number().positive(),
+      filename: z.string(),
+    }),
+  }),
+  operation({
+    name: "cuts.export",
+    tool: "export_cut",
+    description:
+      "Copy a cut into the library and return the path that plays and downloads the mp4.",
+    permission: "assets:write",
+    readOnly: false,
+    destructive: false,
+    rest: { method: "POST", path: "/v1/assets/:assetId/export" },
+    cli: ["cut", "export"],
+    input: z.object({ assetId: id }),
+    output: z.object({
+      assetId: id,
+      durationSeconds: z.number().positive(),
+      filename: z.string(),
+      mediaPath: z.string(),
+    }),
   }),
 ] as const satisfies readonly OperationDefinition[];
 

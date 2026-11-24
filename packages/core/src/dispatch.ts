@@ -4,6 +4,7 @@
 import { operationByTool } from "@invook/contract";
 import type { Principal } from "@invook/ports";
 import { completeUpload, createUpload, getAsset, importAsset, listAssets } from "./assets.js";
+import { dropCutSpan, exportCut, trimCut } from "./cut.js";
 import { InvookError } from "./errors.js";
 import type { Platform } from "./platform.js";
 import { cancelRender, getRender, renderFrames, startRender, validateProject } from "./renders.js";
@@ -20,6 +21,7 @@ import {
   revokePreviewLink,
   setSubtitles,
   undo,
+  updateProfile,
   whoami,
   writeScene,
 } from "./services.js";
@@ -51,6 +53,14 @@ async function route(
   switch (tool) {
     case "whoami":
       return whoami(platform, principal);
+    case "update_profile":
+      return updateProfile(platform, principal, input as Parameters<typeof updateProfile>[2]);
+    case "trim":
+      return trimCut(platform, principal, input as Parameters<typeof trimCut>[2]);
+    case "drop_span":
+      return dropCutSpan(platform, principal, input as Parameters<typeof dropCutSpan>[2]);
+    case "export_cut":
+      return exportCut(platform, principal, input as Parameters<typeof exportCut>[2]);
     case "list_projects":
       return listProjects(platform, principal, input as Parameters<typeof listProjects>[2]);
     case "create_project":

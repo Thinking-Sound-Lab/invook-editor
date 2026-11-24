@@ -21,6 +21,9 @@ describe("operation registry", () => {
     expect(tools.has("create_project")).toBe(true);
     expect(tools.has("edit_timeline")).toBe(true);
     expect(tools.has("render_frames")).toBe(true);
+    expect(tools.has("trim")).toBe(true);
+    expect(tools.has("drop_span")).toBe(true);
+    expect(tools.has("export_cut")).toBe(true);
     expect(tools.has("transcribe")).toBe(false);
   });
 
