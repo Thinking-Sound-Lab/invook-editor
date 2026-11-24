@@ -2,7 +2,7 @@
   "name": "@invook/web",
   "version": "0.0.0",
   "private": true,
-  "description": "Dashboard, sign-in, consent and preview page.",
+  "description": "Home, Cut, and Profile.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -11,8 +11,6 @@
     "dev": "vite"
   },
   "dependencies": {
-    "@invook/player": "workspace:*",
-    "@invook/schema": "workspace:*",
     "@invook/sdk": "workspace:*",
     "@invook/ui": "workspace:*",
     "@tanstack/react-query": "5.108.3",

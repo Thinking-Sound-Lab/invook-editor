@@ -5,8 +5,8 @@ import { randomBytes } from "node:crypto";
 
 /**
  * Decides which local processes `pnpm dev` starts. Ports that are already
- * open are left alone. A missing Docker daemon, Supabase CLI, MinIO or
- * Temporal CLI becomes a message instead of a silent skip.
+ * open are left alone. A missing Docker daemon, Supabase CLI, or MinIO
+ * becomes a message instead of a silent skip.
  */
 
 const rejectedUploadSecret = "local-upload-secret";
@@ -65,30 +65,6 @@ export function planLocalStack({ ports, binaries }) {
         command: binaries.minio,
         args: ["server", binaries.minioData, "--address", "127.0.0.1:9000"],
         env: { MINIO_ROOT_USER: "invook", MINIO_ROOT_PASSWORD: "invooksecret" },
-      });
-    }
-  }
-  if (!ports.temporal) {
-    if (!binaries.temporal) {
-      missing.push(
-        "The Temporal CLI is not on PATH, so `temporal server start-dev` cannot run. Install the temporal binary, then run pnpm dev again.",
-      );
-    } else {
-      steps.push({
-        name: "temporal",
-        command: binaries.temporal,
-        args: [
-          "server",
-          "start-dev",
-          "--ip",
-          "127.0.0.1",
-          "--port",
-          "7233",
-          "--ui-port",
-          "8233",
-          "--db-filename",
-          binaries.temporalDb,
-        ],
       });
     }
   }

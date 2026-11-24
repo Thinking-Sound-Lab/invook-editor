@@ -4,7 +4,6 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RenderBackend } from "@invook/ports";
 import { createProcessFfmpegRunner } from "@invook/renderer";
 import { frameRate, type AssetRecord } from "@invook/schema";
 import {
@@ -12,14 +11,10 @@ import {
   createMemoryAssetRepo,
   createMemoryBlobStore,
   createMemoryGrantRepo,
-  createMemoryMedia,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
-  createMemoryRealtimeBus,
-  createMemoryRenderRepo,
   createMemoryShareRepo,
   createMemoryUserRepo,
-  createMemoryWorkflowEngine,
 } from "@invook/testing";
 import { describe, expect, it } from "vitest";
 import { callOperation, issueDevKey, principalFromApiKey, runCutHarness } from "./index.js";
@@ -71,31 +66,25 @@ describe("cut tools", () => {
 
 function platform(): Platform {
   let sequence = 0;
-  const base: Omit<Platform, "workflows"> = {
+  return {
     projects: createMemoryProjectRepo(),
     assets: createMemoryAssetRepo(),
-    renders: createMemoryRenderRepo(),
     grants: createMemoryGrantRepo(),
     apiKeys: createMemoryApiKeyRepo(),
     pairing: createMemoryPairingRepo(),
     shares: createMemoryShareRepo(),
     users: createMemoryUserRepo(),
     blobs: createMemoryBlobStore(),
-    render: idleRenderer(),
-    media: createMemoryMedia(),
-    realtime: createMemoryRealtimeBus(),
     now: () => "2026-01-01T00:00:00.000Z",
     newId: (prefix) => {
       sequence += 1;
       return `${prefix}_${sequence}`;
     },
     appOrigin: "http://127.0.0.1:8787",
-    renderEngine: "schematic-stand-in",
     async describeUpload() {
       return { uploadUrl: "http://127.0.0.1:8787/upload", expiresAt: "2026-01-01T01:00:00.000Z" };
     },
   };
-  return { ...base, workflows: createMemoryWorkflowEngine() };
 }
 
 async function storeVideo(local: Platform, ownerId: string, bytes: Uint8Array): Promise<string> {
@@ -142,23 +131,6 @@ async function storeVideo(local: Platform, ownerId: string, bytes: Uint8Array): 
   };
   await local.assets.insert(record);
   return assetId;
-}
-
-function idleRenderer(): RenderBackend {
-  return {
-    async renderStill() {
-      return { contentType: "image/png", bytes: new Uint8Array() };
-    },
-    async renderChunk(input) {
-      return { key: input.renderId, byteLength: 0 };
-    },
-    async mixAudio(input) {
-      return { key: input.renderId, byteLength: 0 };
-    },
-    async assemble(input) {
-      return { key: input.renderId, contentType: "video/mp4", byteLength: input.chunkKeys.length };
-    },
-  };
 }
 
 async function colorClip(duration: number): Promise<Uint8Array> {

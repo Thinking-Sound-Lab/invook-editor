@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import {
-  MAX_MEDIA_BYTES,
-  MAX_SEQUENCE_BYTES,
-  frameRate,
-  type AssetKind,
-  type AssetRecord,
-} from "@invook/schema";
+import { MAX_MEDIA_BYTES, type AssetKind, type AssetRecord } from "@invook/schema";
 import { InvookError } from "./errors.js";
 import type { Platform } from "./platform.js";
 import { assetView, ownedProject } from "./services.js";
@@ -21,18 +15,19 @@ export async function createUpload(
     readonly filename: string;
     readonly sizeBytes: number;
     readonly contentType: string;
-    readonly sequence?: { readonly fps: 24 | 25 | 30 | 60; readonly startNumber?: number };
   },
 ) {
   await ownedProject(platform, principal, input.projectId);
-  const limit = input.sequence ? MAX_SEQUENCE_BYTES : MAX_MEDIA_BYTES;
-  if (input.sizeBytes > limit) {
-    throw new InvookError("E_VALIDATION", `The file is larger than the ${limit} byte limit`);
+  if (input.sizeBytes > MAX_MEDIA_BYTES) {
+    throw new InvookError(
+      "E_VALIDATION",
+      `The file is larger than the ${MAX_MEDIA_BYTES} byte limit`,
+    );
   }
   const assetId = platform.newId("ast");
   const key = `assets/${input.projectId}/${assetId}/original`;
   const now = platform.now();
-  const kind = input.sequence ? "sequence" : kindFromContentType(input.contentType);
+  const kind = kindFromContentType(input.contentType);
   const record: AssetRecord = {
     id: assetId,
     projectId: input.projectId,
@@ -47,7 +42,7 @@ export async function createUpload(
     height: null,
     hasAudio: false,
     hasAlpha: false,
-    fps: input.sequence ? frameRate(input.sequence.fps) : null,
+    fps: null,
     frameCount: null,
     originalKey: key,
     proxyKey: null,
@@ -61,13 +56,10 @@ export async function createUpload(
   await platform.assets.insert(record);
   const upload = await platform.describeUpload({ assetId, key, contentType: input.contentType });
   const curl = `curl -X PUT -H "Content-Type: ${input.contentType}" --upload-file ${shellQuote(input.filename)} ${shellQuote(upload.uploadUrl)}`;
-  const page = new URL(`/upload/${assetId}`, platform.appOrigin);
-  page.searchParams.set("put", upload.uploadUrl);
   return {
     assetId,
     uploadUrl: upload.uploadUrl,
     curl,
-    uploadPageUrl: page.toString(),
     expiresAt: upload.expiresAt,
   };
 }
@@ -84,57 +76,8 @@ export async function completeUpload(
   if (!asset.originalKey || !(await platform.blobs.get(asset.originalKey))) {
     throw new InvookError("E_VALIDATION", "Upload the file before completing it");
   }
-  await platform.assets.update(asset.id, { status: "processing", updatedAt: platform.now() });
-  await platform.workflows.start({ kind: "ingest", id: asset.id });
-  return { assetId: asset.id, status: "processing" };
-}
-
-export async function importAsset(
-  platform: Platform,
-  principal: Principal,
-  input: {
-    readonly projectId: string;
-    readonly url: string;
-    readonly name?: string;
-    readonly attribution?: string;
-    readonly sequence?: { readonly fps: 24 | 25 | 30 | 60; readonly startNumber?: number };
-  },
-) {
-  await ownedProject(platform, principal, input.projectId);
-  const url = new URL(input.url);
-  if (url.protocol !== "https:") {
-    throw new InvookError("E_VALIDATION", "Imports must use https");
-  }
-  const assetId = platform.newId("ast");
-  const now = platform.now();
-  const filename = input.name ?? decodeURIComponent(url.pathname.split("/").pop() || "download");
-  await platform.assets.insert({
-    id: assetId,
-    projectId: input.projectId,
-    ownerId: principal.userId,
-    kind: input.sequence ? "sequence" : "video",
-    status: "processing",
-    filename,
-    contentType: "application/octet-stream",
-    sizeBytes: 0,
-    durationFrames: null,
-    width: null,
-    height: null,
-    hasAudio: false,
-    hasAlpha: false,
-    fps: input.sequence ? frameRate(input.sequence.fps) : null,
-    frameCount: null,
-    originalKey: `assets/${input.projectId}/${assetId}/original`,
-    proxyKey: null,
-    thumbnailKeys: [],
-    sourceUrl: input.url,
-    attribution: input.attribution ?? null,
-    error: null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  await platform.workflows.start({ kind: "import-url", id: assetId });
-  return { assetId, status: "processing" };
+  await platform.assets.update(asset.id, { status: "ready", updatedAt: platform.now() });
+  return { assetId: asset.id, status: "ready" };
 }
 
 export async function listAssets(

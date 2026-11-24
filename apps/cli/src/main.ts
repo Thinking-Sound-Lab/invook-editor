@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { operations } from "@invook/contract";
 import { packageId as contractPackageId } from "@invook/contract";
 import { InvookClient } from "@invook/sdk";
-import { uploadSequence } from "./upload.js";
+import { uploadLocalFile } from "./upload.js";
 import { packageId as sdkPackageId } from "@invook/sdk";
 
 export const composition = {
@@ -33,12 +33,10 @@ Usage:
   invook whoami
   invook project create --name "Demo"
   invook upload <projectId> <file>
-  invook upload <path> --sequence --fps 24 --project <id>
   invook cut trim --asset-id <id> --start 12 --end 18
   invook cut drop --asset-id <id> --start 12 --end 18
   invook cut export --asset-id <id>
   invook mcp
-  invook open <projectId>
 
 Other commands follow the public tool list. Pass fields as --flag value.
 Times are seconds. A missing verb exits with an error.
@@ -111,8 +109,8 @@ export async function run(
       });
       return { exitCode: 0, stdout: "" };
     }
-    if (argv[0] === "upload" && (argv.includes("--sequence") || argv.includes("--project"))) {
-      return uploadSequence(argv, client, deps);
+    if (argv[0] === "upload" && argv.includes("--project")) {
+      return uploadLocalFile(argv, client, deps);
     }
     if (argv[0] === "upload" && argv[2] && !argv[1]?.startsWith("--")) {
       const bytes = (deps.readFile ?? readFileSync)(argv[2]);
@@ -133,10 +131,6 @@ export async function run(
       }
       const completed = await client.call("complete_upload", { assetId: created.assetId });
       return { exitCode: 0, stdout: `${JSON.stringify(completed)}\n` };
-    }
-    if (argv[0] === "open" && argv[1]) {
-      const link = await client.call("get_preview_link", { projectId: argv[1], access: "private" });
-      return { exitCode: 0, stdout: `${JSON.stringify(link)}\n` };
     }
     const operation = operations.find(
       (item) => item.cli.length > 0 && item.cli.every((part, index) => argv[index] === part),

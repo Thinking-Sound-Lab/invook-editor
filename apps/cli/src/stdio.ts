@@ -6,7 +6,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { operations } from "@invook/contract";
 import { InvookClient } from "@invook/sdk";
 import { z } from "zod";
-import { uploadSequence } from "./upload.js";
+import { uploadLocalFile } from "./upload.js";
 
 export async function serveStdio(options: {
   baseUrl: string;
@@ -40,22 +40,15 @@ export async function serveStdio(options: {
   server.registerTool(
     "upload_file",
     {
-      description:
-        "Read a file or a folder of PNG frames from this machine and upload it. A sequence is packed as ustar.",
+      description: "Read one video file from this machine and upload it.",
       inputSchema: z.object({
         path: z.string().min(1),
         projectId: z.string().min(1),
-        sequence: z
-          .object({
-            fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(60)]),
-          })
-          .optional(),
       }),
     },
     async (args) => {
       const argv = ["upload", args.path, "--project", args.projectId];
-      if (args.sequence) argv.push("--sequence", "--fps", String(args.sequence.fps));
-      const result = await uploadSequence(argv, client, {
+      const result = await uploadLocalFile(argv, client, {
         ...(options.fetch ? { fetch: options.fetch } : {}),
       });
       return {

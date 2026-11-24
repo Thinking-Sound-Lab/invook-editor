@@ -11,13 +11,7 @@ describe("@invook/api", () => {
     expect(await response.json()).toEqual({ status: "ok" });
   });
 
-  it("wires the API adapters and does not wire render or media adapters", () => {
-    expect(composition.adapters).toEqual([
-      "storage-s3",
-      "db-postgres",
-      "auth-supabase",
-      "workflow-temporal",
-      "realtime-pg-notify",
-    ]);
+  it("wires storage, the database, and sign-in", () => {
+    expect(composition.adapters).toEqual(["storage-s3", "db-postgres", "auth-supabase"]);
   });
 });

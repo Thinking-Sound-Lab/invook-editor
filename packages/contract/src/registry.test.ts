@@ -19,17 +19,18 @@ describe("operation registry", () => {
       expect(operation.output).toBeDefined();
     }
     expect(tools.has("create_project")).toBe(true);
-    expect(tools.has("edit_timeline")).toBe(true);
-    expect(tools.has("render_frames")).toBe(true);
+    expect(tools.has("create_upload")).toBe(true);
     expect(tools.has("trim")).toBe(true);
     expect(tools.has("drop_span")).toBe(true);
     expect(tools.has("export_cut")).toBe(true);
+    expect(tools.has("edit_timeline")).toBe(false);
+    expect(tools.has("render_frames")).toBe(false);
     expect(tools.has("transcribe")).toBe(false);
   });
 
   it("matches path parameters", () => {
-    const matched = matchRest("POST", "/v1/projects/prj_1/ops");
-    expect(matched?.operation.tool).toBe("edit_timeline");
-    expect(matched?.params).toEqual({ projectId: "prj_1" });
+    const matched = matchRest("POST", "/v1/assets/ast_1/trim");
+    expect(matched?.operation.tool).toBe("trim");
+    expect(matched?.params).toEqual({ assetId: "ast_1" });
   });
 });

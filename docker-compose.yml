@@ -1,10 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Invook contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Local data plane from plan sections 9.6 and 12.4.
-# Postgres stands in when `supabase start` is not available. MinIO stands in
-# for S3. The Temporal development server is the CLI (`temporal server start-dev`),
-# which scripts/dev.mjs expects on port 7233; it is not a long-running image here.
+# Local data plane. Postgres stands in when `supabase start` is not available.
+# MinIO stands in for upload storage.
 services:
   postgres:
     image: postgres:16

@@ -18,7 +18,7 @@ function cruise(config, targets) {
   };
 }
 
-const project = cruise(projectConfig, ["apps", "packages", "functions", "infra"]);
+const project = cruise(projectConfig, ["apps", "packages"]);
 if (project.status !== 0) {
   console.error("Architecture rules failed on the workspace:");
   console.error(project.output);

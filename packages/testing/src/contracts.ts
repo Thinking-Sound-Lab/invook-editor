@@ -6,13 +6,9 @@ import type {
   AssetRepo,
   BlobStore,
   IdentityDirectory,
-  MediaFunctions,
   ProjectRepo,
-  RealtimeBus,
-  RenderBackend,
   RenderRepo,
   TokenVerifier,
-  WorkflowEngine,
 } from "@invook/ports";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -165,108 +161,4 @@ export async function identityDirectoryContract(
 ): Promise<void> {
   assert((await directory.getUser(userId))?.id === userId, "the directory returns the user");
   assert((await directory.getUser("missing")) === null, "an unknown user is absent");
-}
-
-export async function workflowEngineContract(engine: WorkflowEngine): Promise<void> {
-  await engine.start({ kind: "ingest", id: "ast_1" });
-  await engine.start({ kind: "ingest", id: "ast_1" });
-  assert(
-    (await engine.status({ kind: "ingest", id: "ast_1" })) === "completed",
-    "a started job completes once",
-  );
-  await engine.start({ kind: "render", id: "rnd_1" });
-  await engine.cancel({ kind: "render", id: "rnd_1" });
-  assert(
-    (await engine.status({ kind: "render", id: "rnd_1" })) === "cancelled",
-    "cancel records the job",
-  );
-  assert(
-    (await engine.status({ kind: "import-url", id: "missing" })) === "unknown",
-    "an unseen job is unknown",
-  );
-}
-
-export function workflowStartCounter(): {
-  readonly engine: WorkflowEngine;
-  readonly starts: () => number;
-} {
-  let starts = 0;
-  return {
-    starts: () => starts,
-    engine: {
-      async start(job) {
-        starts += 1;
-        void job;
-      },
-      async cancel() {},
-      async status() {
-        return "unknown";
-      },
-    },
-  };
-}
-
-export async function renderBackendContract(backend: RenderBackend): Promise<void> {
-  const document = createProjectDocument({ id: "prj_contract" });
-  const first = await backend.renderStill({ document, frame: 0, width: 2, scenes: [] });
-  const second = await backend.renderStill({ document, frame: 3, width: 2, scenes: [] });
-  assert(first.contentType === "image/png" && first.bytes[0] === 137, "a still is a PNG");
-  assert(first.bytes.join(",") !== second.bytes.join(","), "different frames differ");
-  const chunk = await backend.renderChunk({
-    renderId: "rnd_1",
-    index: 0,
-    frameStart: 0,
-    frameEnd: 10,
-  });
-  const audio = await backend.mixAudio({ renderId: "rnd_1" });
-  const assembled = await backend.assemble({
-    renderId: "rnd_1",
-    chunkKeys: [chunk.key],
-    audioKey: audio.key,
-  });
-  assert(assembled.key.includes("rnd_1"), "assemble names the render");
-}
-
-export async function mediaFunctionsContract(media: MediaFunctions): Promise<void> {
-  const ingested = await media.ingest({
-    filename: "a.png",
-    contentType: "image/png",
-    bytes: new Uint8Array([1, 2, 3]),
-    sequence: null,
-  });
-  assert(ingested.kind === "image" && ingested.error === null, "an image ingest succeeds");
-  const fetched = await media.fetchUrl({ url: "https://example.com/clip.png", maxBytes: 100 });
-  assert(fetched.bytes.byteLength > 0, "a public URL returns bytes");
-  let refused = false;
-  try {
-    await media.fetchUrl({ url: "http://169.254.169.254/latest", maxBytes: 100 });
-  } catch {
-    refused = true;
-  }
-  assert(refused, "a non-https URL is refused");
-}
-
-export async function realtimeBusContract(bus: RealtimeBus): Promise<void> {
-  const seen: unknown[] = [];
-  const unsubscribe = await bus.subscribe("project:prj_1", (payload) => {
-    seen.push(payload);
-  });
-  await bus.publish({ topic: "project:prj_1", payload: { revision: 2 } });
-  await bus.publish({ topic: "project:other", payload: { revision: 9 } });
-  await waitFor(() => seen.length >= 1);
-  await unsubscribe();
-  await bus.publish({ topic: "project:prj_1", payload: { revision: 3 } });
-  await waitFor(() => false, 80);
-  assert(
-    seen.length === 1 && JSON.stringify(seen[0]) === JSON.stringify({ revision: 2 }),
-    "a subscriber receives only its topic until it unsubscribes",
-  );
-}
-
-/** Postgres NOTIFY is delivered after publish resolves. The in-memory bus is immediate. */
-async function waitFor(ready: () => boolean, budgetMs = 1000): Promise<void> {
-  const started = Date.now();
-  while (!ready() && Date.now() - started < budgetMs) {
-    await new Promise((resolve) => setTimeout(resolve, 15));
-  }
 }
