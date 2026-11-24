@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Hono } from "hono";
+import { randomBytes } from "node:crypto";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { Hono, type Context } from "hono";
 import { matchRest } from "@invook/contract";
 import {
   callOperation,
@@ -37,6 +39,41 @@ export interface AppOptions {
   readonly authorizationServers?: readonly string[];
 }
 
+const rejectedUploadSecret = "local-upload-secret";
+
+function acceptUploadSecret(value: string | undefined): string | undefined {
+  if (!value || value === rejectedUploadSecret) {
+    return undefined;
+  }
+  return value;
+}
+
+function devKeyFromLoopback(context: Context): boolean {
+  try {
+    return isLoopback(getConnInfo(context).remote.address);
+  } catch {
+    // app.request() has no socket. pnpm dev binds 127.0.0.1, so a missing
+    // address is an in-process call rather than a remote interface.
+    return true;
+  }
+}
+
+function isLoopback(address: string | undefined): boolean {
+  if (!address) {
+    return false;
+  }
+  const normalized = address.toLowerCase().replace(/^::ffff:/, "");
+  if (normalized === "::1") {
+    return true;
+  }
+  const numbers = normalized.split(".").map((octet) => Number(octet));
+  return (
+    numbers.length === 4 &&
+    numbers.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255) &&
+    numbers[0] === 127
+  );
+}
+
 const statuses: Record<string, number> = {
   E_VALIDATION: 400,
   E_UNAUTHORIZED: 401,
@@ -48,11 +85,14 @@ const statuses: Record<string, number> = {
 export function createApp(options: AppOptions = {}): Hono {
   const origin = options.origin ?? process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
   const dev = options.dev ?? process.env.INVOOK_DEV === "1";
-  const uploadSecret =
-    options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET ?? "local-upload-secret";
+  const uploadSecret = acceptUploadSecret(options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET);
   const fallback =
     options.openPlatform === undefined
-      ? (options.platform ?? createLocalPlatform({ origin, uploadSecret }))
+      ? (options.platform ??
+        createLocalPlatform({
+          origin,
+          uploadSecret: uploadSecret ?? randomBytes(32).toString("base64url"),
+        }))
       : options.platform;
   const use = (actor: RequestActor): Platform => {
     if (options.openPlatform) {
@@ -97,7 +137,7 @@ export function createApp(options: AppOptions = {}): Hono {
     const assetId = context.req.param("assetId");
     const expires = context.req.query("expires") ?? "";
     const token = context.req.query("token") ?? "";
-    if (!uploadIsValid(uploadSecret, assetId, expires, token)) {
+    if (!uploadSecret || !uploadIsValid(uploadSecret, assetId, expires, token)) {
       return context.json(
         { error: { code: "E_UNAUTHORIZED", message: "The upload URL is not valid" } },
         401,
@@ -155,6 +195,12 @@ export function createApp(options: AppOptions = {}): Hono {
 
   if (dev) {
     app.post("/v1/dev/keys", async (context) => {
+      if (!devKeyFromLoopback(context)) {
+        return context.json(
+          { error: { code: "E_FORBIDDEN", message: "Dev keys are only issued to loopback" } },
+          403,
+        );
+      }
       const body = await readJson(context.req.raw);
       const email = typeof body.email === "string" ? body.email : undefined;
       return context.json(await issueDevKey(use({ kind: "system" }), email ? { email } : {}));
