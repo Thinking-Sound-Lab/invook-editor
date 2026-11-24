@@ -11,9 +11,12 @@ import {
   confirmPairing,
   InvookError,
   issueDevKey,
+  ownedAsset,
   pollPairing,
   principalFromApiKey,
+  runCutHarness,
   startPairing,
+  type CutStep,
   type Platform,
 } from "@invook/core";
 import type { Principal, TokenVerifier } from "@invook/ports";
@@ -42,6 +45,8 @@ export interface AppOptions {
   readonly uploadSecret?: string;
   readonly authorizationServers?: readonly string[];
   readonly heartbeatMs?: number;
+  /** When omitted, the cut chat uses the deterministic stand-in. */
+  readonly planCut?: (message: string) => Promise<readonly CutStep[]>;
 }
 
 const rejectedUploadSecret = "local-upload-secret";
@@ -120,7 +125,9 @@ export function createApp(options: AppOptions = {}): Hono {
       origin,
       options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173",
       options.previewOrigin ?? process.env.INVOOK_PREVIEW_ORIGIN ?? "http://127.0.0.1:5174",
-    ].filter((value) => value.length > 0),
+    ]
+      .filter((value) => value.length > 0)
+      .flatMap(loopbackTwins),
   );
   app.use(
     "*",
@@ -238,6 +245,64 @@ export function createApp(options: AppOptions = {}): Hono {
   mountPreviewRoutes(app, {
     use,
     ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
+  });
+
+  app.get("/v1/assets/:assetId/media", async (context) => {
+    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
+    if (!principal) {
+      return unauthorized(context, origin);
+    }
+    try {
+      const platform = use({ kind: "user", userId: principal.userId });
+      const asset = await ownedAsset(platform, principal, context.req.param("assetId"));
+      if (!asset.originalKey) {
+        return context.json(
+          { error: { code: "E_NOT_FOUND", message: "The video is not ready" } },
+          404,
+        );
+      }
+      const stored = await platform.blobs.get(asset.originalKey);
+      if (!stored) {
+        return context.json(
+          { error: { code: "E_NOT_FOUND", message: "The video is not ready" } },
+          404,
+        );
+      }
+      const filename = asset.filename.replace(/["\r\n\\]/g, "");
+      const bytes = new Uint8Array(stored.body.byteLength);
+      bytes.set(stored.body);
+      return context.body(bytes, 200, {
+        "content-type": stored.contentType || asset.contentType || "video/mp4",
+        "content-disposition": `inline; filename="${filename}"`,
+        "cache-control": "private, no-store",
+      });
+    } catch (error) {
+      return fail(context, error);
+    }
+  });
+
+  app.post("/v1/cut/chat", async (context) => {
+    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
+    if (!principal) {
+      return unauthorized(context, origin);
+    }
+    const body = await readJson(context.req.raw);
+    const assetId = typeof body.assetId === "string" ? body.assetId : "";
+    const message = typeof body.message === "string" ? body.message : "";
+    try {
+      const result = await runCutHarness(
+        use({ kind: "user", userId: principal.userId }),
+        principal,
+        {
+          assetId,
+          message,
+          ...(options.planCut ? { plan: options.planCut } : {}),
+        },
+      );
+      return context.json(result);
+    } catch (error) {
+      return fail(context, error);
+    }
   });
 
   app.all("/v1/*", async (context) => {
@@ -378,6 +443,13 @@ function coerceQuery(query: Record<string, string>): Record<string, unknown> {
     }
   }
   return output;
+}
+
+function loopbackTwins(value: string): string[] {
+  const swapped = value.includes("://127.0.0.1")
+    ? value.replace("://127.0.0.1", "://localhost")
+    : value.replace("://localhost", "://127.0.0.1");
+  return swapped === value ? [value] : [value, swapped];
 }
 
 function originAllowed(originHeader: string | undefined, appOrigin: string): boolean {

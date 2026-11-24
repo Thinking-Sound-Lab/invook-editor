@@ -13,6 +13,8 @@ export const authoringGuide = `# Making a video with Invook
 7. get_preview_link and share it. start_render when the frames look right, then poll get_render.
 
 Tracks are video, audio or overlay. Audio clips go on audio tracks. Image sequences are one asset and one clip.
+
+A phone video is cut with ffmpeg, not by drawing frames. Upload an mp4 or mov, call trim to keep a range or drop_span to remove a range and join what remains, then export_cut. Times are seconds.
 `;
 
 export const makeVideoPrompt = `Plan the video, gather any assets, build the timeline, write scenes, check frames with render_frames, share the preview link, then start the render.`;

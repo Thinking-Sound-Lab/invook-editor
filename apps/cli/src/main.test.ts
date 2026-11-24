@@ -116,4 +116,26 @@ describe("invook cli", () => {
       (await run(["auth", "confirm", "abc123"], { fetch: fetchImpl, home, env })).stdout,
     ).toContain("Confirmed");
   });
+
+  it("sends the same trim tool the chat harness calls", async () => {
+    let path = "";
+    let body = "";
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      path = url.pathname;
+      body = String(init?.body ?? "");
+      return new Response(
+        JSON.stringify({ assetId: "ast_cut", durationSeconds: 6, filename: "trim.mp4" }),
+        { headers: { "content-type": "application/json" } },
+      );
+    };
+    const result = await run(
+      ["cut", "trim", "--asset-id", "ast_source", "--start", "12", "--end", "18"],
+      { fetch: fetchImpl, env: { INVOOK_API_URL: "http://127.0.0.1:3000" } },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(path).toBe("/v1/assets/ast_source/trim");
+    expect(JSON.parse(body)).toEqual({ start: 12, end: 18 });
+    expect((await run(["--help"])).stdout).toContain("invook cut drop");
+  });
 });

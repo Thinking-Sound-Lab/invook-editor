@@ -23,6 +23,8 @@ export {
 export { assertEvenFrameSize, silentVideoArguments } from "./ffmpeg/encode.js";
 export { createProcessFfmpegRunner, assertH264Encoder, ffmpegVersion } from "./ffmpeg/runner.js";
 export type { FfmpegRunner } from "./ffmpeg/runner.js";
+export { dropSpanMedia, parseProbe, readMediaInfo, trimMedia } from "./ffmpeg/cut.js";
+export type { CutMedia, MediaInfo } from "./ffmpeg/cut.js";
 export {
   CPU_SLOW_FRAMES_PER_SECOND,
   captureFrames,

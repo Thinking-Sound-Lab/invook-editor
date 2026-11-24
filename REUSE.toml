@@ -35,6 +35,7 @@ SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = [
+  ".changeset/cut-chat.md",
   ".changeset/engine-core.md",
   ".changeset/live-preview.md",
   ".changeset/media-in-the-engine.md",

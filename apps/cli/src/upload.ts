@@ -104,5 +104,7 @@ function contentTypeOf(filename: string): string {
   if (filename.endsWith(".png")) return "image/png";
   if (filename.endsWith(".wav")) return "audio/wav";
   if (filename.endsWith(".zip")) return "application/zip";
+  if (filename.endsWith(".mp4") || filename.endsWith(".m4v")) return "video/mp4";
+  if (filename.endsWith(".mov")) return "video/quicktime";
   return "application/octet-stream";
 }

@@ -34,6 +34,9 @@ Usage:
   invook project create --name "Demo"
   invook upload <projectId> <file>
   invook upload <path> --sequence --fps 24 --project <id>
+  invook cut trim --asset-id <id> --start 12 --end 18
+  invook cut drop --asset-id <id> --start 12 --end 18
+  invook cut export --asset-id <id>
   invook mcp
   invook open <projectId>
 
@@ -228,6 +231,12 @@ function contentTypeOf(filename: string): string {
   }
   if (filename.endsWith(".zip")) {
     return "application/zip";
+  }
+  if (filename.endsWith(".mp4") || filename.endsWith(".m4v")) {
+    return "video/mp4";
+  }
+  if (filename.endsWith(".mov")) {
+    return "video/quicktime";
   }
   return "application/octet-stream";
 }
