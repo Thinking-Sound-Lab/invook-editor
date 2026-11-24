@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { Button } from "@invook/ui";
+import { PreviewPage } from "./preview-page";
 import { UploadPage } from "./upload-page";
 
 const queryClient = new QueryClient();
@@ -38,6 +39,19 @@ const indexRoute = createRoute({
   component: Home,
 });
 
+const previewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/p/$projectId",
+  validateSearch: (search: Record<string, unknown>) => ({
+    token: typeof search.token === "string" ? search.token : "",
+  }),
+  component: function PreviewRoute() {
+    const { projectId } = previewRoute.useParams();
+    const { token } = previewRoute.useSearch();
+    return <PreviewPage projectId={projectId} token={token} />;
+  },
+});
+
 const uploadRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/upload/$assetId",
@@ -51,7 +65,7 @@ const uploadRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, uploadRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, previewRoute, uploadRoute]);
 
 const router = createRouter({ routeTree });
 

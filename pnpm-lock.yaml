@@ -164,13 +164,25 @@ importers:
 
   apps/preview-host:
     dependencies:
+      '@invook/ops':
+        specifier: workspace:*
+        version: link:../../packages/ops
       '@invook/player':
         specifier: workspace:*
         version: link:../../packages/player
       '@invook/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@invook/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+      '@invook/timeline':
+        specifier: workspace:*
+        version: link:../../packages/timeline
     devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.5
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -208,6 +220,12 @@ importers:
 
   apps/web:
     dependencies:
+      '@invook/player':
+        specifier: workspace:*
+        version: link:../../packages/player
+      '@invook/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@invook/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -667,9 +685,15 @@ importers:
       '@invook/audio-plan':
         specifier: workspace:*
         version: link:../audio-plan
+      '@invook/ops':
+        specifier: workspace:*
+        version: link:../ops
       '@invook/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@invook/schema':
+        specifier: workspace:*
+        version: link:../schema
       '@invook/timeline':
         specifier: workspace:*
         version: link:../timeline

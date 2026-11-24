@@ -8,7 +8,7 @@ describe("@invook/web", () => {
   it("composes the shared UI and the SDK", () => {
     expect(composition).toEqual({
       shell: "web",
-      dependsOn: ["@invook/ui", "@invook/sdk"],
+      dependsOn: ["@invook/ui", "@invook/sdk", "@invook/player"],
     });
   });
 });

@@ -17,6 +17,8 @@ export type MediaMount = {
   video: HTMLVideoElement | null;
   expectedTime(frame: number): number;
   paint(frame: number, holdMedia: boolean): Promise<void>;
+  /** Point the same element at a moved or restyled layer without reloading it. */
+  setLayer(layer: MediaLayer): void;
 };
 
 const glByDocument = new WeakMap<Document, StackedGl>();
@@ -37,15 +39,21 @@ export function mountMedia(
   mode: MediaMode,
   frameUrl: (clipId: string, frame: number) => string,
 ): MediaMount {
-  const expectedTime = (frame: number) =>
-    sourceTimeSeconds({
+  const holder: { layer: MediaLayer } = { layer };
+  const expectedTime = (frame: number) => {
+    const current = holder.layer;
+    return sourceTimeSeconds({
       timelineFrame: frame,
-      start: layer.start,
-      speed: layer.speed,
-      sourceIn: layer.sourceIn,
+      start: current.start,
+      speed: current.speed,
+      sourceIn: current.sourceIn,
       projectFps,
-      assetFps: layer.assetFps,
+      assetFps: current.assetFps,
     });
+  };
+  const setLayer = (next: MediaLayer): void => {
+    holder.layer = next;
+  };
 
   if (mode === "preview") {
     const video = document.createElement("video");
@@ -66,6 +74,7 @@ export function mountMedia(
         id: layer.id,
         video,
         expectedTime,
+        setLayer,
         paint: (frame, holdMedia) => presentVideo(video, expectedTime(frame), holdMedia),
       };
     }
@@ -84,6 +93,11 @@ export function mountMedia(
       id: layer.id,
       video,
       expectedTime,
+      setLayer: (next) => {
+        setLayer(next);
+        canvas.width = Math.max(1, Math.round(next.box.width));
+        canvas.height = Math.max(1, Math.round(next.box.height));
+      },
       async paint(frame, holdMedia) {
         await presentVideo(video, expectedTime(frame), holdMedia);
         paintStacked(document, video, canvas, context);
@@ -103,10 +117,16 @@ export function mountMedia(
     id: layer.id,
     video: null,
     expectedTime,
+    setLayer: (next) => {
+      setLayer(next);
+      canvas.width = Math.max(1, Math.round(next.box.width * next.box.scale));
+      canvas.height = Math.max(1, Math.round(next.box.height * next.box.scale));
+    },
     async paint(frame) {
-      if (!context) throw new Error(`Clip ${layer.id} has no canvas.`);
+      const current = holder.layer;
+      if (!context) throw new Error(`Clip ${current.id} has no canvas.`);
       const image = new Image();
-      image.src = frameUrl(layer.id, frame);
+      image.src = frameUrl(current.id, frame);
       await image.decode();
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);

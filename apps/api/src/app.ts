@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
+import { cors } from "hono/cors";
 import { Hono, type Context } from "hono";
 import { matchRest } from "@invook/contract";
 import {
@@ -20,6 +21,7 @@ import { permissions, type Permission } from "@invook/schema";
 import { composition } from "./composition.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
 import { handleMcp } from "./mcp.js";
+import { mountPreviewRoutes } from "./preview.js";
 
 export type RequestActor =
   { readonly kind: "system" } | { readonly kind: "user"; readonly userId: string };
@@ -35,8 +37,11 @@ export interface AppOptions {
   readonly tokenVerifier?: TokenVerifier;
   readonly dev?: boolean;
   readonly origin?: string;
+  readonly webOrigin?: string;
+  readonly previewOrigin?: string;
   readonly uploadSecret?: string;
   readonly authorizationServers?: readonly string[];
+  readonly heartbeatMs?: number;
 }
 
 const rejectedUploadSecret = "local-upload-secret";
@@ -92,6 +97,7 @@ export function createApp(options: AppOptions = {}): Hono {
         createLocalPlatform({
           origin,
           uploadSecret: uploadSecret ?? randomBytes(32).toString("base64url"),
+          ...(options.webOrigin ? { webOrigin: options.webOrigin } : {}),
         }))
       : options.platform;
   const use = (actor: RequestActor): Platform => {
@@ -109,6 +115,22 @@ export function createApp(options: AppOptions = {}): Hono {
     },
   };
   const app = new Hono();
+  const allowedOrigins = new Set(
+    [
+      origin,
+      options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173",
+      options.previewOrigin ?? process.env.INVOOK_PREVIEW_ORIGIN ?? "http://127.0.0.1:5174",
+    ].filter((value) => value.length > 0),
+  );
+  app.use(
+    "*",
+    cors({
+      origin: (requestOrigin) => (allowedOrigins.has(requestOrigin) ? requestOrigin : null),
+      allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+      allowHeaders: ["Authorization", "Content-Type"],
+      maxAge: 600,
+    }),
+  );
 
   app.get("/health", (context) => context.json({ status: "ok" }));
   app.get("/.well-known/oauth-protected-resource", (context) =>
@@ -203,9 +225,20 @@ export function createApp(options: AppOptions = {}): Hono {
       }
       const body = await readJson(context.req.raw);
       const email = typeof body.email === "string" ? body.email : undefined;
-      return context.json(await issueDevKey(use({ kind: "system" }), email ? { email } : {}));
+      const displayName = typeof body.displayName === "string" ? body.displayName : undefined;
+      return context.json(
+        await issueDevKey(use({ kind: "system" }), {
+          ...(email ? { email } : {}),
+          ...(displayName ? { displayName } : {}),
+        }),
+      );
     });
   }
+
+  mountPreviewRoutes(app, {
+    use,
+    ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
+  });
 
   app.all("/v1/*", async (context) => {
     const principal = await authenticate(use, verifier, context.req.header("authorization"), false);

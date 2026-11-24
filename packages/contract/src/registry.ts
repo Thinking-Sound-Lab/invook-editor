@@ -264,6 +264,18 @@ export const operations = [
     output: z.object({ url: z.string(), token: z.string().optional() }),
   }),
   operation({
+    name: "projects.revokePreviewLink",
+    tool: "revoke_preview_link",
+    description: "Revoke a read-only preview link. The token stops working immediately.",
+    permission: "projects:write",
+    readOnly: false,
+    destructive: true,
+    rest: { method: "POST", path: "/v1/projects/:projectId/preview-link/revoke" },
+    cli: ["share", "revoke"],
+    input: z.object({ projectId: id, token: z.string().min(1) }),
+    output: z.object({ revoked: z.literal(true) }),
+  }),
+  operation({
     name: "assets.createUpload",
     tool: "create_upload",
     description: "Reserve an asset and return a URL the client can PUT the file to.",

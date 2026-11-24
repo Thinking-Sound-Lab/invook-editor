@@ -25,6 +25,7 @@ import {
 export function createLocalPlatform(options: {
   readonly origin: string;
   readonly uploadSecret: string;
+  readonly webOrigin?: string;
   readonly render?: Platform["render"];
 }): Platform {
   let sequence = 0;
@@ -50,6 +51,7 @@ export function createLocalPlatform(options: {
       return `${prefix}_${sequence.toString(36)}_${randomBytes(3).toString("hex")}`;
     },
     appOrigin: options.origin,
+    ...(options.webOrigin ? { previewPageOrigin: options.webOrigin } : {}),
     renderEngine: "schematic-stand-in",
     async describeUpload(input) {
       const expires = Date.now() + 60 * 60 * 1000;

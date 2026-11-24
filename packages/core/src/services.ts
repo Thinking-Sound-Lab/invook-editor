@@ -248,6 +248,23 @@ export async function previewLink(
   return { url: previewUrl(platform, input.projectId) };
 }
 
+export async function revokePreviewLink(
+  platform: Platform,
+  principal: Principal,
+  input: { readonly projectId: string; readonly token: string },
+) {
+  await ownedProject(platform, principal, input.projectId);
+  const share = await platform.shares.getActive(input.token);
+  if (!share || share.projectId !== input.projectId) {
+    throw new InvookError("E_NOT_FOUND", "That preview link is not active");
+  }
+  const revoked = await platform.shares.revoke(input.token, platform.now());
+  if (!revoked) {
+    throw new InvookError("E_NOT_FOUND", "That preview link is not active");
+  }
+  return { revoked: true as const };
+}
+
 export async function editTimeline(
   platform: Platform,
   principal: Principal,
@@ -550,7 +567,7 @@ function projectView(
 }
 
 export function previewUrl(platform: Platform, projectId: string, token?: string): string {
-  const url = new URL(`/p/${projectId}`, platform.appOrigin);
+  const url = new URL(`/p/${projectId}`, platform.previewPageOrigin ?? platform.appOrigin);
   if (token) {
     url.searchParams.set("token", token);
   }

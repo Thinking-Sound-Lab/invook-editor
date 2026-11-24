@@ -23,6 +23,8 @@ export {
   ownedAsset,
 } from "./assets.js";
 export { compileOperations } from "./compile.js";
+export { openPreview, previewSnapshot, revisionPatch } from "./preview-read.js";
+export type { PreviewAsset, PreviewSnapshot, PreviewViewer } from "./preview-read.js";
 export { callOperation } from "./dispatch.js";
 export { InvookError } from "./errors.js";
 export type { ErrorCode, LintFinding } from "./errors.js";
@@ -45,6 +47,7 @@ export {
   pollPairing,
   previewLink,
   principalFromApiKey,
+  revokePreviewLink,
   readScene,
   setSubtitles,
   sha256Text,

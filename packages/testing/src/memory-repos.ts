@@ -236,6 +236,14 @@ export function createMemoryShareRepo(): ShareRepo {
       }
       return share;
     },
+    async revoke(token, revokedAt) {
+      const share = shares.get(token);
+      if (!share || share.revokedAt) {
+        return false;
+      }
+      shares.set(token, { ...share, revokedAt });
+      return true;
+    },
   };
 }
 

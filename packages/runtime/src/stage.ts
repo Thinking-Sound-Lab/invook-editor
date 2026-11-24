@@ -25,6 +25,7 @@ import {
 import type { ClockController } from "./clock.js";
 import { mountMedia, type MediaMode, type MediaMount } from "./media.js";
 import { fillParams } from "./params.js";
+import { reconcileByClipId } from "./reconcile.js";
 
 export const MAX_SCENE_FILE_BYTES = 256 * 1024;
 
@@ -56,8 +57,20 @@ export type MediaHandle = {
   paint(): Promise<void>;
 };
 
+export type GraphUpdate = {
+  readonly scenes?: Record<string, SceneBundle>;
+  /** When playback is running, media elements keep their clocks. */
+  readonly holdMedia?: boolean;
+};
+
 export type Runtime = {
   seek(frame: number, options?: { holdMedia?: boolean }): Promise<void>;
+  /**
+   * Swap in a resolved graph. Clips that did not change keep their DOM node
+   * and playback state. Moved or restyled clips are updated in place. A scene
+   * is remounted only when its files or parameters changed.
+   */
+  updateGraph(graph: RenderGraph, update?: GraphUpdate): Promise<void>;
   /** Video elements the preview corrects. Render mode returns canvases and a null element. */
   media(): MediaHandle[];
   dispose(): void;
@@ -97,29 +110,43 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   }
 
   const document = options.document;
-  const fps = framesPerSecond(options.graph.fps);
-  const preRoll = options.preRollFrames ?? Math.max(1, Math.round(fps / 2));
+  let graph = options.graph;
+  const scenes: Record<string, SceneBundle> = { ...options.scenes };
   const assets = options.assets ?? {};
   const mounted = new Map<string, Mounted>();
   let current = -1;
   let disposed = false;
 
+  function projectRate() {
+    return graph.fps;
+  }
+
+  function projectFps(): number {
+    return framesPerSecond(projectRate());
+  }
+
+  function preRollFrames(): number {
+    return options.preRollFrames ?? Math.max(1, Math.round(projectFps() / 2));
+  }
+
   const root = options.root;
   root.replaceChildren();
   root.style.position = "relative";
-  root.style.width = `${options.graph.width}px`;
-  root.style.height = `${options.graph.height}px`;
+  root.style.width = `${graph.width}px`;
+  root.style.height = `${graph.height}px`;
   root.style.overflow = "hidden";
-  root.style.background = options.graph.background;
+  root.style.background = graph.background;
 
   async function seek(frame: number, seekOptions?: { holdMedia?: boolean }): Promise<void> {
     if (disposed) throw new Error("The runtime has been disposed.");
     if (!Number.isInteger(frame) || frame < 0)
       throw new Error("seek(frame) expects a whole frame >= 0.");
-    const compositionMs = frameToSeconds(frame, options.graph.fps) * 1000;
+    const rate = projectRate();
+    const preRoll = preRollFrames();
+    const compositionMs = frameToSeconds(frame, rate) * 1000;
     options.clock?.setTime(compositionMs);
     const needed = new Set<string>();
-    for (const layer of options.graph.layers) {
+    for (const layer of graph.layers) {
       if (frame < layer.start - preRoll || frame >= layer.start + layer.duration) continue;
       needed.add(layer.id);
       let entry = mounted.get(layer.id);
@@ -135,13 +162,23 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         opacityAtFrame(local, layer.duration, layer.opacity, layer.enter, layer.exit),
         active,
       );
+      entry.layer = layer;
+      if (entry.media && (layer.kind === "video" || layer.kind === "sequence")) {
+        entry.media.setLayer(layer);
+      }
       if (layer.kind === "text") {
-        const label = entry.element.firstElementChild;
-        if (label) label.textContent = layer.text;
+        paintText(entry.element, layer);
+      }
+      if (layer.kind === "shape") {
+        entry.element.style.background = layer.fill;
+        entry.element.style.borderRadius = layer.shape === "ellipse" ? "50%" : "0";
+      }
+      if (entry.context) {
+        entry.context.duration = frameToSeconds(layer.duration, rate);
       }
       if (entry.context && active) {
         entry.context.frame = local;
-        entry.context.time = frameToSeconds(local, options.graph.fps);
+        entry.context.time = frameToSeconds(local, rate);
         entry.random?.reset(local);
         try {
           await Promise.all(entry.frames.map((callback) => callback(entry.context?.time ?? 0)));
@@ -150,13 +187,12 @@ export function createRuntime(options: RuntimeOptions): Runtime {
           throw error;
         }
       }
-      if (entry.shadow)
-        seekAnimations(entry.shadow, frameToSeconds(local, options.graph.fps) * 1000);
+      if (entry.shadow) seekAnimations(entry.shadow, frameToSeconds(local, rate) * 1000);
       if (entry.media && active) {
         await entry.media.paint(frame, seekOptions?.holdMedia === true);
       }
     }
-    paintCaptions(document, root, options.graph, frame);
+    paintCaptions(document, root, graph, frame);
     for (const [id, entry] of mounted) {
       if (!needed.has(id)) {
         entry.element.remove();
@@ -164,7 +200,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       }
     }
     options.clock?.flush();
-    seekLibraries({ timeMs: compositionMs, fps });
+    seekLibraries({ timeMs: compositionMs, fps: projectFps() });
     await waitForAssets(document, root);
     current = frame;
   }
@@ -176,20 +212,48 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     if (layer.kind === "image") mountImage(document, element, layer.url);
     if (layer.kind === "text") mountText(element, layer);
     if (layer.kind === "shape") mountShape(element, layer);
-    if (layer.kind === "scene") return mountScene(document, element, layer, options, assets, fps);
+    if (layer.kind === "scene")
+      return mountScene(document, element, layer, scenes, assets, projectRate());
     if (layer.kind === "video" || layer.kind === "sequence") {
       return {
         layer,
         element,
         frames: [],
-        media: mountMedia(document, element, layer, options.graph.fps, mode, frameUrl),
+        media: mountMedia(document, element, layer, projectRate(), mode, frameUrl),
       };
     }
     return { layer, element, frames: [] };
   }
 
+  async function updateGraph(next: RenderGraph, update?: GraphUpdate): Promise<void> {
+    if (disposed) throw new Error("The runtime has been disposed.");
+    if (update?.scenes) {
+      for (const [id, bundle] of Object.entries(update.scenes)) {
+        assertSceneSize(bundle.html, "scene.html");
+        assertSceneSize(bundle.css, "scene.css");
+        scenes[id] = bundle;
+      }
+    }
+    const plan = reconcileByClipId(graph, next);
+    const drop = new Set([...plan.remount, ...plan.remove]);
+    for (const id of drop) {
+      const entry = mounted.get(id);
+      if (!entry) continue;
+      entry.element.remove();
+      mounted.delete(id);
+    }
+    graph = next;
+    root.style.width = `${graph.width}px`;
+    root.style.height = `${graph.height}px`;
+    root.style.background = graph.background;
+    if (graph.duration <= 0) return;
+    const frame = current < 0 ? 0 : Math.min(current, graph.duration - 1);
+    await seek(frame, { holdMedia: update?.holdMedia === true });
+  }
+
   return {
     seek,
+    updateGraph,
     media() {
       const handles: MediaHandle[] = [];
       for (const entry of mounted.values()) {
@@ -220,11 +284,11 @@ async function mountScene(
   document: Document,
   element: HTMLElement,
   layer: SceneLayer,
-  options: RuntimeOptions,
+  scenes: Record<string, SceneBundle>,
   assets: Record<string, string>,
-  fps: number,
+  rate: RenderGraph["fps"],
 ): Promise<Mounted> {
-  const bundle = options.scenes[layer.sceneId];
+  const bundle = scenes[layer.sceneId];
   if (!bundle)
     throw new SceneError(layer.sceneId, layer.start, new Error("Scene files were not provided."));
   let definition = bundle.module;
@@ -258,8 +322,8 @@ async function mountScene(
         return url;
       },
     },
-    duration: frameToSeconds(layer.duration, options.graph.fps),
-    fps,
+    duration: frameToSeconds(layer.duration, rate),
+    fps: framesPerSecond(rate),
     frame: 0,
     time: 0,
     random: () => random.next(),
@@ -286,26 +350,32 @@ function mountImage(document: Document, element: HTMLElement, url: string): void
   element.append(image);
 }
 
-function mountText(element: HTMLElement, layer: TextLayer): void {
+function paintText(element: HTMLElement, layer: TextLayer): void {
   const align =
     layer.align === "left" ? "flex-start" : layer.align === "right" ? "flex-end" : "center";
-  const label = element.ownerDocument.createElement("div");
-  label.style.display = "flex";
-  label.style.alignItems = "center";
+  const label = element.firstElementChild;
+  if (!(label instanceof HTMLElement)) return;
   label.style.justifyContent = align;
-  label.style.width = "100%";
-  label.style.height = "100%";
   label.style.color = layer.fill;
   label.style.fontFamily = `"${layer.fontFamily}", sans-serif`;
   label.style.fontSize = `${layer.fontSize}px`;
+  label.textContent = layer.text;
+}
+
+function mountText(element: HTMLElement, layer: TextLayer): void {
+  const label = element.ownerDocument.createElement("div");
+  label.style.display = "flex";
+  label.style.alignItems = "center";
+  label.style.width = "100%";
+  label.style.height = "100%";
   label.style.fontWeight = "400";
   label.style.lineHeight = "1.2";
   label.style.whiteSpace = "pre-wrap";
   // A layer of its own, painted at full opacity. The clip opacity is applied
   // when that layer is composited, so a fade does not re-rasterise the glyphs.
   label.style.transform = "translateZ(0)";
-  label.textContent = layer.text;
   element.append(label);
+  paintText(element, layer);
 }
 
 function mountShape(element: HTMLElement, layer: Extract<VisualLayer, { kind: "shape" }>): void {
