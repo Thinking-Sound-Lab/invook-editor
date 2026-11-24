@@ -1,8 +1,47 @@
 # SPDX-FileCopyrightText: 2026 Invook contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Reserved for the local Supabase stack.
-# Replace this stub with `supabase init` output when the database milestone starts.
-# Do not put keys or passwords in this file.
+# Local Supabase stack. No keys or passwords belong in this file.
+# Start it with `npx supabase start` when you want Postgres and Auth on the machine.
+# pnpm dev runs this when nothing is already listening on 5432 or 54322.
 
 project_id = "invook"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[db.pooler]
+enabled = false
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = true
+port = 54323
+
+[local_smtp]
+enabled = false
+
+[storage]
+enabled = false
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+additional_redirect_urls = ["http://127.0.0.1:3000"]
+jwt_expiry = 3600
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false

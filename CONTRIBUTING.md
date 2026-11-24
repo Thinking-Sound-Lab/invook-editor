@@ -82,7 +82,7 @@ A new dependency is allowed only under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clau
 
 ## Secrets
 
-Do not commit credentials, `.env` files, or cloud account identifiers that are secret. `pnpm setup:auth`, `pnpm setup:temporal`, and `pnpm secrets:set` are reserved and refuse to run.
+Do not commit credentials, `.env` files, or cloud account identifiers that are secret. `pnpm setup:auth`, `pnpm setup:temporal`, and `pnpm secrets:set` print the environment they need and exit without calling a cloud API.
 
 ## Conduct
 

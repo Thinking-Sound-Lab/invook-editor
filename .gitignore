@@ -15,4 +15,6 @@ coverage/
 *.log
 *.pem
 .supabase/
+supabase/.temp/
+.invook/
 third_party/ffmpeg/.cache/

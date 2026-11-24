@@ -26,9 +26,13 @@
     "access": "public"
   },
   "dependencies": {
-    "@invook/ports": "workspace:*"
+    "@invook/ports": "workspace:*",
+    "@invook/renderer": "workspace:*"
   },
   "devDependencies": {
+    "@invook/schema": "workspace:*",
+    "@invook/testing": "workspace:*",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

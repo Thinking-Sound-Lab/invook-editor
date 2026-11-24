@@ -50,3 +50,9 @@ path = "DCO"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
 SPDX-License-Identifier = "LicenseRef-Developer-Certificate-of-Origin-1.1"
+
+[[annotations]]
+path = ["LICENSES/Unlicense.txt", "third_party/unionfs/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "unionfs contributors"
+SPDX-License-Identifier = "Unlicense"

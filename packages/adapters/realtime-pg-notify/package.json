@@ -26,9 +26,12 @@
     "access": "public"
   },
   "dependencies": {
-    "@invook/ports": "workspace:*"
+    "@invook/ports": "workspace:*",
+    "postgres": "3.4.7"
   },
   "devDependencies": {
+    "@invook/testing": "workspace:*",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

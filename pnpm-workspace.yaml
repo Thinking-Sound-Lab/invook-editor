@@ -20,5 +20,9 @@ catalog:
 # Next.js lists sharp as an optional image dependency. That package installs
 # @img/sharp-libvips-*, which is LGPL-3.0-or-later. The marketing site does not
 # use next/image, so the dependency is removed rather than linked.
+# unionfs 4.6.0, required by @temporalio/worker, is the Unlicense but publishes
+# no licence field. pnpm then reports Unknown. The copy under third_party
+# declares Unlicense and replaces that package.
 overrides:
   sharp: "-"
+  unionfs: "file:third_party/unionfs"

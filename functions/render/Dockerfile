@@ -20,6 +20,8 @@ COPY functions functions
 COPY apps apps
 COPY infra infra
 COPY turbo.json ./
+# The lockfile replaces unionfs with this directory. pnpm install fails without it.
+COPY third_party/unionfs third_party/unionfs
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @invook/function-render... build
 

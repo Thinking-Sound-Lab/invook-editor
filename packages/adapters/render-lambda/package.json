@@ -26,9 +26,12 @@
     "access": "public"
   },
   "dependencies": {
+    "@aws-sdk/client-lambda": "3.1175.0",
     "@invook/ports": "workspace:*"
   },
   "devDependencies": {
+    "@invook/schema": "workspace:*",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
