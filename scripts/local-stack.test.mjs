@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { planLocalStack } from "./local-stack.mjs";
+import { planLocalStack, withDevUploadSecret } from "./local-stack.mjs";
 
 const binaries = {
   docker: "/usr/bin/docker",
@@ -69,5 +69,27 @@ describe("planLocalStack", () => {
     });
     expect(plan.steps).toEqual([]);
     expect(plan.missing[0]).toMatch(/sudo dockerd/);
+  });
+});
+
+describe("withDevUploadSecret", () => {
+  it("sets a secret that is not the public literal", () => {
+    const first = withDevUploadSecret({ INVOOK_DEV: "1" });
+    const second = withDevUploadSecret({ INVOOK_DEV: "1" });
+    expect(first.INVOOK_DEV).toBe("1");
+    expect(first.INVOOK_UPLOAD_SECRET).not.toBe("local-upload-secret");
+    expect(first.INVOOK_UPLOAD_SECRET.length).toBeGreaterThanOrEqual(32);
+    expect(second.INVOOK_UPLOAD_SECRET).not.toBe(first.INVOOK_UPLOAD_SECRET);
+  });
+
+  it("replaces a missing or literal secret and keeps a real one", () => {
+    expect(withDevUploadSecret({ INVOOK_UPLOAD_SECRET: "" }).INVOOK_UPLOAD_SECRET).not.toBe(
+      "local-upload-secret",
+    );
+    expect(
+      withDevUploadSecret({ INVOOK_UPLOAD_SECRET: "local-upload-secret" }).INVOOK_UPLOAD_SECRET,
+    ).not.toBe("local-upload-secret");
+    const kept = withDevUploadSecret({ INVOOK_UPLOAD_SECRET: "already-a-real-secret" });
+    expect(kept.INVOOK_UPLOAD_SECRET).toBe("already-a-real-secret");
   });
 });

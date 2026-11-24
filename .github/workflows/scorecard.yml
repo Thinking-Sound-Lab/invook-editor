@@ -19,7 +19,6 @@ jobs:
       contents: read
       actions: read
       id-token: write
-      security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,7 +32,5 @@ jobs:
           results_format: sarif
           publish_results: ${{ github.event.repository.visibility == 'public' }}
 
-      - name: Upload results
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea
-        with:
-          sarif_file: results.sarif
+      # results.sarif is not uploaded. Code security is off, so code scanning
+      # rejects the upload and a push to main would go red. See ADR 0025.

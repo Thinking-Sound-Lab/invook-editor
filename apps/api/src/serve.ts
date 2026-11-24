@@ -5,6 +5,16 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createServiceApp } from "./services.js";
 
+export function listenOptions(
+  port: number,
+  env: { readonly INVOOK_DEV?: string } = process.env,
+): { readonly hostname?: string; readonly port: number } {
+  if (env.INVOOK_DEV === "1") {
+    return { hostname: "127.0.0.1", port };
+  }
+  return { port };
+}
+
 export async function start(port: number): Promise<ReturnType<typeof serve>> {
   if (process.env.INVOOK_LOCAL === "1") {
     const origin = process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
@@ -14,5 +24,5 @@ export async function start(port: number): Promise<ReturnType<typeof serve>> {
     return serve({ fetch: app.fetch, port });
   }
   const { app } = await createServiceApp();
-  return serve({ fetch: app.fetch, port });
+  return serve({ fetch: app.fetch, ...listenOptions(port) });
 }

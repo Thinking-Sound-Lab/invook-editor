@@ -9,13 +9,31 @@
 
 CREATE SCHEMA IF NOT EXISTS auth;
 
-CREATE OR REPLACE FUNCTION auth.uid() RETURNS text
-LANGUAGE sql STABLE AS $$
-  SELECT coalesce(
-    nullif(current_setting('request.jwt.claims', true), '')::json->>'sub',
-    nullif(current_setting('request.jwt.claim.sub', true), '')
-  )
-$$;
+-- Supabase already defines auth.uid() RETURNS uuid. CREATE OR REPLACE cannot
+-- change that return type, and the error would abort the rest of this script.
+-- Create the text helper only when no auth.uid exists. Policies cast the
+-- result, so both the uuid function and this text function compare as text.
+DO $invook_auth_uid$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_proc
+    JOIN pg_namespace ON pg_namespace.oid = pg_proc.pronamespace
+    WHERE pg_namespace.nspname = 'auth'
+      AND pg_proc.proname = 'uid'
+  ) THEN
+    CREATE FUNCTION auth.uid() RETURNS text
+    LANGUAGE sql
+    STABLE
+    AS $invook_auth_uid_body$
+      SELECT coalesce(
+        nullif(current_setting('request.jwt.claims', true), '')::json->>'sub',
+        nullif(current_setting('request.jwt.claim.sub', true), '')
+      )
+    $invook_auth_uid_body$;
+  END IF;
+END
+$invook_auth_uid$;
 
 DO $$
 BEGIN
@@ -187,42 +205,42 @@ ALTER TABLE hook_events FORCE ROW LEVEL SECURITY;
 -- Workspace membership is Milestone 7. These policies are owner checks.
 DROP POLICY IF EXISTS profiles_self ON profiles;
 CREATE POLICY profiles_self ON profiles FOR ALL TO authenticated
-  USING (id = auth.uid()) WITH CHECK (id = auth.uid());
+  USING (id = (auth.uid())::text) WITH CHECK (id = (auth.uid())::text);
 
 DROP POLICY IF EXISTS projects_owner ON projects;
 CREATE POLICY projects_owner ON projects FOR ALL TO authenticated
-  USING (owner_id = auth.uid()) WITH CHECK (owner_id = auth.uid());
+  USING (owner_id = (auth.uid())::text) WITH CHECK (owner_id = (auth.uid())::text);
 
 DROP POLICY IF EXISTS assets_owner ON assets;
 CREATE POLICY assets_owner ON assets FOR ALL TO authenticated
-  USING (owner_id = auth.uid()) WITH CHECK (owner_id = auth.uid());
+  USING (owner_id = (auth.uid())::text) WITH CHECK (owner_id = (auth.uid())::text);
 
 DROP POLICY IF EXISTS renders_owner ON renders;
 CREATE POLICY renders_owner ON renders FOR ALL TO authenticated
-  USING (owner_id = auth.uid()) WITH CHECK (owner_id = auth.uid());
+  USING (owner_id = (auth.uid())::text) WITH CHECK (owner_id = (auth.uid())::text);
 
 DROP POLICY IF EXISTS grants_owner ON grants;
 CREATE POLICY grants_owner ON grants FOR ALL TO authenticated
-  USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+  USING (user_id = (auth.uid())::text) WITH CHECK (user_id = (auth.uid())::text);
 
 DROP POLICY IF EXISTS api_keys_owner ON api_keys;
 CREATE POLICY api_keys_owner ON api_keys FOR ALL TO authenticated
-  USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+  USING (user_id = (auth.uid())::text) WITH CHECK (user_id = (auth.uid())::text);
 
 DROP POLICY IF EXISTS revisions_owner ON revisions;
 CREATE POLICY revisions_owner ON revisions FOR ALL TO authenticated
-  USING (EXISTS (SELECT 1 FROM projects p WHERE p.id = revisions.project_id AND p.owner_id = auth.uid()))
-  WITH CHECK (EXISTS (SELECT 1 FROM projects p WHERE p.id = revisions.project_id AND p.owner_id = auth.uid()));
+  USING (EXISTS (SELECT 1 FROM projects p WHERE p.id = revisions.project_id AND p.owner_id = (auth.uid())::text))
+  WITH CHECK (EXISTS (SELECT 1 FROM projects p WHERE p.id = revisions.project_id AND p.owner_id = (auth.uid())::text));
 
 DROP POLICY IF EXISTS snapshots_owner ON snapshots;
 CREATE POLICY snapshots_owner ON snapshots FOR ALL TO authenticated
-  USING (EXISTS (SELECT 1 FROM projects p WHERE p.id = snapshots.project_id AND p.owner_id = auth.uid()))
-  WITH CHECK (EXISTS (SELECT 1 FROM projects p WHERE p.id = snapshots.project_id AND p.owner_id = auth.uid()));
+  USING (EXISTS (SELECT 1 FROM projects p WHERE p.id = snapshots.project_id AND p.owner_id = (auth.uid())::text))
+  WITH CHECK (EXISTS (SELECT 1 FROM projects p WHERE p.id = snapshots.project_id AND p.owner_id = (auth.uid())::text));
 
 DROP POLICY IF EXISTS share_links_owner ON share_links;
 CREATE POLICY share_links_owner ON share_links FOR ALL TO authenticated
-  USING (EXISTS (SELECT 1 FROM projects p WHERE p.id = share_links.project_id AND p.owner_id = auth.uid()))
-  WITH CHECK (EXISTS (SELECT 1 FROM projects p WHERE p.id = share_links.project_id AND p.owner_id = auth.uid()));
+  USING (EXISTS (SELECT 1 FROM projects p WHERE p.id = share_links.project_id AND p.owner_id = (auth.uid())::text))
+  WITH CHECK (EXISTS (SELECT 1 FROM projects p WHERE p.id = share_links.project_id AND p.owner_id = (auth.uid())::text));
 
 -- Pairing codes and hook events have no authenticated policy. The code is the
 -- secret, and the API's system role reads and writes them (plan section 12.2).

@@ -5,9 +5,9 @@
 import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { access } from "node:fs/promises";
-import { planLocalStack } from "./local-stack.mjs";
+import { planLocalStack, withDevUploadSecret } from "./local-stack.mjs";
 
-const env = {
+const env = withDevUploadSecret({
   ...process.env,
   INVOOK_LOCAL_DB: "1",
   INVOOK_DEV: "1",
@@ -22,7 +22,7 @@ const env = {
   AWS_REGION: process.env.AWS_REGION ?? "us-east-1",
   TEMPORAL_ADDRESS: process.env.TEMPORAL_ADDRESS ?? "127.0.0.1:7233",
   TEMPORAL_NAMESPACE: process.env.TEMPORAL_NAMESPACE ?? "default",
-};
+});
 
 const binaries = {
   docker: await which("docker"),

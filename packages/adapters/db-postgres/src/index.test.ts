@@ -9,6 +9,13 @@ import { describe, expect, it } from "vitest";
 import { adapterId, createRepositories, dependsOn, packageId, type Database } from "./index.js";
 import * as tables from "./schema.js";
 
+function platformMigration(): string {
+  return readFileSync(
+    new URL("../../../../supabase/migrations/20261123120000_platform.sql", import.meta.url),
+    "utf8",
+  );
+}
+
 describe("@invook/db-postgres", () => {
   it("identifies the package", () => {
     expect(packageId).toBe("@invook/db-postgres");
@@ -18,11 +25,15 @@ describe("@invook/db-postgres", () => {
 
   it("stores projects, assets and renders, and hides other owners", async () => {
     const client = new PGlite();
-    const migration = readFileSync(
-      new URL("../../../../supabase/migrations/20261123120000_platform.sql", import.meta.url),
-      "utf8",
-    );
+    const migration = platformMigration();
     await client.exec(migration);
+    const created = await client.query<{ result: string }>(
+      `SELECT pg_get_function_result(p.oid) AS result
+       FROM pg_proc p
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'auth' AND p.proname = 'uid'`,
+    );
+    expect(created.rows.map((row) => row.result.trim())).toEqual(["text"]);
     await client.exec("SELECT set_config('invook.mcp_audience', 'https://example/mcp', false)");
     const db = drizzle(client, { schema: tables }) as unknown as Database;
     const repos = createRepositories(db, { kind: "system" });
@@ -61,5 +72,37 @@ describe("@invook/db-postgres", () => {
       "SELECT event->'claims'->>'client_id' AS id FROM hook_events",
     );
     expect(logged.rows.map((row) => row.id)).toEqual(["claude", null]);
+  });
+
+  it("keeps an existing uuid auth.uid() and still creates the tables", async () => {
+    const client = new PGlite();
+    await client.exec(`
+      CREATE SCHEMA IF NOT EXISTS auth;
+      CREATE FUNCTION auth.uid() RETURNS uuid
+      LANGUAGE sql STABLE AS $$
+        SELECT '11111111-1111-1111-1111-111111111111'::uuid
+      $$;
+    `);
+    await client.exec(platformMigration());
+    const functions = await client.query<{ result: string; source: string }>(
+      `SELECT pg_get_function_result(p.oid) AS result, pg_get_functiondef(p.oid) AS source
+       FROM pg_proc p
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'auth' AND p.proname = 'uid'`,
+    );
+    expect(functions.rows).toHaveLength(1);
+    expect(functions.rows[0]?.result.trim()).toBe("uuid");
+    expect(functions.rows[0]?.source).toContain("11111111-1111-1111-1111-111111111111");
+    expect(functions.rows[0]?.source).not.toContain("request.jwt.claims");
+    const uid = await client.query<{ uid: string }>("SELECT auth.uid()::text AS uid");
+    expect(uid.rows[0]?.uid).toBe("11111111-1111-1111-1111-111111111111");
+    const projects = await client.query<{ name: string }>(
+      "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename = 'projects'",
+    );
+    expect(projects.rows[0]?.name).toBe("projects");
+    const policies = await client.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM pg_policies WHERE schemaname = 'public'",
+    );
+    expect(policies.rows[0]?.count).toBeGreaterThan(0);
   });
 });

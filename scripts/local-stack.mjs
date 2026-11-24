@@ -1,11 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomBytes } from "node:crypto";
+
 /**
  * Decides which local processes `pnpm dev` starts. Ports that are already
  * open are left alone. A missing Docker daemon, Supabase CLI, MinIO or
  * Temporal CLI becomes a message instead of a silent skip.
  */
+
+const rejectedUploadSecret = "local-upload-secret";
+
+export function withDevUploadSecret(env) {
+  const current = env.INVOOK_UPLOAD_SECRET;
+  if (typeof current === "string" && current.length > 0 && current !== rejectedUploadSecret) {
+    return env;
+  }
+  return {
+    ...env,
+    INVOOK_UPLOAD_SECRET: randomBytes(32).toString("base64url"),
+  };
+}
 
 export function planLocalStack({ ports, binaries }) {
   const steps = [];
