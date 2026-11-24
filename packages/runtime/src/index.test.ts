@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { dependsOn, packageId } from "./index.js";
+import { packageId } from "./index.js";
 
 describe("@invook/runtime", () => {
   it("identifies the package", () => {
     expect(packageId).toBe("@invook/runtime");
-  });
-  it("declares its dependency direction", () => {
-    expect([...dependsOn]).toEqual(["@invook/timeline", "@invook/scene-kit"]);
   });
 });

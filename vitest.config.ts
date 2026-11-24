@@ -4,6 +4,9 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: {
+    conditions: ["development", "import", "module", "default"],
+  },
   test: {
     environment: "node",
     include: [
@@ -11,6 +14,7 @@ export default defineConfig({
       "packages/**/*.test.ts",
       "functions/**/*.test.ts",
       "infra/**/*.test.ts",
+      "tests/**/*.test.ts",
       "scripts/**/*.test.mjs",
     ],
     exclude: ["**/dist/**", "**/fixtures/**", "**/node_modules/**", "**/.next/**"],

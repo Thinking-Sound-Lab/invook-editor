@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+.git
+node_modules
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+third_party/ffmpeg/.cache
+coverage
+*.mp4

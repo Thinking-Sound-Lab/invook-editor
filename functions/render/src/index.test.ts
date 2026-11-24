@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { dependsOn, packageId, handler } from "./index.js";
+import { RenderFunctionError, dependsOn, handler, packageId } from "./index.js";
 
 describe("@invook/function-render", () => {
-  it("identifies the package", () => {
+  it("identifies the package and its dependency", () => {
     expect(packageId).toBe("@invook/function-render");
-  });
-  it("declares its dependency direction", () => {
     expect([...dependsOn]).toEqual(["@invook/renderer"]);
   });
-  it("rejects until the handler is implemented", async () => {
-    await expect(handler(undefined, undefined)).rejects.toThrow(
-      "@invook/function-render is not implemented",
-    );
+
+  it("leaves audio, chunk and assemble to later milestones", async () => {
+    await expect(handler({ kind: "audio" })).rejects.toBeInstanceOf(RenderFunctionError);
+    await expect(handler({ kind: "chunk" })).rejects.toThrow(/Milestone 5/);
+    await expect(handler({ kind: "assemble" })).rejects.toThrow(/Milestone 5/);
+    await expect(handler(undefined, undefined)).rejects.toThrow(/kind/);
   });
 });
