@@ -43,34 +43,71 @@ export type CutPlanner = (
  * Export always follows so the result can be played and downloaded.
  */
 export function planCut(message: string, transcript?: Transcript | null): CutStep[] {
-  const clauses = message
-    .split(/\b(?:then|and then|and)\b/i)
-    .map((clause) => clause.trim())
-    .filter((clause) => clause.length > 0);
   const steps: CutStep[] = [];
-  for (const clause of clauses) {
-    const timed = stepFromTimes(clause);
-    if (timed) {
-      steps.push(timed);
-      continue;
-    }
-    if (transcript) {
+  for (const clause of splitInstructions(message)) {
+    if (mentionsSpeech(clause)) {
+      if (!transcript) {
+        throw new InvookError(
+          "E_VALIDATION",
+          "No transcript is available, so name a time range such as cut 0:12 to 0:18.",
+        );
+      }
       const spoken = speechStep(clause, transcript);
       if (spoken) {
         steps.push(spoken);
       }
+      continue;
+    }
+    const timed = stepFromTimes(clause);
+    if (timed) {
+      steps.push(timed);
     }
   }
   if (steps.length === 0) {
-    if (mentionsSpeech(message) && !transcript) {
-      throw new InvookError(
-        "E_VALIDATION",
-        "No transcript is available, so name a time range such as cut 0:12 to 0:18.",
-      );
-    }
     throw new InvookError("E_VALIDATION", "Say which span to cut, for example: cut 0:12 to 0:18");
   }
   return ensureExport(steps);
+}
+
+/**
+ * "and" joins two cut instructions, and it also belongs inside a spoken phrase.
+ * Once "where I say" starts, a later "and" stays in that phrase. "then" still
+ * starts the next instruction. Numbers inside the phrase are words, not a range.
+ */
+function splitInstructions(message: string): string[] {
+  const pattern = /\b(and then|then|and)\b/gi;
+  const clauses: string[] = [];
+  let start = 0;
+  let inSpeech = false;
+  for (const match of message.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const separator = match[1] ?? "";
+    if (!inSpeech && mentionsSpeech(message.slice(start, index))) {
+      inSpeech = true;
+    }
+    if (inSpeech && /^(?:and then|then)$/i.test(separator)) {
+      const spoken = message.slice(start, index).trim();
+      if (spoken) {
+        clauses.push(spoken);
+      }
+      start = index + match[0].length;
+      inSpeech = false;
+      continue;
+    }
+    if (inSpeech) {
+      continue;
+    }
+    const clause = message.slice(start, index).trim();
+    if (clause) {
+      clauses.push(clause);
+    }
+    start = index + match[0].length;
+  }
+  const tail = message.slice(start).trim();
+  if (tail) {
+    clauses.push(tail);
+  }
+  return clauses;
 }
 
 function stepFromTimes(clause: string): CutStep | null {

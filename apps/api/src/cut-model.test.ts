@@ -37,10 +37,28 @@ describe("cut model planner", () => {
       },
     );
     expect(plan).not.toBeNull();
+    await expect(
+      plan?.("cut 0:12 to 0:18", { words: [{ text: "hello", start: 0, end: 1 }] }),
+    ).resolves.toEqual([{ tool: "trim", start: 12, end: 18 }, { tool: "export_cut" }]);
+  });
+
+  it("does not call the edit model when there is no transcript", async () => {
+    let called = false;
+    const plan = modelPlanFromEnv(
+      { INVOOK_MODEL_API_KEY: "test-key", INVOOK_MODEL_BASE_URL: "https://example.test/v1" },
+      async () => {
+        called = true;
+        return Response.json({});
+      },
+    );
     await expect(plan?.("cut 0:12 to 0:18", null)).resolves.toEqual([
       { tool: "trim", start: 12, end: 18 },
       { tool: "export_cut" },
     ]);
+    await expect(plan?.("cut the part where I say we will circle back", null)).rejects.toThrow(
+      /No transcript is available/,
+    );
+    expect(called).toBe(false);
   });
 
   it("sends the transcript to the edit model and keeps the same tools", async () => {
@@ -98,6 +116,7 @@ describe("cut model planner", () => {
         apiKey: "test-key",
         baseUrl: "https://example.test/v1",
         model: "test",
+        transcript: { words: [{ text: "hello", start: 0, end: 1 }] },
         fetch: async () => Response.json({ choices: [{ message: { content: "ok" } }] }),
       }),
     ).rejects.toThrow(/cut tool/);

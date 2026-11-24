@@ -82,6 +82,35 @@ describe("cut harness stand-in", () => {
     });
   });
 
+  it("keeps a spoken phrase that contains and", () => {
+    const transcript: Transcript = {
+      words: [
+        { text: "cats", start: 3, end: 3.4 },
+        { text: "and", start: 3.4, end: 3.6 },
+        { text: "dogs", start: 3.6, end: 4.1 },
+      ],
+    };
+    expect(planCut("keep where I say cats and dogs", transcript)).toEqual([
+      { tool: "trim", start: 3, end: 4.1 },
+      { tool: "export_cut" },
+    ]);
+  });
+
+  it("does not read numbers inside a spoken phrase as a time range", () => {
+    const transcript: Transcript = {
+      words: [
+        { text: "version", start: 5, end: 5.4 },
+        { text: "4.1", start: 5.4, end: 5.9 },
+        { text: "not", start: 5.9, end: 6.1 },
+        { text: "4.2", start: 6.1, end: 6.6 },
+      ],
+    };
+    expect(planCut("cut the part where I say version 4.1 not 4.2", transcript)).toEqual([
+      { tool: "drop_span", start: 5, end: 6.6 },
+      { tool: "export_cut" },
+    ]);
+  });
+
   it("asks for a time range when speech is named and no transcript exists", () => {
     expect(() => planCut("cut the part where I say we will circle back")).toThrow(
       /No transcript is available/,

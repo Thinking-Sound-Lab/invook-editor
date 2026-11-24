@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CutPlanner, CutStep, Transcript } from "@invook/core";
+import { planCut, type CutPlanner, type CutStep, type Transcript } from "@invook/core";
 
 const tools = [
   {
@@ -62,6 +62,10 @@ export function modelPlanFromEnv(
     planWithModel(message, { apiKey, baseUrl, model, fetch: fetchImpl, transcript });
 }
 
+function hasTranscript(transcript: Transcript | null | undefined): transcript is Transcript {
+  return Boolean(transcript && transcript.words.length > 0);
+}
+
 export async function planWithModel(
   message: string,
   options: {
@@ -72,6 +76,9 @@ export async function planWithModel(
     readonly transcript?: Transcript | null;
   },
 ): Promise<readonly CutStep[]> {
+  if (!hasTranscript(options.transcript)) {
+    return planCut(message);
+  }
   const url = new URL(
     "chat/completions",
     options.baseUrl.endsWith("/") ? options.baseUrl : `${options.baseUrl}/`,
