@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { planAudio, type PlannedSource } from "@invook/audio-plan";
-import { reconcileByClipId, type GraphUpdate, type Runtime } from "@invook/runtime";
+import { assetIdentity, reconcileByClipId, type GraphUpdate, type Runtime } from "@invook/runtime";
 import type { MediaHandle } from "@invook/runtime";
 import { framesPerSecond, secondsToFrame, type RenderGraph } from "@invook/timeline";
 
@@ -81,9 +81,10 @@ export async function createPreview(options: {
 
   async function loadMissing(sources: readonly PlannedSource[]): Promise<void> {
     for (const source of sources) {
-      if (buffers.has(source.id)) continue;
+      const key = bufferKey(source);
+      if (buffers.has(key)) continue;
       if (source.volume <= 0 && source.fadeInSeconds <= 0) continue;
-      buffers.set(source.id, await options.loadBuffer(source.url));
+      buffers.set(key, await options.loadBuffer(source.url));
     }
   }
 
@@ -132,7 +133,7 @@ export async function createPreview(options: {
       origin = clockSeconds() - options.runtime.frame / framesPerSecond(graph.fps);
       if (audioClock) {
         for (const source of plan.sources) {
-          const buffer = buffers.get(source.id);
+          const buffer = buffers.get(bufferKey(source));
           if (!buffer) continue;
           nodes.push(scheduleSource(options.context, master, source, buffer, origin));
         }
@@ -161,7 +162,7 @@ export async function createPreview(options: {
     async replaceGraph(next: RenderGraph, update?: GraphUpdate) {
       const decision = reconcileByClipId(graph, next);
       const nextPlan = planAudio(next);
-      const audioSame = JSON.stringify(plan.sources) === JSON.stringify(nextPlan.sources);
+      const audioSame = audioSignature(plan.sources) === audioSignature(nextPlan.sources);
       graph = next;
       plan = nextPlan;
       await loadMissing(plan.sources);
@@ -173,7 +174,7 @@ export async function createPreview(options: {
         stopNodes(nodes);
         nodes.length = 0;
         for (const source of plan.sources) {
-          const buffer = buffers.get(source.id);
+          const buffer = buffers.get(bufferKey(source));
           if (!buffer) continue;
           nodes.push(scheduleSource(options.context, master, source, buffer, origin));
         }
@@ -222,14 +223,37 @@ export function correct(
   }
 }
 
+function bufferKey(source: PlannedSource): string {
+  return `${source.id}\0${assetIdentity(source.url)}`;
+}
+
+/** Playback identity. A new signature on the same object does not count as a change. */
+function audioSignature(sources: readonly PlannedSource[]): string {
+  return JSON.stringify(
+    sources.map((source) => ({
+      id: source.id,
+      url: assetIdentity(source.url),
+      startSeconds: source.startSeconds,
+      durationSeconds: source.durationSeconds,
+      sourceOffsetSeconds: source.sourceOffsetSeconds,
+      speed: source.speed,
+      volume: source.volume,
+      fadeInSeconds: source.fadeInSeconds,
+      fadeOutSeconds: source.fadeOutSeconds,
+      envelope: source.envelope,
+    })),
+  );
+}
+
 function stopNodes(nodes: AudioNode[]): void {
+  const Source = globalThis.AudioBufferSourceNode;
   for (const node of nodes) {
-    if (node instanceof AudioBufferSourceNode) {
-      try {
-        node.stop();
-      } catch {
-        // Already stopped.
-      }
+    if (typeof Source === "function" && !(node instanceof Source)) continue;
+    if (!("stop" in node) || typeof node.stop !== "function") continue;
+    try {
+      node.stop();
+    } catch {
+      // Already stopped.
     }
   }
 }

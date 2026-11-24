@@ -60,20 +60,41 @@ function sameMount(
     );
   }
   if (left.kind === "image" && right.kind === "image") {
-    return left.url === right.url && left.hasAlpha === right.hasAlpha;
+    return sameAsset(left.url, right.url) && left.hasAlpha === right.hasAlpha;
   }
   if (left.kind === "video" && right.kind === "video") {
-    return left.url === right.url && left.hasAlpha === right.hasAlpha;
+    return sameAsset(left.url, right.url) && left.hasAlpha === right.hasAlpha;
   }
   if (left.kind === "sequence" && right.kind === "sequence") {
     return (
-      left.url === right.url &&
+      sameAsset(left.url, right.url) &&
       left.hasAlpha === right.hasAlpha &&
       left.frameCount === right.frameCount &&
       left.atEnd === right.atEnd
     );
   }
   return true;
+}
+
+/**
+ * The stored object a URL names. A presigned download puts a fresh signature
+ * in the query string; that query is not a different file.
+ */
+export function assetIdentity(url: string): string {
+  const query = url.indexOf("?");
+  const hash = url.indexOf("#");
+  let end = url.length;
+  if (query !== -1) {
+    end = query;
+  }
+  if (hash !== -1 && hash < end) {
+    end = hash;
+  }
+  return url.slice(0, end);
+}
+
+function sameAsset(left: string, right: string): boolean {
+  return assetIdentity(left) === assetIdentity(right);
 }
 
 function sceneFiles(graph: RenderGraph, sceneId: string): string {

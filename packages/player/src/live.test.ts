@@ -4,7 +4,13 @@
 // @vitest-environment happy-dom
 
 import { createProjectDocument, type ProjectDocument } from "@invook/schema";
-import { resolve, type ProjectDocument as TimelineDocument } from "@invook/timeline";
+import {
+  resolve,
+  type AudioSource,
+  type ProjectDocument as TimelineDocument,
+  type RenderGraph,
+  type VisualLayer,
+} from "@invook/timeline";
 import { createRuntime, installClock } from "@invook/runtime";
 import { describe, expect, it } from "vitest";
 import { PATCH_BATCH_MS, createPatchBatch } from "./batch.js";
@@ -55,7 +61,7 @@ function withTitle(text: string): ProjectDocument {
   return document;
 }
 
-function audio(): AudioContext {
+function audio(started?: { count: number }): AudioContext {
   const gain = {
     value: 1,
     setValueAtTime() {},
@@ -74,7 +80,9 @@ function audio(): AudioContext {
         buffer: null,
         playbackRate: { value: 1 },
         connect() {},
-        start() {},
+        start() {
+          if (started) started.count += 1;
+        },
         stop() {},
       };
     },
@@ -125,6 +133,73 @@ describe("live preview", () => {
     preview.dispose();
   });
 
+  it("keeps picture and soundtrack when a signed URL is refreshed during playback", async () => {
+    const loaded: string[] = [];
+    const started = { count: 0 };
+    const root = document.createElement("div");
+    document.body.append(root);
+    const restoreMedia = settleMediaElements();
+    try {
+      const initial = mediaGraph("one");
+      const runtime = createRuntime({
+        document,
+        root,
+        graph: initial,
+        scenes: {},
+        clock: installClock(window),
+        mode: "preview",
+      });
+      const preview = await createPreview({
+        runtime,
+        graph: initial,
+        context: audio(started),
+        scheduleFrame: () => 1,
+        cancelFrame: () => undefined,
+        loadBuffer: async (url) => {
+          loaded.push(url);
+          return {} as AudioBuffer;
+        },
+      });
+      await preview.seek(48);
+      await preview.play();
+      const film = root.querySelector("[data-clip-id='film'] video");
+      const frames = root.querySelector("[data-clip-id='frames'] video");
+      const still = root.querySelector("[data-clip-id='still'] img");
+      const title = root.querySelector("[data-clip-id='title']");
+      expect(film).toBeInstanceOf(HTMLVideoElement);
+      expect(started.count).toBe(1);
+      expect(loaded).toHaveLength(1);
+
+      const decision = await preview.replaceGraph(mediaGraph("two"));
+
+      expect(decision.keep).toEqual(["still", "film", "frames", "title"]);
+      expect(decision.remount).toEqual([]);
+      expect(root.querySelector("[data-clip-id='film'] video")).toBe(film);
+      expect(root.querySelector("[data-clip-id='frames'] video")).toBe(frames);
+      expect(root.querySelector("[data-clip-id='still'] img")).toBe(still);
+      expect(film?.getAttribute("src")).toContain("X-Amz-Signature=one");
+      expect(still?.getAttribute("src")).toContain("still.png");
+      expect(still?.getAttribute("src")).not.toContain("Signature=two");
+      expect(title?.textContent).toBe("After");
+      expect(started.count).toBe(1);
+      expect(loaded).toHaveLength(1);
+      expect(preview.playing).toBe(true);
+      expect(preview.measure().frame).toBe(48);
+
+      const replaced = await preview.replaceGraph(mediaGraph("two", "other.mp4", "other.m4a"));
+      expect(replaced.remount).toContain("film");
+      expect(root.querySelector("[data-clip-id='film'] video")).not.toBe(film);
+      expect(started.count).toBe(2);
+      expect(loaded).toHaveLength(2);
+      expect(loaded[1]).toContain("other.m4a");
+      expect(preview.playing).toBe(true);
+      expect(preview.measure().frame).toBe(48);
+      preview.dispose();
+    } finally {
+      restoreMedia();
+    }
+  });
+
   it("batches patches that arrive within 150ms and applies them in revision order", async () => {
     const seen: number[] = [];
     const clock: { fire: (() => void) | null } = { fire: null };
@@ -166,6 +241,125 @@ describe("live preview", () => {
     expect(text && "text" in text ? text.text : "").toBe("After");
   });
 });
+
+function settleMediaElements(): () => void {
+  const media = HTMLMediaElement.prototype;
+  const previousPlay = media.play;
+  const previousTime = Object.getOwnPropertyDescriptor(media, "currentTime");
+  const times = new WeakMap<HTMLMediaElement, number>();
+  media.play = function play() {
+    return Promise.resolve();
+  };
+  Object.defineProperty(media, "currentTime", {
+    configurable: true,
+    get() {
+      return times.get(this) ?? 0;
+    },
+    set(value: number) {
+      times.set(this, value);
+      this.dispatchEvent(new Event("seeked"));
+    },
+  });
+  const previousDecode = HTMLImageElement.prototype.decode;
+  HTMLImageElement.prototype.decode = function decode() {
+    return Promise.resolve();
+  };
+  return () => {
+    media.play = previousPlay;
+    if (previousTime) {
+      Object.defineProperty(media, "currentTime", previousTime);
+    }
+    HTMLImageElement.prototype.decode = previousDecode;
+  };
+}
+
+function signed(name: string, signature: string): string {
+  return `http://127.0.0.1:49152/invook/assets/${name}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261124T120000Z&X-Amz-Signature=${signature}`;
+}
+
+function mediaGraph(signature: string, filmName = "film.mp4", audioName = "bed.m4a"): RenderGraph {
+  const rate = { numerator: 24, denominator: 1 };
+  const shared = {
+    trackId: "picture",
+    stacking: 0,
+    start: 0,
+    duration: 240,
+    speed: 1,
+    sourceIn: 0,
+    opacity: 1,
+    box: { x: 0, y: 0, width: 320, height: 180, scale: 1, rotation: 0 },
+    enter: none,
+    exit: none,
+  };
+  const layers: VisualLayer[] = [
+    {
+      ...shared,
+      id: "still",
+      kind: "image",
+      assetId: "still",
+      url: signed("still.png", signature),
+      hasAlpha: false,
+    },
+    {
+      ...shared,
+      id: "film",
+      kind: "video",
+      assetId: "film",
+      url: signed(filmName, signature),
+      hasAlpha: false,
+      assetFps: rate,
+    },
+    {
+      ...shared,
+      id: "frames",
+      kind: "sequence",
+      assetId: "frames",
+      url: signed("frames.mp4", signature),
+      hasAlpha: false,
+      frameCount: 8,
+      assetFps: rate,
+      atEnd: "hold",
+    },
+    {
+      ...shared,
+      id: "title",
+      kind: "text",
+      text: signature === "one" ? "Before" : "After",
+      fontFamily: "Invook Inter",
+      fontSize: 64,
+      fill: "#ffffff",
+      align: "center",
+    },
+  ];
+  const soundtrack: AudioSource = {
+    id: "bed",
+    trackId: "sound",
+    assetId: "bed",
+    url: signed(audioName, signature),
+    start: 0,
+    duration: 240,
+    sourceIn: 0,
+    speed: 1,
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+    muted: false,
+  };
+  return {
+    projectId: "p",
+    revision: signature === "one" ? 1 : 2,
+    schemaVersion: 1,
+    width: 320,
+    height: 180,
+    fps: rate,
+    background: "#112233",
+    duration: 240,
+    layers,
+    audio: [soundtrack],
+    subtitles: [],
+    scenes: [],
+  };
+}
 
 function titleClip(text: string) {
   return {
