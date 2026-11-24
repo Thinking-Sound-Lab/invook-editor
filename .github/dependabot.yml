@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /third_party/ffmpeg
+    schedule:
+      interval: weekly

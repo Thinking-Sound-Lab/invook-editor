@@ -1,0 +1,27 @@
+{
+  "name": "@invook/worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Temporal worker process. Same image as the API in the deployment milestone; separate composition root.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.typecheck.json --pretty false"
+  },
+  "dependencies": {
+    "@invook/core": "workspace:*",
+    "@invook/db-postgres": "workspace:*",
+    "@invook/media-lambda": "workspace:*",
+    "@invook/media-local": "workspace:*",
+    "@invook/render-lambda": "workspace:*",
+    "@invook/render-local": "workspace:*",
+    "@invook/storage-s3": "workspace:*",
+    "@invook/transcribe-aws": "workspace:*",
+    "@invook/workflow-temporal": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

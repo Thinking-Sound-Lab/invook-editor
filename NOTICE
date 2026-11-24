@@ -1,0 +1,26 @@
+Invook
+Copyright 2026 Invook contributors
+
+This product is licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Source files carry SPDX licence identifiers. Documentation is CC-BY-4.0
+unless a file says otherwise. The code of conduct is adapted from
+Contributor Covenant 3.0 and is CC-BY-SA-4.0.
+
+Container images published from this repository, when they exist, aggregate
+Invook (Apache-2.0) with separately licensed programs. Those programs are
+not part of the source tree:
+
+- ffmpeg, built from its own source under third_party/ffmpeg/. A build with
+  libx264 is GPL-2.0-or-later. The image is labelled with both licences, and
+  the corresponding source is published with the image release.
+- Chromium (chrome-headless-shell), downloaded when an image is built.
+- Fonts bundled with an image, under the SIL Open Font License or an
+  equivalent permissive font licence.
+
+No ffmpeg, Chromium, or font binary is committed to this repository.
+
+Third-party notices for npm dependencies are generated when a release is cut.

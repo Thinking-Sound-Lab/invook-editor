@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+node_modules/
+dist/
+out/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+*.pem
+.supabase/

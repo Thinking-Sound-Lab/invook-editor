@@ -1,0 +1,40 @@
+version = 1
+
+[[annotations]]
+path = "REUSE.toml"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Invook contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = [
+  "package.json",
+  "**/package.json",
+  "**/tsconfig.json",
+  "**/tsconfig.typecheck.json",
+  "**/tsconfig.base.json",
+  "turbo.json",
+  ".prettierrc.json",
+  "apps/web/components.json",
+  ".changeset/config.json",
+  ".nvmrc",
+  "**/.gitkeep",
+  "pnpm-lock.yaml",
+  "NOTICE",
+  "apps/site/next-env.d.ts",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Invook contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["LICENSE", "LICENSES/Apache-2.0.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2004 The Apache Software Foundation"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "DCO"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
+SPDX-License-Identifier = "LicenseRef-Developer-Certificate-of-Origin-1.1"

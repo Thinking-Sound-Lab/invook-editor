@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Invook contributors
+# SPDX-License-Identifier: Apache-2.0
+
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/Thinking-Sound-Lab/invook-editor/discussions
+    about: Ask a question or start a discussion. Enable Discussions in the repository settings if the link does not open yet.
+  - name: Security report
+    url: https://github.com/Thinking-Sound-Lab/invook-editor/security/advisories/new
+    about: Report a vulnerability in private. Do not open a public issue.
