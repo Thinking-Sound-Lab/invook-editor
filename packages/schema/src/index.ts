@@ -17,61 +17,18 @@ export { jsonValueSchema, toJson } from "./json.js";
 export type { JsonValue } from "./json.js";
 
 export {
-  clipEnd,
-  clipSchema,
   createProjectDocument,
-  defaultEnter,
-  defaultExit,
-  defaultSubtitleStyle,
-  defaultTransform,
   projectDocumentSchema,
-  projectDurationFrames,
   projectSettingsSchema,
   readProjectDocument,
-  sceneFileSchema,
-  sceneParams,
-  sceneSchema,
-  subtitleCueSchema,
-  subtitleStyleSchema,
-  subtitleTrackSchema,
-  subtitleWordSchema,
-  trackSchema,
-  transformSchema,
-  visualTransitionSchema,
 } from "./document.js";
-export type {
-  Clip,
-  ClipType,
-  ProjectDocument,
-  ProjectSettings,
-  Scene,
-  SceneFile,
-  SubtitleCue,
-  SubtitleStyle,
-  SubtitleTrack,
-  SubtitleWord,
-  Track,
-  TrackKind,
-  Transform,
-  VisualTransition,
-} from "./document.js";
+export type { ProjectDocument, ProjectSettings } from "./document.js";
 
 export {
   MAX_MEDIA_BYTES,
   MAX_MEDIA_SECONDS,
-  MAX_SCENE_FILE_BYTES,
-  MAX_SEQUENCE_BYTES,
-  MAX_SEQUENCE_FRAMES,
   assetRecordSchema,
   permissionSchema,
   permissions,
-  renderRecordSchema,
 } from "./records.js";
-export type {
-  AssetKind,
-  AssetRecord,
-  AssetStatus,
-  Permission,
-  RenderRecord,
-  RenderStatus,
-} from "./records.js";
+export type { AssetKind, AssetRecord, AssetStatus, Permission } from "./records.js";

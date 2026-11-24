@@ -6,7 +6,6 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { authoringGuide, makeVideoPrompt, operations } from "@invook/contract";
 import { callOperation, InvookError, type Platform } from "@invook/core";
 import type { Principal } from "@invook/ports";
-import { projectDocumentSchema } from "@invook/schema";
 import { z } from "zod";
 
 export function createMcpServer(platform: Platform, principal: Principal): McpServer {
@@ -40,20 +39,6 @@ export function createMcpServer(platform: Platform, principal: Principal): McpSe
     { description: "How an agent makes a video", mimeType: "text/markdown" },
     async (uri) => ({
       contents: [{ uri: uri.href, mimeType: "text/markdown", text: authoringGuide }],
-    }),
-  );
-  server.registerResource(
-    "project-schema",
-    "invook://schema/project",
-    { description: "Project document schema", mimeType: "application/schema+json" },
-    async (uri) => ({
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/schema+json",
-          text: JSON.stringify(z.toJSONSchema(projectDocumentSchema)),
-        },
-      ],
     }),
   );
   server.registerPrompt(

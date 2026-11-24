@@ -1,13 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type {
-  AssetRecord,
-  JsonValue,
-  Permission,
-  ProjectDocument,
-  RenderRecord,
-} from "@invook/schema";
+import type { AssetRecord, JsonValue, Permission, ProjectDocument } from "@invook/schema";
 
 export interface ProjectRecord {
   readonly id: string;
@@ -63,16 +57,6 @@ export interface AssetRepo {
   ): Promise<AssetRecord>;
 }
 
-export interface RenderRepo {
-  insert(record: RenderRecord): Promise<void>;
-  get(id: string): Promise<RenderRecord | null>;
-  listByProject(projectId: string): Promise<readonly RenderRecord[]>;
-  update(
-    id: string,
-    patch: Partial<RenderRecord> & { readonly updatedAt: string },
-  ): Promise<RenderRecord>;
-}
-
 export interface GrantRecord {
   readonly id: string;
   readonly userId: string;
@@ -120,20 +104,6 @@ export interface PairingRepo {
   get(code: string): Promise<PairingRecord | null>;
   confirm(code: string, userId: string, token: string): Promise<PairingRecord | null>;
   takeToken(code: string): Promise<PairingRecord | null>;
-}
-
-export interface ShareRecord {
-  readonly token: string;
-  readonly projectId: string;
-  readonly createdAt: string;
-  readonly revokedAt: string | null;
-}
-
-export interface ShareRepo {
-  insert(record: ShareRecord): Promise<void>;
-  getActive(token: string): Promise<ShareRecord | null>;
-  /** Marks a live link revoked. Returns false when the token is unknown or already revoked. */
-  revoke(token: string, revokedAt: string): Promise<boolean>;
 }
 
 export interface UserRecord {

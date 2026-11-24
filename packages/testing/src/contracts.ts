@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createProjectDocument, type AssetRecord, type RenderRecord } from "@invook/schema";
+import { createProjectDocument, type AssetRecord } from "@invook/schema";
 import type {
   AssetRepo,
   BlobStore,
   IdentityDirectory,
   ProjectRepo,
-  RenderRepo,
   TokenVerifier,
 } from "@invook/ports";
 
@@ -83,10 +82,7 @@ export async function projectRepoContract(repo: ProjectRepo): Promise<void> {
   assert(revisions[0]?.revision === 1, "the append is in the log");
 }
 
-export async function assetAndRenderContract(
-  assets: AssetRepo,
-  renders: RenderRepo,
-): Promise<void> {
+export async function assetContract(assets: AssetRepo): Promise<void> {
   const asset: AssetRecord = {
     id: "ast_1",
     projectId: "prj_contract",
@@ -120,30 +116,7 @@ export async function assetAndRenderContract(
     updatedAt: asset.updatedAt,
   });
   assert(ready.status === "ready" && ready.width === 10, "asset update keeps the other fields");
-  const render: RenderRecord = {
-    id: "rnd_1",
-    projectId: "prj_contract",
-    ownerId: "user_1",
-    revision: 1,
-    status: "pending",
-    preset: "1080p",
-    format: "mp4",
-    progressCompleted: 0,
-    progressTotal: 1,
-    outputKey: null,
-    contentType: null,
-    engine: "schematic-stand-in",
-    error: null,
-    createdAt: asset.createdAt,
-    updatedAt: asset.updatedAt,
-  };
-  await renders.insert(render);
-  await renders.update("rnd_1", {
-    status: "completed",
-    progressCompleted: 1,
-    updatedAt: asset.updatedAt,
-  });
-  assert((await renders.get("rnd_1"))?.status === "completed", "render status is stored");
+  assert((await assets.get("ast_1"))?.filename === "a.png", "the asset is stored");
 }
 
 export async function tokenVerifierContract(

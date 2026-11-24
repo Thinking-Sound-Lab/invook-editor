@@ -9,7 +9,7 @@ Invook is an open-source browser editor for one phone video. Home lists exported
 
 Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
 
-The design document is [docs/design/platform-plan.md](docs/design/platform-plan.md). Architecture is sections 3 and 13. The roadmap is section 16. Decisions that change the design are recorded in [docs/adr/](docs/adr/).
+The product is recorded in [ADR 0033](docs/adr/0033-cut-chat.md). The November 2026 planning draft, [docs/design/platform-plan.md](docs/design/platform-plan.md), describes a scene editor that is not in this tree. Later decisions are in [docs/adr/](docs/adr/).
 
 ## Licence
 
@@ -54,13 +54,13 @@ pnpm --filter @invook/cli exec invook project create --name "Demo"
 pnpm --filter @invook/cli exec invook cut trim --asset-id <id> --start 0 --end 1
 ```
 
-`POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else. `LISTEN` uses the session connection on port 5432. Port 6543 is refused.
+`POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else. `invook login` prints a Profile URL on the web app, which confirms the pairing code.
 
-Do not add AWS, Supabase, or Temporal credentials to the repository.
+Do not add cloud account credentials to the repository.
 
 ## Repository map
 
-The layout matches section 14.1 of the design document.
+The tree is the cut editor.
 
 - `apps/web` — Home, Cut, and Profile.
 - `apps/api` — REST and MCP. Only apps construct adapters.
@@ -92,7 +92,7 @@ The layout matches section 14.1 of the design document.
 | [CHANGELOG.md](CHANGELOG.md)                                         | Keep a Changelog history                                |
 | [TRADEMARKS.md](TRADEMARKS.md)                                       | How the Invook name may be used                         |
 | [REUSE.toml](REUSE.toml)                                             | Licence data for files that cannot carry a header       |
-| [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)                   | Bug, rendering, feature, and documentation forms        |
+| [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)                   | Bug, feature, and documentation forms                   |
 | [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) | What a pull request explains                            |
 | [.github/dependabot.yml](.github/dependabot.yml)                     | Weekly dependency updates                               |
 | [docs/adr/](docs/adr/)                                               | Architecture decision records                           |

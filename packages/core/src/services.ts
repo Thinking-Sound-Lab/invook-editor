@@ -6,13 +6,10 @@ import type { Principal, ProjectRecord } from "@invook/ports";
 import {
   MAX_MEDIA_BYTES,
   MAX_MEDIA_SECONDS,
-  MAX_SEQUENCE_BYTES,
-  MAX_SEQUENCE_FRAMES,
   createProjectDocument,
   frameRate,
   framesPerSecond,
   permissions,
-  projectDurationFrames,
   type AssetRecord,
   type Permission,
 } from "@invook/schema";
@@ -77,8 +74,6 @@ export async function whoami(platform: Platform, principal: Principal) {
     limits: {
       maxUploadBytes: MAX_MEDIA_BYTES,
       maxMediaSeconds: MAX_MEDIA_SECONDS,
-      maxSequenceFrames: MAX_SEQUENCE_FRAMES,
-      maxSequenceBytes: MAX_SEQUENCE_BYTES,
     },
   };
 }
@@ -137,7 +132,7 @@ export async function startPairing(platform: Platform, permissionsAsked?: readon
     userId: null,
     token: null,
   });
-  const url = new URL("/profile", platform.appOrigin);
+  const url = new URL("/profile", platform.webOrigin);
   url.searchParams.set("code", code);
   return { code, url: url.toString(), expiresAt };
 }
@@ -228,17 +223,10 @@ export async function listProjects(
 export async function getProject(
   platform: Platform,
   principal: Principal,
-  input: { readonly projectId: string; readonly detail?: "summary" | "timeline" | "full" },
+  input: { readonly projectId: string },
 ) {
   const project = await ownedProject(platform, principal, input.projectId);
-  const detail = input.detail ?? "summary";
-  return {
-    projectId: project.id,
-    name: project.name,
-    revision: project.document.revision,
-    detail,
-    document: projectView(project, detail),
-  };
+  return summarize(project);
 }
 
 function summarize(project: ProjectRecord) {
@@ -249,18 +237,7 @@ function summarize(project: ProjectRecord) {
     width: project.document.settings.width,
     height: project.document.settings.height,
     fps: framesPerSecond(project.document.settings.fps),
-    durationFrames: projectDurationFrames(project.document),
   };
-}
-
-function projectView(project: ProjectRecord, detail: "summary" | "timeline" | "full") {
-  if (detail === "summary") {
-    return summarize(project);
-  }
-  if (detail === "timeline") {
-    return { settings: project.document.settings, tracks: project.document.tracks };
-  }
-  return project.document;
 }
 
 export async function ownedProject(

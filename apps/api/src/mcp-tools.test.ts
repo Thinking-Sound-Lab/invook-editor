@@ -44,6 +44,12 @@ describe("MCP tools", () => {
     expect(names).toContain("export_cut");
     expect(names).not.toContain("render_frames");
     expect(names).not.toContain("edit_timeline");
+    const resources = await rpc(app, key.token, "resources/list", {}, 4);
+    expect(resources.status).toBe(200);
+    const resourceText = JSON.stringify(resources.body);
+    expect(resourceText).toContain("invook://guide/authoring");
+    expect(resourceText).not.toContain("invook://schema/project");
+    expect(resourceText).not.toContain("tracks");
 
     const created = await rpc(
       app,
@@ -57,6 +63,9 @@ describe("MCP tools", () => {
 
     const who = await rpc(app, key.token, "tools/call", { name: "whoami", arguments: {} }, 3);
     expect(who.status).toBe(200);
-    expect(JSON.stringify(who.body)).toContain("user");
+    const whoText = JSON.stringify(who.body);
+    expect(whoText).toContain("user");
+    expect(whoText).not.toContain("maxSequenceFrames");
+    expect(whoText).not.toContain("tracks");
   });
 });

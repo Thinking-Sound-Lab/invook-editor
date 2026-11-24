@@ -10,11 +10,11 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ## Context
 
-The library in [ADR 0020](0020-dashboard-without-prompt-box.md) shows videos a person has already made. A phone video is a different job from a scene: the person uploads an mp4 or mov and asks for a shorter cut. Drawing frames for that would use the renderer for something ffmpeg already does.
+The library in [ADR 0020](0020-dashboard-without-prompt-box.md) shows videos a person has already made. A phone video is a different job: the person uploads an mp4 or mov and asks for a shorter cut. ffmpeg trims and joins that file.
 
 ## Decision
 
-The web app’s main navigation is Home, Cut, and Profile. Home lists exported cuts. Cut is a chat: the person uploads a video and writes an instruction. Profile is sign-in, a display name, and sign-out. Hosted Supabase is used when it is configured. A local profile is enough when it is not.
+The web app’s main navigation is Home, Cut, and Profile. Home lists exported cuts. Cut is a chat: the person uploads a video and writes an instruction. Profile is sign-in, a display name, and sign-out. `invook login` opens Profile with a pairing code, and that page confirms the code. Hosted Supabase is used when it is configured. A local profile is enough when it is not.
 
 The chat is a small server-side loop. It reads the message and calls three tools: `trim` (keep a range), `drop_span` (remove a range and join the kept parts), and `export_cut` (copy the result into the library). Those tools are the same registry entries the CLI and the MCP server already expose. They run through `FfmpegRunner` on CPU. They do not draw frames and they do not add a render backend.
 

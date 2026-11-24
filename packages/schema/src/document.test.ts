@@ -6,9 +6,9 @@ import { createProjectDocument, readProjectDocument } from "./document.js";
 import { frameRate, framesToSeconds, secondsToFrames } from "./time.js";
 
 describe("project document", () => {
-  it("starts from the phase-one defaults", () => {
+  it("stores settings and ignores a scene timeline", () => {
     const document = createProjectDocument({ id: "prj_1" });
-    expect(document).toMatchObject({
+    expect(document).toEqual({
       id: "prj_1",
       schemaVersion: 1,
       revision: 0,
@@ -18,10 +18,15 @@ describe("project document", () => {
         fps: { numerator: 30, denominator: 1 },
         background: "#000000",
       },
-      tracks: [],
-      scenes: [],
-      subtitleTracks: [],
     });
+    expect(
+      readProjectDocument({
+        ...document,
+        tracks: [{ id: "trk_1", kind: "video", clips: [] }],
+        scenes: [{ id: "scn_1" }],
+        subtitleTracks: [],
+      }),
+    ).toEqual(document);
   });
 
   it("snaps seconds to whole frames at the project frame rate", () => {

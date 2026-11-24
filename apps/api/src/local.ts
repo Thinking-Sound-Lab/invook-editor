@@ -10,13 +10,13 @@ import {
   createMemoryGrantRepo,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
-  createMemoryShareRepo,
   createMemoryUserRepo,
 } from "@invook/testing";
 
 export function createLocalPlatform(options: {
   readonly origin: string;
   readonly uploadSecret: string;
+  readonly webOrigin?: string;
 }): Platform {
   let sequence = 0;
   return {
@@ -25,7 +25,6 @@ export function createLocalPlatform(options: {
     grants: createMemoryGrantRepo(),
     apiKeys: createMemoryApiKeyRepo(),
     pairing: createMemoryPairingRepo(),
-    shares: createMemoryShareRepo(),
     users: createMemoryUserRepo(),
     blobs: createMemoryBlobStore(),
     now: () => new Date().toISOString(),
@@ -34,6 +33,7 @@ export function createLocalPlatform(options: {
       return `${prefix}_${sequence.toString(36)}_${randomBytes(3).toString("hex")}`;
     },
     appOrigin: options.origin,
+    webOrigin: options.webOrigin ?? "http://127.0.0.1:5173",
     async describeUpload(input) {
       const expires = Date.now() + 60 * 60 * 1000;
       const token = signUpload(options.uploadSecret, input.assetId, expires);

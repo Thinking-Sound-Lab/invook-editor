@@ -8,7 +8,7 @@ export const packageId = "@invook/testing" as const;
 export const dependsOn = [portsPackageId, schemaPackageId] as const;
 
 export {
-  assetAndRenderContract,
+  assetContract,
   blobStoreContract,
   identityDirectoryContract,
   projectRepoContract,
@@ -22,8 +22,6 @@ export {
   createMemoryGrantRepo,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
-  createMemoryRenderRepo,
-  createMemoryShareRepo,
   createMemoryUserRepo,
 } from "./memory-repos.js";
 export { createFixedDirectory, createFixedUserVerifier } from "./memory-services.js";

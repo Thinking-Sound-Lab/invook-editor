@@ -14,7 +14,7 @@ VALUES (
   'prj_a',
   'user_a',
   'A',
-  '{"id":"prj_a","schemaVersion":1,"revision":0,"settings":{"width":1,"height":1,"fps":{"numerator":30,"denominator":1},"background":"#000"},"tracks":[],"scenes":[],"subtitleTracks":[]}',
+  '{"id":"prj_a","schemaVersion":1,"revision":0,"settings":{"width":1,"height":1,"fps":{"numerator":30,"denominator":1},"background":"#000"}}',
   '2026-11-23T00:00:00Z',
   '2026-11-23T00:00:00Z'
 );

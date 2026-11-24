@@ -1,19 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { assetAndRenderContract, projectRepoContract } from "@invook/testing";
+import { assetContract, projectRepoContract } from "@invook/testing";
 import { describe, expect, it } from "vitest";
 import { adapterId, createRepositories, dependsOn, packageId, type Database } from "./index.js";
 import * as tables from "./schema.js";
 
 function platformMigration(): string {
-  return readFileSync(
-    new URL("../../../../supabase/migrations/20261123120000_platform.sql", import.meta.url),
-    "utf8",
-  );
+  const directory = fileURLToPath(new URL("../../../../supabase/migrations/", import.meta.url));
+  return readdirSync(directory)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()
+    .map((name) => readFileSync(join(directory, name), "utf8"))
+    .join("\n");
 }
 
 describe("@invook/db-postgres", () => {
@@ -23,7 +27,7 @@ describe("@invook/db-postgres", () => {
     expect(adapterId).toBe("db-postgres");
   });
 
-  it("stores projects, assets and renders, and hides other owners", async () => {
+  it("stores projects and assets, and hides other owners", async () => {
     const client = new PGlite();
     const migration = platformMigration();
     await client.exec(migration);
@@ -38,14 +42,13 @@ describe("@invook/db-postgres", () => {
     const db = drizzle(client, { schema: tables }) as unknown as Database;
     const repos = createRepositories(db, { kind: "system" });
     await projectRepoContract(repos.projects);
-    await assetAndRenderContract(repos.assets, repos.renders);
+    await assetContract(repos.assets);
 
     const other = createRepositories(db, { kind: "user", userId: "user_2" });
     expect(await other.projects.get("prj_contract")).toBeNull();
     const owner = createRepositories(db, { kind: "user", userId: "user_1" });
     expect((await owner.projects.get("prj_contract"))?.ownerId).toBe("user_1");
     expect(await other.assets.get("ast_1")).toBeNull();
-    expect(await other.renders.get("rnd_1")).toBeNull();
     await repos.apiKeys.insert({
       id: "key_1",
       userId: "user_1",

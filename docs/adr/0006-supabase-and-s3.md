@@ -11,11 +11,11 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ## Context
 
-The operator chose Supabase for the database and for sign-in, and Amazon S3 for originals, proxies, scene files, and renders. Supabase Storage and RDS were considered and dropped.
+The operator chose Supabase for the database and for sign-in, and Amazon S3 for uploaded video. Supabase Storage and RDS were considered and dropped.
 
 ## Decision
 
-Postgres and Auth are Supabase. Objects are S3. The render function and ffmpeg read S3 directly.
+Postgres and Auth are Supabase. Uploaded video is S3. The API and ffmpeg read those objects.
 
 ## Consequences
 

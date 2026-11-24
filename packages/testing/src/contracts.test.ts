@@ -3,25 +3,21 @@
 
 import { describe, it } from "vitest";
 import {
-  assetAndRenderContract,
+  assetContract,
   blobStoreContract,
   identityDirectoryContract,
   projectRepoContract,
   tokenVerifierContract,
 } from "./contracts.js";
 import { createMemoryBlobStore } from "./memory-blob.js";
-import {
-  createMemoryAssetRepo,
-  createMemoryProjectRepo,
-  createMemoryRenderRepo,
-} from "./memory-repos.js";
+import { createMemoryAssetRepo, createMemoryProjectRepo } from "./memory-repos.js";
 import { createFixedDirectory, createFixedUserVerifier } from "./memory-services.js";
 
 describe("port contracts on the in-memory fakes", () => {
   it("covers storage, projects, assets and sign-in", async () => {
     await blobStoreContract(createMemoryBlobStore());
     await projectRepoContract(createMemoryProjectRepo());
-    await assetAndRenderContract(createMemoryAssetRepo(), createMemoryRenderRepo());
+    await assetContract(createMemoryAssetRepo());
     await tokenVerifierContract(
       createFixedUserVerifier({
         token: "fixed",

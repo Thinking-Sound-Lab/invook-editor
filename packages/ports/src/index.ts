@@ -31,10 +31,7 @@ export type {
   PairingRepo,
   ProjectRecord,
   ProjectRepo,
-  RenderRepo,
   RevisionRecord,
-  ShareRecord,
-  ShareRepo,
   UserRecord,
   UserRepo,
 } from "./repositories.js";

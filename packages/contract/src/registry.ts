@@ -14,7 +14,6 @@ const projectSummary = z.object({
   width: z.number().int(),
   height: z.number().int(),
   fps: z.number(),
-  durationFrames: z.number().int(),
 });
 
 const assetView = z.object({
@@ -70,8 +69,6 @@ export const operations = [
       limits: z.object({
         maxUploadBytes: z.number(),
         maxMediaSeconds: z.number(),
-        maxSequenceFrames: z.number(),
-        maxSequenceBytes: z.number(),
       }),
     }),
   }),
@@ -124,23 +121,14 @@ export const operations = [
   operation({
     name: "projects.get",
     tool: "get_project",
-    description: "Read a project.",
+    description: "Read a project's name and picture settings.",
     permission: "projects:read",
     readOnly: true,
     destructive: false,
     rest: { method: "GET", path: "/v1/projects/:projectId" },
     cli: ["project", "get"],
-    input: z.object({
-      projectId: id,
-      detail: z.enum(["summary", "timeline", "full"]).optional(),
-    }),
-    output: z.object({
-      projectId: id,
-      name: z.string(),
-      revision: z.number().int(),
-      detail: z.enum(["summary", "timeline", "full"]),
-      document: z.unknown(),
-    }),
+    input: z.object({ projectId: id }),
+    output: projectSummary,
   }),
   operation({
     name: "assets.createUpload",

@@ -8,7 +8,6 @@ import type {
   GrantRepo,
   PairingRepo,
   ProjectRepo,
-  ShareRepo,
   UserRepo,
 } from "@invook/ports";
 
@@ -18,12 +17,13 @@ export interface Platform {
   readonly grants: GrantRepo;
   readonly apiKeys: ApiKeyRepo;
   readonly pairing: PairingRepo;
-  readonly shares: ShareRepo;
   readonly users: UserRepo;
   readonly blobs: BlobStore;
   now(): string;
   newId(prefix: string): string;
   readonly appOrigin: string;
+  /** Browser origin that serves Home, Cut, and Profile. */
+  readonly webOrigin: string;
   describeUpload(input: {
     readonly assetId: string;
     readonly key: string;

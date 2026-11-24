@@ -86,7 +86,9 @@ describe("API authentication", () => {
       await app.request("/v1/pairing", { method: "POST", body: "{}" })
     ).json()) as {
       code: string;
+      url: string;
     };
+    expect(started.url).toBe(`http://127.0.0.1:5173/profile?code=${started.code}`);
     expect(await (await app.request(`/v1/pairing/${started.code}`)).json()).toMatchObject({
       status: "pending",
     });
@@ -155,7 +157,7 @@ describe("API authentication", () => {
       id: "grant_1",
       userId: "user_supabase",
       clientId: "claude",
-      permissions: ["projects:read", "projects:write", "assets:write", "renders:write"],
+      permissions: ["projects:read", "projects:write", "assets:write"],
       createdAt: platform.now(),
       revokedAt: null,
       lastSeenAt: null,

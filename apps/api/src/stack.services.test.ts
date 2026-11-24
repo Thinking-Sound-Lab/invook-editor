@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSql, createPostgresGateway } from "@invook/db-postgres";
 import { createBlobStore, createS3ObjectClient, ensureBucket } from "@invook/storage-s3";
-import { assetAndRenderContract, blobStoreContract, projectRepoContract } from "@invook/testing";
+import { assetContract, blobStoreContract, projectRepoContract } from "@invook/testing";
 import { describe, expect, it } from "vitest";
 
 const adminUrl = process.env.INVOOK_DATABASE_ADMIN_URL;
@@ -13,12 +14,18 @@ const databaseUrl = process.env.INVOOK_DATABASE_URL;
 const endpoint = process.env.S3_ENDPOINT;
 const enabled = Boolean(adminUrl && databaseUrl && endpoint);
 
-const migration = readFileSync(
-  fileURLToPath(
-    new URL("../../../supabase/migrations/20261123120000_platform.sql", import.meta.url),
-  ),
-  "utf8",
-);
+const migration = readdirSync(
+  fileURLToPath(new URL("../../../supabase/migrations/", import.meta.url)),
+)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) =>
+    readFileSync(
+      join(fileURLToPath(new URL("../../../supabase/migrations/", import.meta.url)), name),
+      "utf8",
+    ),
+  )
+  .join("\n");
 
 describe.skipIf(!enabled)("Postgres and MinIO", () => {
   it("stores projects, assets and uploads", async () => {
@@ -28,7 +35,7 @@ describe.skipIf(!enabled)("Postgres and MinIO", () => {
     await execSql(adminUrl, migration);
     await execSql(
       adminUrl,
-      "ALTER ROLE invook_login WITH LOGIN PASSWORD 'invook'; TRUNCATE profiles, projects, revisions, snapshots, assets, renders, grants, api_keys, pairing_codes, share_links, hook_events RESTART IDENTITY;",
+      "ALTER ROLE invook_login WITH LOGIN PASSWORD 'invook'; TRUNCATE profiles, projects, revisions, snapshots, assets, grants, api_keys, pairing_codes, hook_events RESTART IDENTITY;",
     );
     await execSql(
       databaseUrl,
@@ -40,11 +47,10 @@ describe.skipIf(!enabled)("Postgres and MinIO", () => {
     const gateway = createPostgresGateway(databaseUrl);
     const system = gateway.forActor({ kind: "system" });
     await projectRepoContract(system.projects);
-    await assetAndRenderContract(system.assets, system.renders);
+    await assetContract(system.assets);
     const other = gateway.forActor({ kind: "user", userId: "user_2" });
     expect(await other.projects.get("prj_contract")).toBeNull();
     expect(await other.assets.get("ast_1")).toBeNull();
-    expect(await other.renders.get("rnd_1")).toBeNull();
     await system.apiKeys.insert({
       id: "key_live",
       userId: "user_1",

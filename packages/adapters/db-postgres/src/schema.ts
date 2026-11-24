@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { bigint, boolean, integer, jsonb, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
-import type {
-  AssetRecord,
-  JsonValue,
-  Permission,
-  ProjectDocument,
-  RenderRecord,
-} from "@invook/schema";
+import type { AssetRecord, JsonValue, Permission, ProjectDocument } from "@invook/schema";
 
 export const profiles = pgTable("profiles", {
   id: text("id").primaryKey(),
@@ -75,24 +69,6 @@ export const assets = pgTable("assets", {
   updatedAt: text("updated_at").notNull(),
 });
 
-export const renders = pgTable("renders", {
-  id: text("id").primaryKey(),
-  projectId: text("project_id").notNull(),
-  ownerId: text("owner_id").notNull(),
-  revision: integer("revision").notNull(),
-  status: text("status").$type<RenderRecord["status"]>().notNull(),
-  preset: text("preset").$type<RenderRecord["preset"]>().notNull(),
-  format: text("format").$type<"mp4">().notNull(),
-  progressCompleted: integer("progress_completed").notNull(),
-  progressTotal: integer("progress_total").notNull(),
-  outputKey: text("output_key"),
-  contentType: text("content_type"),
-  engine: text("engine").$type<RenderRecord["engine"]>().notNull(),
-  error: text("error"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
 export const grants = pgTable("grants", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
@@ -121,11 +97,4 @@ export const pairingCodes = pgTable("pairing_codes", {
   expiresAt: text("expires_at").notNull(),
   userId: text("user_id"),
   token: text("token"),
-});
-
-export const shareLinks = pgTable("share_links", {
-  token: text("token").primaryKey(),
-  projectId: text("project_id").notNull(),
-  createdAt: text("created_at").notNull(),
-  revokedAt: text("revoked_at"),
 });

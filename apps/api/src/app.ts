@@ -91,6 +91,7 @@ const statuses: Record<string, number> = {
 
 export function createApp(options: AppOptions = {}): Hono {
   const origin = options.origin ?? process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
+  const webOrigin = options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
   const dev = options.dev ?? process.env.INVOOK_DEV === "1";
   const uploadSecret = acceptUploadSecret(options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET);
   const fallback =
@@ -98,6 +99,7 @@ export function createApp(options: AppOptions = {}): Hono {
       ? (options.platform ??
         createLocalPlatform({
           origin,
+          webOrigin,
           uploadSecret: uploadSecret ?? randomBytes(32).toString("base64url"),
         }))
       : options.platform;
@@ -117,9 +119,7 @@ export function createApp(options: AppOptions = {}): Hono {
   };
   const app = new Hono();
   const allowedOrigins = new Set(
-    [origin, options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173"]
-      .filter((value) => value.length > 0)
-      .flatMap(loopbackTwins),
+    [origin, webOrigin].filter((value) => value.length > 0).flatMap(loopbackTwins),
   );
   app.use(
     "*",

@@ -13,7 +13,6 @@ import {
   createMemoryGrantRepo,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
-  createMemoryShareRepo,
   createMemoryUserRepo,
 } from "@invook/testing";
 import { describe, expect, it } from "vitest";
@@ -72,7 +71,6 @@ function platform(): Platform {
     grants: createMemoryGrantRepo(),
     apiKeys: createMemoryApiKeyRepo(),
     pairing: createMemoryPairingRepo(),
-    shares: createMemoryShareRepo(),
     users: createMemoryUserRepo(),
     blobs: createMemoryBlobStore(),
     now: () => "2026-01-01T00:00:00.000Z",
@@ -81,6 +79,7 @@ function platform(): Platform {
       return `${prefix}_${sequence}`;
     },
     appOrigin: "http://127.0.0.1:8787",
+    webOrigin: "http://127.0.0.1:5173",
     async describeUpload() {
       return { uploadUrl: "http://127.0.0.1:8787/upload", expiresAt: "2026-01-01T01:00:00.000Z" };
     },
@@ -94,7 +93,7 @@ async function storeVideo(local: Platform, ownerId: string, bytes: Uint8Array): 
       userId: ownerId,
       email: null,
       clientId: null,
-      permissions: ["projects:write", "assets:write", "projects:read", "renders:write"],
+      permissions: ["projects:write", "assets:write", "projects:read"],
       tokenKind: "api-key",
     },
     "create_project",

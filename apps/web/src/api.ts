@@ -66,7 +66,7 @@ export async function ensureCutsProject(token: string): Promise<string> {
   const stored = localStorage.getItem("invook-cuts-project");
   if (stored) {
     try {
-      await client.call("get_project", { projectId: stored, detail: "summary" });
+      await client.call("get_project", { projectId: stored });
       return stored;
     } catch {
       localStorage.removeItem("invook-cuts-project");

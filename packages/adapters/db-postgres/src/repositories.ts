@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, desc, eq, ilike, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type {
@@ -13,17 +13,9 @@ import type {
   PairingRepo,
   ProjectRecord,
   ProjectRepo,
-  RenderRepo,
-  ShareRepo,
   UserRepo,
 } from "@invook/ports";
-import {
-  assetRecordSchema,
-  projectDocumentSchema,
-  renderRecordSchema,
-  type AssetRecord,
-  type RenderRecord,
-} from "@invook/schema";
+import { assetRecordSchema, projectDocumentSchema, type AssetRecord } from "@invook/schema";
 import * as tables from "./schema.js";
 import { withActor, type Actor, type Database } from "./session.js";
 
@@ -32,11 +24,9 @@ export type { Actor, Database } from "./session.js";
 export interface Repositories {
   readonly projects: ProjectRepo;
   readonly assets: AssetRepo;
-  readonly renders: RenderRepo;
   readonly grants: GrantRepo;
   readonly apiKeys: ApiKeyRepo;
   readonly pairing: PairingRepo;
-  readonly shares: ShareRepo;
   readonly users: UserRepo;
 }
 
@@ -74,11 +64,9 @@ export function createRepositories(db: Database, actor: Actor): Repositories {
   return {
     projects: bindRepo(db, actor, createProjects),
     assets: bindRepo(db, actor, createAssets),
-    renders: bindRepo(db, actor, createRenders),
     grants: bindRepo(db, actor, createGrants),
     apiKeys: bindRepo(db, actor, createApiKeys),
     pairing: bindRepo(db, actor, createPairing),
-    shares: bindRepo(db, actor, createShares),
     users: bindRepo(db, actor, createUsers),
   };
 }
@@ -263,36 +251,6 @@ function createAssets(db: Database): AssetRepo {
   };
 }
 
-function createRenders(db: Database): RenderRepo {
-  return {
-    async insert(record) {
-      await db.insert(tables.renders).values(renderToRow(record));
-    },
-    async get(id) {
-      const row = await first(db.select().from(tables.renders).where(eq(tables.renders.id, id)));
-      return row ? renderRecordSchema.parse(renderFrom(row)) : null;
-    },
-    async listByProject(projectId) {
-      const rows = await db
-        .select()
-        .from(tables.renders)
-        .where(eq(tables.renders.projectId, projectId));
-      return rows.map((row) => renderRecordSchema.parse(renderFrom(row)));
-    },
-    async update(id, patch) {
-      const current = await first(
-        db.select().from(tables.renders).where(eq(tables.renders.id, id)),
-      );
-      if (!current) {
-        throw new Error(`Render ${id} does not exist`);
-      }
-      const next = renderRecordSchema.parse({ ...renderFrom(current), ...defined(patch) });
-      await db.update(tables.renders).set(renderToRow(next)).where(eq(tables.renders.id, id));
-      return next;
-    },
-  };
-}
-
 function createGrants(db: Database): GrantRepo {
   return {
     async upsert(grant) {
@@ -384,28 +342,6 @@ function createPairing(db: Database): PairingRepo {
   };
 }
 
-function createShares(db: Database): ShareRepo {
-  return {
-    async insert(record) {
-      await db.insert(tables.shareLinks).values(record);
-    },
-    async getActive(token) {
-      const row = await first(
-        db.select().from(tables.shareLinks).where(eq(tables.shareLinks.token, token)),
-      );
-      return row && row.revokedAt === null ? row : null;
-    },
-    async revoke(token, revokedAt) {
-      const rows = await db
-        .update(tables.shareLinks)
-        .set({ revokedAt })
-        .where(and(eq(tables.shareLinks.token, token), isNull(tables.shareLinks.revokedAt)))
-        .returning({ token: tables.shareLinks.token });
-      return rows.length > 0;
-    },
-  };
-}
-
 function createUsers(db: Database): UserRepo {
   return {
     async upsert(user) {
@@ -446,14 +382,6 @@ function assetFrom(row: typeof tables.assets.$inferSelect): AssetRecord {
     attribution: row.attribution,
     error: row.error,
   };
-}
-
-function renderToRow(record: RenderRecord) {
-  return record;
-}
-
-function renderFrom(row: typeof tables.renders.$inferSelect): RenderRecord {
-  return row;
 }
 
 function grantFrom(row: typeof tables.grants.$inferSelect): GrantRecord {

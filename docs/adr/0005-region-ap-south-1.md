@@ -19,4 +19,4 @@ AWS resources are in ap-south-1. CloudFront uses its default domain. A custom do
 
 ## Consequences
 
-Supabase is the hosted Mumbai project. Temporal's namespace is in ap-south-1. Prices and service limits in the design document are for that region.
+Supabase is the hosted Mumbai project. Uploaded video, when it is stored in the cloud, uses that region.

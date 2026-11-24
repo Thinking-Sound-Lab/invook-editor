@@ -74,7 +74,6 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
       grants: repositories.grants,
       apiKeys: repositories.apiKeys,
       pairing: repositories.pairing,
-      shares: repositories.shares,
       users: repositories.users,
       blobs,
       now: () => new Date().toISOString(),
@@ -83,6 +82,7 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
         return `${prefix}_${sequence.toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
       },
       appOrigin: config.origin,
+      webOrigin: config.webOrigin ?? "http://127.0.0.1:5173",
       async describeUpload(input) {
         const uploadUrl = await blobs.presignPut({
           key: input.key,
