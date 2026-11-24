@@ -24,6 +24,7 @@ export type {
 export type {
   FetchRequest,
   FetchResult,
+  IngestArtifact,
   IngestRequest,
   IngestResult,
   MediaFunctions,

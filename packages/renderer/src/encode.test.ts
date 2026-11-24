@@ -42,6 +42,7 @@ describe("silent video encoding", () => {
     const runner: FfmpegRunner = {
       path: "ffmpeg",
       exec: () => Promise.resolve({ code: 0, stdout: "", stderr: "" }),
+      execBinary: () => Promise.resolve({ code: 0, stdout: Buffer.alloc(0), stderr: "" }),
       run: () => ({
         stdin,
         done: new Promise(() => undefined),

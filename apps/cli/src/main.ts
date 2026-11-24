@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { operations } from "@invook/contract";
 import { packageId as contractPackageId } from "@invook/contract";
 import { InvookClient } from "@invook/sdk";
+import { uploadSequence } from "./upload.js";
 import { packageId as sdkPackageId } from "@invook/sdk";
 
 export const composition = {
@@ -19,6 +20,7 @@ export interface RunDeps {
   readonly home?: string;
   readonly env?: Record<string, string | undefined>;
   readonly readFile?: (path: string) => Uint8Array;
+  readonly listFiles?: (path: string) => readonly { name: string; bytes: Uint8Array }[];
 }
 
 const help = `invook — Invook command line
@@ -31,6 +33,8 @@ Usage:
   invook whoami
   invook project create --name "Demo"
   invook upload <projectId> <file>
+  invook upload <path> --sequence --fps 24 --project <id>
+  invook mcp
   invook open <projectId>
 
 Other commands follow the public tool list. Pass fields as --flag value.
@@ -94,6 +98,18 @@ export async function run(
       }
       await client.request("POST", `/v1/pairing/${code}/confirm`, {});
       return { exitCode: 0, stdout: "Confirmed.\n" };
+    }
+    if (argv[0] === "mcp") {
+      const { serveStdio } = await import("./stdio.js");
+      await serveStdio({
+        baseUrl: config.baseUrl,
+        ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+        ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      });
+      return { exitCode: 0, stdout: "" };
+    }
+    if (argv[0] === "upload" && (argv.includes("--sequence") || argv.includes("--project"))) {
+      return uploadSequence(argv, client, deps);
     }
     if (argv[0] === "upload" && argv[2] && !argv[1]?.startsWith("--")) {
       const bytes = (deps.readFile ?? readFileSync)(argv[2]);

@@ -15,6 +15,13 @@ export interface IngestRequest {
   readonly sequence: SequenceHint | null;
 }
 
+export interface IngestArtifact {
+  readonly role: "proxy" | "audio" | "frame";
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface IngestResult {
   readonly kind: AssetKind;
   readonly durationFrames: number | null;
@@ -25,6 +32,7 @@ export interface IngestResult {
   readonly fps: FrameRate | null;
   readonly frameCount: number | null;
   readonly error: string | null;
+  readonly artifacts?: readonly IngestArtifact[];
 }
 
 export interface FetchRequest {

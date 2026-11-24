@@ -98,6 +98,20 @@ describe("invook cli", () => {
     expect(uploaded.stdout).toContain("ast_cli");
     const opened = await run(["open", "prj_cli"], { fetch: fetchImpl, home, env });
     expect(opened.stdout).toContain("share");
+    const sequence = await run(
+      ["upload", "./logo", "--sequence", "--fps", "24", "--project", "prj_cli"],
+      {
+        fetch: fetchImpl,
+        home,
+        env,
+        listFiles: () => [
+          { name: "000001.png", bytes: new Uint8Array([137, 80, 78, 71]) },
+          { name: "000002.png", bytes: new Uint8Array([137, 80, 78, 71]) },
+        ],
+      },
+    );
+    expect(sequence.exitCode).toBe(0);
+    expect(sequence.stdout).toContain("ast_cli");
     expect(
       (await run(["auth", "confirm", "abc123"], { fetch: fetchImpl, home, env })).stdout,
     ).toContain("Confirmed");

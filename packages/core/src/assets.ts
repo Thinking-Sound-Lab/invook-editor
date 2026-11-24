@@ -62,6 +62,7 @@ export async function createUpload(
   const upload = await platform.describeUpload({ assetId, key, contentType: input.contentType });
   const curl = `curl -X PUT -H "Content-Type: ${input.contentType}" --upload-file ${shellQuote(input.filename)} ${shellQuote(upload.uploadUrl)}`;
   const page = new URL(`/upload/${assetId}`, platform.appOrigin);
+  page.searchParams.set("put", upload.uploadUrl);
   return {
     assetId,
     uploadUrl: upload.uploadUrl,

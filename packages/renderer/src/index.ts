@@ -10,6 +10,7 @@ export {
   CHROME_ARGS,
   chromeEnvironment,
   chromeLaunchArgs,
+  chromePreviewArgs,
 } from "./browser/launch.js";
 export type { CaptureKind } from "./browser/launch.js";
 export {
@@ -17,6 +18,7 @@ export {
   type RenderSource,
   compositionHtml,
   prepareComposition,
+  previewHtml,
 } from "./compose.js";
 export { assertEvenFrameSize, silentVideoArguments } from "./ffmpeg/encode.js";
 export { createProcessFfmpegRunner, assertH264Encoder, ffmpegVersion } from "./ffmpeg/runner.js";
@@ -30,6 +32,7 @@ export {
   renderStill,
   renderVideo,
   timeSampleFrames,
+  withPreview,
 } from "./render.js";
 export type {
   DocumentScene,
@@ -40,6 +43,24 @@ export type {
   StillResult,
   VideoResult,
 } from "./render.js";
+export { readImageArchive, readPngInfo, storedName } from "./frames/archive.js";
+export type { ImageArchive, PngInfo } from "./frames/archive.js";
+export { JPEG_QUALITY, OPAQUE_FRAME_TRANSPORT, opaqueFrameTransport } from "./frames/transport.js";
+export type { OpaqueFrameTransport } from "./frames/transport.js";
+export {
+  EXTRACTED_AUDIO_RATE,
+  PROXY_KEYFRAME_SECONDS,
+  PROXY_MAX_HEIGHT,
+  audioExtractArguments,
+  opaqueProxyFilter,
+  proxyGop,
+  proxyPictureHeight,
+  sequenceProxyArguments,
+  stackedAlphaFilter,
+  videoProxyArguments,
+} from "./ffmpeg/proxy.js";
+export { buildIngestArtifacts } from "./ffmpeg/ingest.js";
+export type { IngestArtifact } from "./ffmpeg/ingest.js";
 export { framesInChunk, planRender, DEFAULT_CHUNK_FRAMES } from "./plan.js";
 export type {
   PlanOptions,

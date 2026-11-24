@@ -57,6 +57,8 @@ export {
 } from "./graph.js";
 export { opacityAtFrame } from "./opacity.js";
 export { resolve } from "./resolve.js";
+export { sequenceSourceFrame, sourceFrameIndex, sourceTimeSeconds } from "./sequence.js";
+export type { SourceFrameInput } from "./sequence.js";
 export {
   assertAcceptedFrameRate,
   frameToSeconds,

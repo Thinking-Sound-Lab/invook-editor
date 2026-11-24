@@ -77,7 +77,28 @@ export function resolve(document: ProjectDocument, assetResolver: AssetResolver)
         continue;
       }
       const layer = visualLayer(clip, track.id, index, settings, assetResolver, sceneIds, problems);
-      if (layer) layers.push(layer);
+      if (layer) {
+        layers.push(layer);
+        if (layer.kind === "video" && clip.type === "video") {
+          const asset = assetResolver(clip.assetId);
+          if (asset?.hasAudio) {
+            audio.push({
+              id: clip.id,
+              trackId: track.id,
+              assetId: clip.assetId,
+              url: asset.audioUrl ?? asset.url,
+              start: clip.start,
+              duration: clip.duration,
+              sourceIn: clip.sourceIn,
+              speed: clip.speed,
+              volume: clip.volume,
+              fadeIn: clip.fadeIn,
+              fadeOut: clip.fadeOut,
+              muted: track.muted === true,
+            });
+          }
+        }
+      }
     }
   });
 
@@ -96,6 +117,7 @@ export function resolve(document: ProjectDocument, assetResolver: AssetResolver)
     duration,
     layers,
     audio,
+    subtitles: document.subtitleTracks,
     scenes: document.scenes.map((scene) => ({
       id: scene.id,
       files: scene.files.map((file) => ({ path: file.path, hash: file.hash })),
@@ -304,6 +326,7 @@ function videoLayer(
     assetId: clip.assetId,
     url: asset.url,
     hasAlpha: asset.hasAlpha ?? false,
+    assetFps: asset.fps ?? settings.fps,
   };
 }
 
@@ -353,7 +376,7 @@ function audioSource(
     id: clip.id,
     trackId: track.id,
     assetId: clip.assetId,
-    url: asset.url,
+    url: asset.audioUrl ?? asset.url,
     start: clip.start,
     duration: clip.duration,
     sourceIn: wholeFrame(clip.sourceIn, clip.id, "sourceIn", problems),

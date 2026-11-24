@@ -8,18 +8,26 @@ export type ServedFile = {
   type: string;
 };
 
+export type FrameResolver = (path: string) => Promise<ServedFile | undefined>;
+
 export type Loopback = {
   origin: string;
   port: number;
   files: Map<string, ServedFile>;
   html: string;
+  resolveFrame: FrameResolver | null;
   close: () => Promise<void>;
 };
 
 export async function startLoopback(): Promise<Loopback> {
-  const state: { html: string; files: Map<string, ServedFile> } = {
+  const state: {
+    html: string;
+    files: Map<string, ServedFile>;
+    resolveFrame: FrameResolver | null;
+  } = {
     html: "",
     files: new Map(),
+    resolveFrame: null,
   };
   const server = createServer((request, response) => handle(request, response, state));
   await new Promise<void>((resolve) => {
@@ -38,6 +46,12 @@ export async function startLoopback(): Promise<Loopback> {
     set html(value: string) {
       state.html = value;
     },
+    get resolveFrame() {
+      return state.resolveFrame;
+    },
+    set resolveFrame(value: FrameResolver | null) {
+      state.resolveFrame = value;
+    },
     close: () =>
       new Promise((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
@@ -48,7 +62,7 @@ export async function startLoopback(): Promise<Loopback> {
 function handle(
   request: IncomingMessage,
   response: ServerResponse,
-  state: { html: string; files: Map<string, ServedFile> },
+  state: { html: string; files: Map<string, ServedFile>; resolveFrame: FrameResolver | null },
 ): void {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const path = decodeURIComponent(url.pathname);
@@ -66,6 +80,24 @@ function handle(
     return;
   }
   const file = state.files.get(path);
+  if (!file && state.resolveFrame && path.startsWith("/frames/")) {
+    void state
+      .resolveFrame(path)
+      .then((resolved) => {
+        if (!resolved) {
+          response.writeHead(404);
+          response.end();
+          return;
+        }
+        response.writeHead(200, { "content-type": resolved.type, "cache-control": "no-store" });
+        response.end(resolved.body);
+      })
+      .catch((error: unknown) => {
+        response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+        response.end(error instanceof Error ? error.message : "frame");
+      });
+    return;
+  }
   if (!file) {
     response.writeHead(404);
     response.end();

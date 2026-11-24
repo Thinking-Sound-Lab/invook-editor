@@ -80,6 +80,25 @@ export function chromeEnvironment(source: NodeJS.ProcessEnv = process.env): Node
   return env;
 }
 
+/** Playback keeps the audio device and does not use begin-frame control. */
+export function chromePreviewArgs(): string[] {
+  return [
+    ...CHROME_ARGS.filter((argument) => argument !== "--mute-audio"),
+    "--autoplay-policy=no-user-gesture-required",
+  ];
+}
+
+export async function launchPreviewChrome(executablePath: string): Promise<Browser> {
+  return puppeteer.launch({
+    executablePath,
+    headless: true,
+    protocolTimeout: 30_000,
+    args: chromePreviewArgs(),
+    env: chromeEnvironment(),
+    defaultViewport: null,
+  });
+}
+
 export async function launchChrome(
   executablePath: string,
   kind: CaptureKind = "begin-frame",

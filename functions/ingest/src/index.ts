@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
+import {
+  buildIngestArtifacts,
+  createProcessFfmpegRunner,
+  readImageArchive,
+} from "@invook/renderer";
 import { frameRate, type FrameRate } from "@invook/schema";
 
 export const packageId = "@invook/function-ingest" as const;
@@ -31,7 +36,27 @@ export const handler: FunctionHandler = async (event) => {
   if (!isEvent(event)) {
     throw new Error("ingest event is required");
   }
-  return inspectMedia(event);
+  const report = inspectMedia(event);
+  if (report.error) return report;
+  try {
+    const artifacts = await buildIngestArtifacts(
+      createProcessFfmpegRunner(process.env["INVOOK_FFMPEG"]),
+      {
+        bytes: event.bytes,
+        kind: report.kind,
+        sequenceFps: event.sequence?.fps ?? null,
+        hasAudio: report.hasAudio,
+        hasAlpha: report.hasAlpha,
+        height: report.height,
+      },
+    );
+    return artifacts.length > 0 ? { ...report, artifacts } : report;
+  } catch (error) {
+    return {
+      ...report,
+      error: error instanceof Error ? error.message : "Ingest failed",
+    };
+  }
 };
 
 export function inspectMedia(event: IngestEvent): IngestReport {
@@ -80,30 +105,31 @@ export function inspectMedia(event: IngestEvent): IngestReport {
 }
 
 function inspectSequence(bytes: Uint8Array, fps: number): IngestReport {
-  const names = archiveNames(bytes);
-  const frames = names
-    .map((name) => ({ name, number: frameNumber(name) }))
-    .filter((entry): entry is { name: string; number: number } => entry.number !== null)
-    .sort((left, right) => left.number - right.number);
-  if (frames.length === 0) {
-    return { ...empty("sequence"), error: "The archive has no numbered image frames" };
+  let archive: ReturnType<typeof readImageArchive>;
+  try {
+    archive = readImageArchive(bytes);
+  } catch (error) {
+    return {
+      ...empty("sequence"),
+      error: error instanceof Error ? error.message : "The archive could not be read",
+    };
   }
-  const first = frames[0];
-  const expected = frames.map((_, index) => (first ? first.number + index : index));
-  const numbers = frames.map((frame) => frame.number);
-  if (expected.some((value, index) => value !== numbers[index])) {
-    return { ...empty("sequence"), error: "The image sequence has a gap in its frame numbers" };
+  if (archive.error || archive.frames.length === 0) {
+    return {
+      ...empty("sequence"),
+      error: archive.error ?? "The archive has no numbered image frames",
+    };
   }
   const rate = fps === 24 || fps === 25 || fps === 30 || fps === 60 ? frameRate(fps) : null;
   return {
     kind: "sequence",
-    durationFrames: frames.length,
-    width: null,
-    height: null,
+    durationFrames: archive.frames.length,
+    width: archive.width,
+    height: archive.height,
     hasAudio: false,
-    hasAlpha: frames.some((frame) => frame.name.endsWith(".png")),
+    hasAlpha: archive.hasAlpha,
     fps: rate,
-    frameCount: frames.length,
+    frameCount: archive.frames.length,
     error: rate ? null : "Sequence fps must be 24, 25, 30 or 60",
   };
 }
@@ -197,52 +223,6 @@ function jpegSize(bytes: Uint8Array): { width: number; height: number } | null {
     offset += 2 + length;
   }
   return null;
-}
-
-function archiveNames(bytes: Uint8Array): string[] {
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    return zipNames(bytes);
-  }
-  return tarNames(bytes);
-}
-
-function zipNames(bytes: Uint8Array): string[] {
-  const names: string[] = [];
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let offset = 0;
-  while (offset + 30 < bytes.length && view.getUint32(offset, true) === 0x04034b50) {
-    const nameLength = view.getUint16(offset + 26, true);
-    const extraLength = view.getUint16(offset + 28, true);
-    const compressed = view.getUint32(offset + 18, true);
-    const name = new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + nameLength));
-    names.push(name);
-    offset += 30 + nameLength + extraLength + compressed;
-  }
-  return names;
-}
-
-function tarNames(bytes: Uint8Array): string[] {
-  const names: string[] = [];
-  let offset = 0;
-  while (offset + 512 <= bytes.length) {
-    const header = bytes.subarray(offset, offset + 512);
-    if (header.every((value) => value === 0)) {
-      break;
-    }
-    const name = new TextDecoder().decode(header.subarray(0, 100)).replace(/\0.*$/, "");
-    if (name) {
-      names.push(name);
-    }
-    const sizeText = new TextDecoder().decode(header.subarray(124, 136)).replace(/\0/g, "").trim();
-    const size = Number.parseInt(sizeText || "0", 8);
-    offset += 512 + Math.ceil(size / 512) * 512;
-  }
-  return names;
-}
-
-function frameNumber(name: string): number | null {
-  const match = /([0-9]+)\.(png|jpe?g|webp|gif)$/i.exec(name.split("/").pop() ?? "");
-  return match?.[1] ? Number(match[1]) : null;
 }
 
 function probeWithFfprobe(bytes: Uint8Array): IngestReport | null {
