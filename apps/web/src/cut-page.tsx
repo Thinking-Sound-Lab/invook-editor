@@ -120,7 +120,9 @@ export function CutPage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Cut</h1>
         <p className="mt-2 text-neutral-600">
-          Upload a phone video and say what to keep or drop. There is no timeline on this screen.
+          Upload a phone video and say what to keep or drop. A time range such as cut 0:12 to 0:18
+          works on its own. When a transcript is available, name the words, for example cut the part
+          where I say we will circle back. There is no timeline on this screen.
         </p>
       </div>
       <p id="cut-status" className="text-sm text-neutral-600">

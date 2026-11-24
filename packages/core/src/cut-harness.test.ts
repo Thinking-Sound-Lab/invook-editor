@@ -3,6 +3,18 @@
 
 import { describe, expect, it } from "vitest";
 import { applyCutPlan, planCut, type CutStep, type CutToolResult } from "./cut-harness.js";
+import type { Transcript } from "./cut-words.js";
+
+const circleBack: Transcript = {
+  words: [
+    { text: "Hello,", start: 0.2, end: 0.6 },
+    { text: "we", start: 1, end: 1.2 },
+    { text: "will", start: 1.2, end: 1.45 },
+    { text: "circle", start: 1.45, end: 1.9 },
+    { text: "back.", start: 1.9, end: 2.2 },
+    { text: "tomorrow", start: 2.3, end: 2.8 },
+  ],
+};
 
 describe("cut harness stand-in", () => {
   it("runs trim and export for cut 0:12 to 0:18", async () => {
@@ -41,6 +53,45 @@ describe("cut harness stand-in", () => {
 
   it("refuses an instruction with no times", () => {
     expect(() => planCut("make it shorter")).toThrow(/cut 0:12 to 0:18/);
+  });
+
+  it("keeps a typed range when a transcript is also available", () => {
+    expect(planCut("cut 0:12 to 0:18", circleBack)).toEqual([
+      { tool: "trim", start: 12, end: 18 },
+      { tool: "export_cut" },
+    ]);
+  });
+
+  it("drops the spoken span for cut the part where I say", () => {
+    expect(planCut("cut the part where I say we will circle back", circleBack)).toEqual([
+      { tool: "drop_span", start: 1, end: 2.2 },
+      { tool: "export_cut" },
+    ]);
+    expect(planCut('drop where I say "we will circle back"', circleBack)[0]).toEqual({
+      tool: "drop_span",
+      start: 1,
+      end: 2.2,
+    });
+  });
+
+  it("keeps the spoken span when the instruction says keep", () => {
+    expect(planCut("keep the part where I say we will circle back", circleBack)[0]).toEqual({
+      tool: "trim",
+      start: 1,
+      end: 2.2,
+    });
+  });
+
+  it("asks for a time range when speech is named and no transcript exists", () => {
+    expect(() => planCut("cut the part where I say we will circle back")).toThrow(
+      /No transcript is available/,
+    );
+  });
+
+  it("refuses words that are not in the transcript", () => {
+    expect(() => planCut("cut the part where I say launch the product", circleBack)).toThrow(
+      /not in the transcript/,
+    );
   });
 });
 

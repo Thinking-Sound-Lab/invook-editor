@@ -102,6 +102,9 @@ importers:
       '@invook/render-local':
         specifier: workspace:*
         version: link:../../packages/adapters/render-local
+      '@invook/renderer':
+        specifier: workspace:*
+        version: link:../../packages/renderer
       '@invook/schema':
         specifier: workspace:*
         version: link:../../packages/schema

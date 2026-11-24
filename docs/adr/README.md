@@ -44,3 +44,4 @@ A later change to a port, the project document schema, the scene authoring API, 
 | [0031-ingest-artifacts](0031-ingest-artifacts.md)                                     | Ingest returns the proxy, the soundtrack and the frames                 |
 | [0032-preview-read-and-sandbox](0032-preview-read-and-sandbox.md)                     | Preview read access and the composition sandbox                         |
 | [0033-cut-chat](0033-cut-chat.md)                                                     | Cut a phone video in a chat                                             |
+| [0034-cut-transcript](0034-cut-transcript.md)                                         | Transcribe words before a chat cut                                      |

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import { dropCutSpan, exportCut, mediaPath, trimCut } from "./cut.js";
+import { dropCutSpan, exportCut, mediaPath, readCutVideo, trimCut } from "./cut.js";
+import { mentionsSpeech, speechStep, type Transcript } from "./cut-words.js";
 import { InvookError } from "./errors.js";
 import type { Platform } from "./platform.js";
 
@@ -21,36 +22,71 @@ export type CutHarnessResult = CutToolResult & {
   readonly reply: string;
   readonly mediaPath: string;
   readonly steps: readonly CutStep[];
+  readonly transcript: Transcript | null;
 };
+
+/** Turns video bytes into words with times. The app supplies the binary or the model. */
+export type CutTranscriber = (input: {
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+}) => Promise<Transcript>;
+
+export type CutPlanner = (
+  message: string,
+  transcript: Transcript | null,
+) => Promise<readonly CutStep[]>;
 
 /**
  * Turns a plain instruction into tool calls.
  * "cut 0:12 to 0:18" keeps that span. "drop 0:12 to 0:18" removes it and joins the rest.
+ * When a transcript is present, "cut the part where I say …" removes that spoken span.
  * Export always follows so the result can be played and downloaded.
  */
-export function planCut(message: string): CutStep[] {
+export function planCut(message: string, transcript?: Transcript | null): CutStep[] {
   const clauses = message
     .split(/\b(?:then|and then|and)\b/i)
     .map((clause) => clause.trim())
     .filter((clause) => clause.length > 0);
   const steps: CutStep[] = [];
   for (const clause of clauses) {
-    const times = readTimes(clause);
-    if (times.length < 2) {
+    const timed = stepFromTimes(clause);
+    if (timed) {
+      steps.push(timed);
       continue;
     }
-    const start = times[0] ?? 0;
-    const end = times[1] ?? 0;
-    if (/\b(drop|remove|cut out)\b/i.test(clause)) {
-      steps.push({ tool: "drop_span", start, end });
-    } else if (/\b(trim|keep|cut)\b/i.test(clause)) {
-      steps.push({ tool: "trim", start, end });
+    if (transcript) {
+      const spoken = speechStep(clause, transcript);
+      if (spoken) {
+        steps.push(spoken);
+      }
     }
   }
   if (steps.length === 0) {
+    if (mentionsSpeech(message) && !transcript) {
+      throw new InvookError(
+        "E_VALIDATION",
+        "No transcript is available, so name a time range such as cut 0:12 to 0:18.",
+      );
+    }
     throw new InvookError("E_VALIDATION", "Say which span to cut, for example: cut 0:12 to 0:18");
   }
   return ensureExport(steps);
+}
+
+function stepFromTimes(clause: string): CutStep | null {
+  const times = readTimes(clause);
+  if (times.length < 2) {
+    return null;
+  }
+  const start = times[0] ?? 0;
+  const end = times[1] ?? 0;
+  if (/\b(drop|remove|cut out)\b/i.test(clause)) {
+    return { tool: "drop_span", start, end };
+  }
+  if (/\b(trim|keep|cut)\b/i.test(clause)) {
+    return { tool: "trim", start, end };
+  }
+  return null;
 }
 
 export function ensureExport(steps: readonly CutStep[]): CutStep[] {
@@ -81,6 +117,7 @@ export async function applyCutPlan(
     mediaPath: mediaPath(last.assetId),
     reply: describeCut(planned, last.durationSeconds),
     steps: planned,
+    transcript: null,
   };
 }
 
@@ -90,14 +127,61 @@ export async function runCutHarness(
   input: {
     readonly assetId: string;
     readonly message: string;
-    readonly plan?: (message: string) => Promise<readonly CutStep[]>;
+    readonly plan?: CutPlanner;
+    readonly transcript?: Transcript | null;
+    readonly transcribe?: CutTranscriber | null;
   },
 ): Promise<CutHarnessResult> {
-  const propose = input.plan ?? (async (message: string) => planCut(message));
-  const steps = ensureExport(await propose(input.message));
-  return applyCutPlan(steps, input.assetId, (step, assetId) =>
+  const transcript = await resolveTranscript(platform, principal, input);
+  const propose =
+    input.plan ?? (async (message: string, words: Transcript | null) => planCut(message, words));
+  const steps = ensureExport(await plannedSteps(propose, input.message, transcript));
+  const applied = await applyCutPlan(steps, input.assetId, (step, assetId) =>
     executeCut(platform, principal, step, assetId),
   );
+  return { ...applied, transcript };
+}
+
+async function resolveTranscript(
+  platform: Platform,
+  principal: Principal,
+  input: {
+    readonly assetId: string;
+    readonly transcript?: Transcript | null;
+    readonly transcribe?: CutTranscriber | null;
+  },
+): Promise<Transcript | null> {
+  if (input.transcript !== undefined) {
+    return input.transcript;
+  }
+  const transcribe = input.transcribe;
+  if (!transcribe) {
+    return null;
+  }
+  const source = await readCutVideo(platform, principal, input.assetId);
+  return asCutError(() => transcribe({ bytes: source.bytes, contentType: source.contentType }));
+}
+
+async function plannedSteps(
+  propose: CutPlanner,
+  message: string,
+  transcript: Transcript | null,
+): Promise<readonly CutStep[]> {
+  return asCutError(() => propose(message, transcript));
+}
+
+async function asCutError<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof InvookError) {
+      throw error;
+    }
+    throw new InvookError(
+      "E_VALIDATION",
+      error instanceof Error ? error.message : "The cut could not be planned.",
+    );
+  }
 }
 
 async function executeCut(
