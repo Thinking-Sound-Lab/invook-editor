@@ -16,8 +16,10 @@ import {
   principalFromApiKey,
   runCutHarness,
   startPairing,
-  type CutStep,
+  type CutPlanner,
+  type CutTranscriber,
   type Platform,
+  type Transcript,
 } from "@invook/core";
 import type { Principal, TokenVerifier } from "@invook/ports";
 import { permissions, type Permission } from "@invook/schema";
@@ -46,7 +48,11 @@ export interface AppOptions {
   readonly authorizationServers?: readonly string[];
   readonly heartbeatMs?: number;
   /** When omitted, the cut chat uses the deterministic stand-in. */
-  readonly planCut?: (message: string) => Promise<readonly CutStep[]>;
+  readonly planCut?: CutPlanner;
+  /** When omitted, no transcription binary or model is called. */
+  readonly transcribe?: CutTranscriber;
+  /** A fixture transcript. When set, transcription is not called. */
+  readonly transcript?: Transcript | null;
 }
 
 const rejectedUploadSecret = "local-upload-secret";
@@ -297,6 +303,8 @@ export function createApp(options: AppOptions = {}): Hono {
           assetId,
           message,
           ...(options.planCut ? { plan: options.planCut } : {}),
+          ...(options.transcribe ? { transcribe: options.transcribe } : {}),
+          ...(options.transcript !== undefined ? { transcript: options.transcript } : {}),
         },
       );
       return context.json(result);

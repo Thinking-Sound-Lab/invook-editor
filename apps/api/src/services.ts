@@ -20,6 +20,7 @@ import type { WorkflowEngine } from "@invook/ports";
 import { spawn } from "node:child_process";
 import { createApp, type RequestActor } from "./app.js";
 import { modelPlanFromEnv } from "./cut-model.js";
+import { transcribeFromEnv } from "./cut-transcribe.js";
 
 export interface ServiceConfig {
   readonly databaseUrl: string;
@@ -171,6 +172,7 @@ export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
     (config.supabaseUrl ? `${config.supabaseUrl}/auth/v1/.well-known/jwks.json` : undefined);
   const issuer = config.supabaseUrl ? `${config.supabaseUrl}/auth/v1` : undefined;
   const planCut = modelPlanFromEnv(env);
+  const transcribe = transcribeFromEnv(env);
   const app = createApp({
     openPlatform: runtime.openPlatform,
     dev: config.dev,
@@ -178,6 +180,7 @@ export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
     webOrigin: config.webOrigin ?? "http://127.0.0.1:5173",
     previewOrigin: config.previewOrigin ?? "http://127.0.0.1:5174",
     ...(planCut ? { planCut } : {}),
+    ...(transcribe ? { transcribe } : {}),
     ...(issuer && jwksUrl
       ? {
           tokenVerifier: createRemoteSupabaseVerifier({

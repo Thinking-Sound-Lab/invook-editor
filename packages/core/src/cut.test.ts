@@ -66,6 +66,40 @@ describe("cut tools", () => {
     expect(chat.steps.map((step) => step.tool)).toEqual(["trim", "export_cut"]);
     expect(chat.durationSeconds).toBeLessThan(1.4);
     expect(chat.filename.startsWith("cut-")).toBe(true);
+    expect(chat.transcript).toBeNull();
+  });
+
+  it("cuts the spoken words from a fixture transcript with the same tools", async () => {
+    const local = platform();
+    const key = await issueDevKey(local, { displayName: "Ada" });
+    const principal = await principalFromApiKey(local, key.token);
+    if (!principal) {
+      throw new Error("dev key did not resolve");
+    }
+    const source = await colorClip(4);
+    const assetId = await storeVideo(local, principal.userId, source);
+    let seenBytes = 0;
+    const chat = await runCutHarness(local, principal, {
+      assetId,
+      message: "cut the part where I say we will circle back",
+      transcribe: (input) => {
+        seenBytes = input.bytes.byteLength;
+        return Promise.resolve({
+          words: [
+            { text: "we", start: 1, end: 1.2 },
+            { text: "will", start: 1.2, end: 1.45 },
+            { text: "circle", start: 1.45, end: 1.9 },
+            { text: "back", start: 1.9, end: 2.2 },
+          ],
+        });
+      },
+    });
+    expect(seenBytes).toBe(source.byteLength);
+    expect(chat.steps).toEqual([{ tool: "drop_span", start: 1, end: 2.2 }, { tool: "export_cut" }]);
+    expect(chat.durationSeconds).toBeGreaterThan(2);
+    expect(chat.durationSeconds).toBeLessThan(3.6);
+    expect(chat.transcript?.words).toHaveLength(4);
+    expect(chat.filename.startsWith("cut-")).toBe(true);
   });
 });
 

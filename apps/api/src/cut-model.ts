@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CutStep } from "@invook/core";
+import { planCut, type CutPlanner, type CutStep, type Transcript } from "@invook/core";
 
 const tools = [
   {
@@ -51,14 +51,19 @@ const tools = [
 export function modelPlanFromEnv(
   env: Record<string, string | undefined>,
   fetchImpl: typeof fetch = fetch,
-): ((message: string) => Promise<readonly CutStep[]>) | null {
+): CutPlanner | null {
   const apiKey = env["INVOOK_MODEL_API_KEY"];
   if (!apiKey) {
     return null;
   }
   const baseUrl = env["INVOOK_MODEL_BASE_URL"] ?? "https://api.openai.com/v1";
   const model = env["INVOOK_MODEL"] ?? "gpt-4o-mini";
-  return (message) => planWithModel(message, { apiKey, baseUrl, model, fetch: fetchImpl });
+  return (message, transcript) =>
+    planWithModel(message, { apiKey, baseUrl, model, fetch: fetchImpl, transcript });
+}
+
+function hasTranscript(transcript: Transcript | null | undefined): transcript is Transcript {
+  return Boolean(transcript && transcript.words.length > 0);
 }
 
 export async function planWithModel(
@@ -68,8 +73,12 @@ export async function planWithModel(
     readonly baseUrl: string;
     readonly model: string;
     readonly fetch: typeof fetch;
+    readonly transcript?: Transcript | null;
   },
 ): Promise<readonly CutStep[]> {
+  if (!hasTranscript(options.transcript)) {
+    return planCut(message);
+  }
   const url = new URL(
     "chat/completions",
     options.baseUrl.endsWith("/") ? options.baseUrl : `${options.baseUrl}/`,
@@ -86,9 +95,9 @@ export async function planWithModel(
         {
           role: "system",
           content:
-            "You edit one phone video. Call trim to keep a range, drop_span to remove a range and join the kept parts, then export_cut. Times are seconds. Do not describe a timeline.",
+            "You edit one phone video. Call trim to keep a range, drop_span to remove a range and join the kept parts, then export_cut. Times are seconds. When spoken words are listed, take start and end from those times. Do not describe a timeline.",
         },
-        { role: "user", content: message },
+        { role: "user", content: editPrompt(message, options.transcript) },
       ],
       tools,
       tool_choice: "required",
@@ -106,6 +115,16 @@ export async function planWithModel(
     throw new Error("The model did not call a cut tool.");
   }
   return steps;
+}
+
+function editPrompt(message: string, transcript: Transcript | null | undefined): string {
+  if (!transcript || transcript.words.length === 0) {
+    return message;
+  }
+  const lines = transcript.words.map(
+    (word) => `[${word.start.toFixed(2)}-${word.end.toFixed(2)}] ${word.text}`,
+  );
+  return `${message}\n\nSpoken words:\n${lines.join("\n")}`;
 }
 
 type ModelToolCall = {

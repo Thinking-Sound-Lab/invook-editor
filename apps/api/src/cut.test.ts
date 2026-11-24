@@ -105,6 +105,128 @@ describe("cut chat", () => {
     expect(names).toContain("export_cut");
     expect(names).toContain("create_project");
   });
+
+  it("asks for a time range when no transcript is configured", async () => {
+    const app = createApp({
+      platform: createLocalPlatform({ origin: "http://127.0.0.1:3000", uploadSecret: "secret" }),
+      dev: true,
+      origin: "http://127.0.0.1:3000",
+      uploadSecret: "secret",
+    });
+    const key = (await (
+      await app.request("/v1/dev/keys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: "Ada" }),
+      })
+    ).json()) as { token: string };
+    const chat = await app.request("/v1/cut/chat", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key.token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        assetId: "ast_missing",
+        message: "cut the part where I say we will circle back",
+      }),
+    });
+    expect(chat.status).toBe(400);
+    const body = (await chat.json()) as { error: { message: string } };
+    expect(body.error.message).toContain("No transcript is available");
+    expect(body.error.message).toContain("cut 0:12 to 0:18");
+  });
+
+  it("cuts spoken words from a fixture transcript", async () => {
+    const origin = "http://127.0.0.1:3000";
+    const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
+    let transcribed = 0;
+    const app = createApp({
+      platform,
+      dev: true,
+      origin,
+      uploadSecret: "secret",
+      transcribe: () => {
+        transcribed += 1;
+        return Promise.resolve({
+          words: [
+            { text: "we", start: 1, end: 1.2 },
+            { text: "will", start: 1.2, end: 1.45 },
+            { text: "circle", start: 1.45, end: 1.9 },
+            { text: "back", start: 1.9, end: 2.2 },
+          ],
+        });
+      },
+    });
+    const key = (await (
+      await app.request("/v1/dev/keys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: "Ada" }),
+      })
+    ).json()) as { token: string };
+    const auth = { authorization: `Bearer ${key.token}`, "content-type": "application/json" };
+    const project = (await (
+      await app.request("/v1/projects", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ name: "Cuts" }),
+      })
+    ).json()) as { projectId: string };
+    const source = await colorClip(4);
+    const upload = (await (
+      await app.request(`/v1/projects/${project.projectId}/uploads`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({
+          filename: "phone.mp4",
+          sizeBytes: source.byteLength,
+          contentType: "video/mp4",
+        }),
+      })
+    ).json()) as { assetId: string; uploadUrl: string };
+    const putUrl = new URL(upload.uploadUrl);
+    expect(
+      (
+        await app.request(`${putUrl.pathname}${putUrl.search}`, {
+          method: "PUT",
+          headers: { "content-type": "video/mp4" },
+          body: source,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request(`/v1/assets/${upload.assetId}/complete`, {
+          method: "POST",
+          headers: auth,
+          body: "{}",
+        })
+      ).status,
+    ).toBe(200);
+
+    const chat = await app.request("/v1/cut/chat", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        assetId: upload.assetId,
+        message: "cut the part where I say we will circle back",
+      }),
+    });
+    expect(chat.status).toBe(200);
+    const body = (await chat.json()) as {
+      durationSeconds: number;
+      steps: { tool: string; start?: number; end?: number }[];
+      transcript: { words: { text: string }[] } | null;
+    };
+    expect(transcribed).toBe(1);
+    expect(body.steps).toEqual([{ tool: "drop_span", start: 1, end: 2.2 }, { tool: "export_cut" }]);
+    expect(body.transcript?.words.map((word) => word.text)).toEqual([
+      "we",
+      "will",
+      "circle",
+      "back",
+    ]);
+    expect(body.durationSeconds).toBeGreaterThan(2);
+    expect(body.durationSeconds).toBeLessThan(3.6);
+  });
 });
 
 async function colorClip(duration: number): Promise<Uint8Array> {

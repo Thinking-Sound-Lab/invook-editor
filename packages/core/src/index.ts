@@ -22,9 +22,16 @@ export {
   listAssets,
   ownedAsset,
 } from "./assets.js";
-export { dropCutSpan, exportCut, mediaPath, trimCut } from "./cut.js";
+export { dropCutSpan, exportCut, mediaPath, readCutVideo, trimCut } from "./cut.js";
 export { applyCutPlan, ensureExport, planCut, runCutHarness } from "./cut-harness.js";
-export type { CutHarnessResult, CutStep, CutToolResult } from "./cut-harness.js";
+export type {
+  CutHarnessResult,
+  CutPlanner,
+  CutStep,
+  CutToolResult,
+  CutTranscriber,
+} from "./cut-harness.js";
+export type { Transcript, TranscriptWord } from "./cut-words.js";
 export { compileOperations } from "./compile.js";
 export { openPreview, previewSnapshot, revisionPatch } from "./preview-read.js";
 export type { PreviewAsset, PreviewSnapshot, PreviewViewer } from "./preview-read.js";

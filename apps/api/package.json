@@ -22,6 +22,7 @@
     "@invook/ports": "workspace:*",
     "@invook/realtime-pg-notify": "workspace:*",
     "@invook/render-local": "workspace:*",
+    "@invook/renderer": "workspace:*",
     "@invook/schema": "workspace:*",
     "@invook/storage-s3": "workspace:*",
     "@invook/testing": "workspace:*",
