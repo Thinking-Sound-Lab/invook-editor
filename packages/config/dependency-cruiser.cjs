@@ -3,13 +3,19 @@
 
 const { forbidden } = require("./dependency-rules.cjs");
 
+// Own build output, fixtures and declaration files stay out of the graph.
+// A published package often resolves inside node_modules/.../dist. Matching
+// every "dist" directory drops that edge, so the rules never see it.
+const notInNodeModules = "^(?!.*(?:^|/)node_modules(?:/|$))";
+const ownTreeOnly = `${notInNodeModules}.*(?:^|/)(?:fixtures|dist|coverage|\\.next|out)(?:/|$)|${notInNodeModules}.*\\.d\\.ts$`;
+
 /** @type {import("dependency-cruiser").IConfiguration} */
 module.exports = {
   forbidden,
   options: {
     doNotFollow: { path: "node_modules" },
     exclude: {
-      path: "(^|/)(fixtures|dist|coverage|\\.next|out)(/|$)|\\.d\\.ts$",
+      path: ownTreeOnly,
     },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: {

@@ -177,8 +177,8 @@ const forbidden = [
     name: "not-to-dev-dep",
     severity: "error",
     comment:
-      "Production modules do not import a devDependency. Tests may. A peer that is also installed for local builds is allowed.",
-    from: { pathNot: "\\.test\\.tsx?$" },
+      "Production modules do not import a devDependency. Tests may. A peer that is also installed for local builds is allowed. vite.config.ts exists to import Vite.",
+    from: { pathNot: "\\.test\\.tsx?$|(^|/)vite\\.config\\.ts$" },
     to: {
       dependencyTypes: ["npm-dev"],
       dependencyTypesNot: ["npm-peer"],
