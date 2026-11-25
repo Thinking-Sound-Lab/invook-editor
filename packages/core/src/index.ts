@@ -9,9 +9,19 @@ export const packageId = "@invook/core" as const;
 export const dependsOn = [portsPackageId, schemaPackageId, contractPackageId] as const;
 
 export { completeUpload, createUpload, getAsset, listAssets, ownedAsset } from "./assets.js";
-export { dropCutSpan, exportCut, mediaPath, trimCut } from "./cut.js";
+export { dropCutSpan, exportCut, mediaPath, readCutVideo, trimCut } from "./cut.js";
 export { applyCutPlan, ensureExport, planCut, runCutHarness } from "./cut-harness.js";
-export type { CutHarnessResult, CutStep, CutToolResult } from "./cut-harness.js";
+export type {
+  CutHarnessResult,
+  CutStep,
+  CutToolResult,
+  CutTranscriber,
+  Transcript,
+  TranscriptWord,
+} from "./cut-harness.js";
+export { firstDraftDrops } from "./cut-words.js";
+export { phoneVideoLimitMessage } from "./phone-video.js";
+export { extractSpeechWav } from "./speech-wav.js";
 export { callOperation } from "./dispatch.js";
 export { InvookError } from "./errors.js";
 export type { ErrorCode, LintFinding } from "./errors.js";

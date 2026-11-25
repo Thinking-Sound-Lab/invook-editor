@@ -37,6 +37,7 @@ SPDX-License-Identifier = "Apache-2.0"
 path = [
   ".changeset/cut-chat.md",
   ".changeset/cut-editor-cleanup.md",
+  ".changeset/cut-first-draft.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

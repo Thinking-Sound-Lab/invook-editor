@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import { dropCutSpan, exportCut, mediaPath, trimCut } from "./cut.js";
+import { dropCutSpan, exportCut, mediaPath, readCutVideo, trimCut } from "./cut.js";
+import { firstDraftDrops, type CutTranscriber } from "./cut-words.js";
 import { InvookError } from "./errors.js";
+import { phoneVideoLimitMessage } from "./phone-video.js";
 import type { Platform } from "./platform.js";
+
+export type { CutTranscriber, Transcript, TranscriptWord } from "./cut-words.js";
 
 export type CutStep =
   | { readonly tool: "trim"; readonly start: number; readonly end: number }
@@ -91,12 +95,70 @@ export async function runCutHarness(
     readonly assetId: string;
     readonly message: string;
     readonly plan?: (message: string) => Promise<readonly CutStep[]>;
+    readonly transcribe?: CutTranscriber;
   },
 ): Promise<CutHarnessResult> {
-  const propose = input.plan ?? (async (message: string) => planCut(message));
-  const steps = ensureExport(await propose(input.message));
-  return applyCutPlan(steps, input.assetId, (step, assetId) =>
+  const video = await readCutVideo(platform, principal, input.assetId);
+  const limit = phoneVideoLimitMessage({
+    sizeBytes: video.sizeBytes,
+    durationSeconds: video.durationSeconds,
+  });
+  if (limit) {
+    throw new InvookError("E_VALIDATION", limit);
+  }
+  const blank = input.message.trim().length === 0;
+  const steps = blank
+    ? await draftFromSpeech(video, input.transcribe)
+    : ensureExport(await (input.plan ?? planFromMessage)(input.message));
+  const result = await applyCutPlan(steps, input.assetId, (step, assetId) =>
     executeCut(platform, principal, step, assetId),
+  );
+  if (!blank) {
+    return result;
+  }
+  const removed = result.steps.some((step) => step.tool !== "export_cut");
+  const summary = removed
+    ? "First draft. Dropped silence, filler words, and air gaps."
+    : "First draft. The speech was already tight, so nothing was removed.";
+  return {
+    ...result,
+    reply: `${summary} The cut is ${result.durationSeconds.toFixed(1)} seconds.`,
+  };
+}
+
+async function planFromMessage(message: string): Promise<readonly CutStep[]> {
+  return planCut(message);
+}
+
+async function draftFromSpeech(
+  video: {
+    readonly bytes: Uint8Array;
+    readonly contentType: string;
+    readonly durationSeconds: number;
+  },
+  transcribe: CutTranscriber | undefined,
+): Promise<CutStep[]> {
+  if (!transcribe) {
+    throw new InvookError(
+      "E_VALIDATION",
+      "Transcription is not configured, so an empty send cannot draft the cut.",
+    );
+  }
+  let transcript;
+  try {
+    transcript = await transcribe({ bytes: video.bytes, contentType: video.contentType });
+  } catch (error) {
+    if (error instanceof InvookError) {
+      throw error;
+    }
+    throw new InvookError(
+      "E_VALIDATION",
+      error instanceof Error ? error.message : "Transcription failed.",
+    );
+  }
+  const drops = firstDraftDrops(transcript, video.durationSeconds);
+  return ensureExport(
+    drops.map((drop) => ({ tool: "drop_span" as const, start: drop.start, end: drop.end })),
   );
 }
 

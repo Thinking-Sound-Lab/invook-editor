@@ -21,9 +21,11 @@ export function CutPage() {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [assetId, setAssetId] = useState<string | null>(null);
   const [sourceSeconds, setSourceSeconds] = useState<number | null>(null);
-  const [message, setMessage] = useState("cut 0:00 to 0:01");
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("Upload an mp4 or mov, then ask for a cut.");
+  const [notice, setNotice] = useState(
+    "Upload an mp4 or mov, then send it. An empty instruction drafts the cut.",
+  );
   const videoUrls = useRef<string[]>([]);
 
   useEffect(() => {
@@ -55,14 +57,19 @@ export function CutPage() {
     setNotice(`Uploading ${file.name}…`);
     try {
       const seconds = await measure(file);
+      const limit = phoneVideoLimit(file.size, seconds);
+      if (limit) {
+        setNotice(limit);
+        return;
+      }
       setSourceSeconds(seconds);
       const projectId = await ensureCutsProject(signedIn.token);
       const uploaded = await uploadPhoneVideo(signedIn.token, projectId, file);
       setAssetId(uploaded);
       setNotice(
         seconds
-          ? `${file.name} is ${seconds.toFixed(1)}s. Ask for a cut.`
-          : `${file.name} is ready. Ask for a cut.`,
+          ? `${file.name} is ${seconds.toFixed(1)}s. Send with no instruction for a first draft, or name a time range.`
+          : `${file.name} is ready. Send with no instruction for a first draft, or name a time range.`,
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "The upload failed.");
@@ -78,11 +85,11 @@ export function CutPage() {
       return;
     }
     const text = message.trim();
-    if (!text) {
-      return;
-    }
     setBusy(true);
-    setItems((current) => [...current, { id: newId(), role: "user", text }]);
+    setItems((current) => [
+      ...current,
+      { id: newId(), role: "user", text: text.length > 0 ? text : "First draft" },
+    ]);
     try {
       const reply = await sendCut(signedIn.token, assetId, text);
       const blob = await loadMedia(signedIn.token, reply.mediaPath);
@@ -120,7 +127,9 @@ export function CutPage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Cut</h1>
         <p className="mt-2 text-neutral-600">
-          Upload a phone video and say what to keep or drop. There is no timeline on this screen.
+          Upload a phone video. An empty send drafts a cut that drops silence, filler words, and air
+          gaps. A time range is an extra instruction. There is no timeline on this screen. Files
+          over 1 GB or longer than 15 minutes are refused.
         </p>
       </div>
       <p id="cut-status" className="text-sm text-neutral-600">
@@ -186,11 +195,12 @@ export function CutPage() {
       </ol>
       <form className="flex flex-col gap-3" onSubmit={(event) => void onSubmit(event)}>
         <label className="flex flex-col gap-2 text-sm" htmlFor="cut-message">
-          Ask for a cut
+          Instruction
           <textarea
             id="cut-message"
             className="min-h-20 rounded-md border border-neutral-300 bg-white px-3 py-2"
             value={message}
+            placeholder="Leave this empty for a first draft, or add a time range such as cut 0:12 to 0:18."
             disabled={busy}
             onChange={(event) => setMessage(event.target.value)}
           />
@@ -229,4 +239,22 @@ function measure(file: File): Promise<number | null> {
 
 function newId(): string {
   return Math.random().toString(36).slice(2);
+}
+
+const PHONE_VIDEO_BYTES = 1024 * 1024 * 1024;
+const PHONE_VIDEO_SECONDS = 15 * 60;
+
+function phoneVideoLimit(sizeBytes: number, durationSeconds: number | null): string | null {
+  const overSize = sizeBytes > PHONE_VIDEO_BYTES;
+  const overTime = durationSeconds !== null && durationSeconds > PHONE_VIDEO_SECONDS;
+  if (overSize && overTime) {
+    return "This file is over 1 GB and longer than 15 minutes.";
+  }
+  if (overSize) {
+    return "This file is over 1 GB.";
+  }
+  if (overTime) {
+    return "This video is longer than 15 minutes.";
+  }
+  return null;
 }

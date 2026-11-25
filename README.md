@@ -5,11 +5,11 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Invook
 
-Invook is an open-source browser editor for one phone video. Home lists exported cuts. Cut uploads an mp4 or mov and trims a range, drops a span, or joins the kept parts with CPU ffmpeg. Profile is sign-in. The same cut tools are on the CLI and the MCP server.
+Invook is an open-source browser editor for one phone video. Home lists exported cuts. Cut uploads an mp4 or mov. An empty send drafts a shorter cut from the spoken words: silence, filler words, and air gaps come out. A typed time range still trims or drops a span with CPU ffmpeg. A file over 1 GB or longer than 15 minutes is refused. Profile is sign-in. The same cut tools are on the CLI and the MCP server.
 
 Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
 
-The product is recorded in [ADR 0033](docs/adr/0033-cut-chat.md). The November 2026 planning draft, [docs/design/platform-plan.md](docs/design/platform-plan.md), describes a scene editor that is not in this tree. Later decisions are in [docs/adr/](docs/adr/).
+The product is recorded in [ADR 0033](docs/adr/0033-cut-chat.md) and [ADR 0035](docs/adr/0035-cut-first-draft.md). The November 2026 planning draft, [docs/design/platform-plan.md](docs/design/platform-plan.md), describes a scene editor that is not in this tree. Later decisions are in [docs/adr/](docs/adr/).
 
 ## Licence
 

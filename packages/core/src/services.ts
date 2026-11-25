@@ -4,8 +4,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Principal, ProjectRecord } from "@invook/ports";
 import {
-  MAX_MEDIA_BYTES,
-  MAX_MEDIA_SECONDS,
+  PHONE_VIDEO_BYTES,
+  PHONE_VIDEO_SECONDS,
   createProjectDocument,
   frameRate,
   framesPerSecond,
@@ -72,8 +72,8 @@ export async function whoami(platform: Platform, principal: Principal) {
     },
     client: principal.clientId ? { id: principal.clientId } : null,
     limits: {
-      maxUploadBytes: MAX_MEDIA_BYTES,
-      maxMediaSeconds: MAX_MEDIA_SECONDS,
+      maxUploadBytes: PHONE_VIDEO_BYTES,
+      maxMediaSeconds: PHONE_VIDEO_SECONDS,
     },
   };
 }

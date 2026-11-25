@@ -76,6 +76,25 @@ export function mediaPath(assetId: string): string {
   return `/v1/assets/${encodeURIComponent(assetId)}/media`;
 }
 
+export async function readCutVideo(
+  platform: Platform,
+  principal: Principal,
+  assetId: string,
+): Promise<{
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+  readonly durationSeconds: number;
+  readonly sizeBytes: number;
+}> {
+  const loaded = await loadVideo(platform, principal, assetId);
+  return {
+    bytes: loaded.bytes,
+    contentType: loaded.asset.contentType,
+    durationSeconds: loaded.info.durationSeconds,
+    sizeBytes: loaded.bytes.byteLength,
+  };
+}
+
 async function loadVideo(platform: Platform, principal: Principal, assetId: string) {
   const asset = await ownedAsset(platform, principal, assetId);
   if (asset.kind !== "video") {

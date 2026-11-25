@@ -18,7 +18,7 @@ The web app’s main navigation is Home, Cut, and Profile. Home lists exported c
 
 The chat is a small server-side loop. It reads the message and calls three tools: `trim` (keep a range), `drop_span` (remove a range and join the kept parts), and `export_cut` (copy the result into the library). Those tools are the same registry entries the CLI and the MCP server already expose. They run through `FfmpegRunner` on CPU. They do not draw frames and they do not add a render backend.
 
-When `INVOOK_MODEL_API_KEY` is unset, a deterministic stand-in plans the tools. `cut 0:12 to 0:18` keeps that span and then exports. `drop 0:12 to 0:18` removes it. A transcription model, when configured, supplies word times and the same trim and drop tools use those times. No API key is invented.
+When `INVOOK_MODEL_API_KEY` is unset, a deterministic stand-in plans the tools. `cut 0:12 to 0:18` keeps that span and then exports. `drop 0:12 to 0:18` removes it. An empty message is a first draft. [ADR 0035](0035-cut-first-draft.md) specifies that draft, the transcription path it follows, and the 1 GB and 15 minute limits. No API key is invented.
 
 ## Consequences
 

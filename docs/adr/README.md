@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 These records start from the decisions in section 18.1 of the [design document](../design/platform-plan.md). Status is accepted. The date is 2026-11-23 unless a record says otherwise.
 
-A later change to a port, the project document schema, the public tool contract, a security control, or the governance rules adds the next number. An ADR wins over the design document where they disagree. The current product is [0033](0033-cut-chat.md).
+A later change to a port, the project document schema, the public tool contract, a security control, or the governance rules adds the next number. An ADR wins over the design document where they disagree. The current product is [0033](0033-cut-chat.md) and [0035](0035-cut-first-draft.md).
 
 | ADR                                                                                   | Title                                                                |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -27,3 +27,4 @@ A later change to a port, the project document schema, the public tool contract,
 | [0027-ports-and-local-adapters](0027-ports-and-local-adapters.md)                     | Ports ship with a local adapter and a fake                           |
 | [0028-public-tool-contract](0028-public-tool-contract.md)                             | One registry for MCP, REST and the CLI                               |
 | [0033-cut-chat](0033-cut-chat.md)                                                     | Cut a phone video in a chat                                          |
+| [0035-cut-first-draft](0035-cut-first-draft.md)                                       | Draft a cut from the spoken words                                    |

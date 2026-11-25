@@ -16,7 +16,13 @@ import {
   createMemoryUserRepo,
 } from "@invook/testing";
 import { describe, expect, it } from "vitest";
-import { callOperation, issueDevKey, principalFromApiKey, runCutHarness } from "./index.js";
+import {
+  callOperation,
+  createUpload,
+  issueDevKey,
+  principalFromApiKey,
+  runCutHarness,
+} from "./index.js";
 import type { Platform } from "./platform.js";
 
 describe("cut tools", () => {
@@ -60,6 +66,68 @@ describe("cut tools", () => {
     expect(chat.steps.map((step) => step.tool)).toEqual(["trim", "export_cut"]);
     expect(chat.durationSeconds).toBeLessThan(1.4);
     expect(chat.filename.startsWith("cut-")).toBe(true);
+  });
+
+  it("drafts a shorter cut from word times when the message is empty", async () => {
+    const local = platform();
+    const key = await issueDevKey(local, { displayName: "Ada" });
+    const principal = await principalFromApiKey(local, key.token);
+    if (!principal) {
+      throw new Error("dev key did not resolve");
+    }
+    const source = await colorClip(4);
+    const assetId = await storeVideo(local, principal.userId, source);
+    const chat = await runCutHarness(local, principal, {
+      assetId,
+      message: "",
+      transcribe: async () => ({
+        words: [
+          { text: "um", start: 0.3, end: 0.6 },
+          { text: "hello", start: 0.8, end: 1.2 },
+          { text: "you", start: 2.0, end: 2.3 },
+          { text: "know", start: 2.35, end: 2.6 },
+          { text: "there", start: 3.1, end: 3.5 },
+        ],
+      }),
+    });
+    expect(chat.reply).toContain("First draft. Dropped silence, filler words, and air gaps.");
+    expect(chat.steps.at(-1)?.tool).toBe("export_cut");
+    expect(chat.steps.some((step) => step.tool === "drop_span")).toBe(true);
+    expect(chat.durationSeconds).toBeGreaterThan(0.4);
+    expect(chat.durationSeconds).toBeLessThan(2.2);
+  });
+
+  it("refuses an empty send when transcription is not configured", async () => {
+    const local = platform();
+    const key = await issueDevKey(local, { displayName: "Ada" });
+    const principal = await principalFromApiKey(local, key.token);
+    if (!principal) {
+      throw new Error("dev key did not resolve");
+    }
+    const assetId = await storeVideo(local, principal.userId, await colorClip(1));
+    await expect(runCutHarness(local, principal, { assetId, message: "   " })).rejects.toThrow(
+      /Transcription is not configured/,
+    );
+  });
+
+  it("refuses an upload over 1 GB and names that limit", async () => {
+    const local = platform();
+    const key = await issueDevKey(local, { displayName: "Ada" });
+    const principal = await principalFromApiKey(local, key.token);
+    if (!principal) {
+      throw new Error("dev key did not resolve");
+    }
+    const created = (await callOperation(local, principal, "create_project", {
+      name: "Cuts",
+    })) as { projectId: string };
+    await expect(
+      createUpload(local, principal, {
+        projectId: created.projectId,
+        filename: "big.mp4",
+        sizeBytes: 1024 * 1024 * 1024 + 1,
+        contentType: "video/mp4",
+      }),
+    ).rejects.toThrow(/over 1 GB/);
   });
 });
 

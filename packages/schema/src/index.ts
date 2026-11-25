@@ -27,6 +27,8 @@ export type { ProjectDocument, ProjectSettings } from "./document.js";
 export {
   MAX_MEDIA_BYTES,
   MAX_MEDIA_SECONDS,
+  PHONE_VIDEO_BYTES,
+  PHONE_VIDEO_SECONDS,
   assetRecordSchema,
   permissionSchema,
   permissions,

@@ -4,6 +4,7 @@
 import type { Principal } from "@invook/ports";
 import { MAX_MEDIA_BYTES, type AssetKind, type AssetRecord } from "@invook/schema";
 import { InvookError } from "./errors.js";
+import { phoneVideoLimitMessage } from "./phone-video.js";
 import type { Platform } from "./platform.js";
 import { assetView, ownedProject } from "./services.js";
 
@@ -18,6 +19,10 @@ export async function createUpload(
   },
 ) {
   await ownedProject(platform, principal, input.projectId);
+  const limit = phoneVideoLimitMessage({ sizeBytes: input.sizeBytes });
+  if (limit) {
+    throw new InvookError("E_VALIDATION", limit);
+  }
   if (input.sizeBytes > MAX_MEDIA_BYTES) {
     throw new InvookError(
       "E_VALIDATION",
