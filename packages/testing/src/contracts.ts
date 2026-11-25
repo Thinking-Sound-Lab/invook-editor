@@ -26,6 +26,7 @@ export async function blobStoreContract(store: BlobStore): Promise<void> {
     key: "media/a",
     contentType: "text/plain",
     expiresInSeconds: 60,
+    contentLength: body.byteLength,
   });
   const download = await store.presignGet({ key: "media/a", expiresInSeconds: 60 });
   assert(upload.length > 0 && download.length > 0, "presign returns URLs");

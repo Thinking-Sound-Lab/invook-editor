@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import { MAX_MEDIA_BYTES, type AssetKind, type AssetRecord } from "@invook/schema";
+import { createProcessFfmpegRunner, readMediaInfo } from "@invook/renderer";
+import { type AssetKind, type AssetRecord } from "@invook/schema";
+import { phoneVideoLimitMessage } from "@invook/schema/limits";
 import { InvookError } from "./errors.js";
-import { phoneVideoLimitMessage } from "./phone-video.js";
 import type { Platform } from "./platform.js";
 import { assetView, ownedProject } from "./services.js";
+
+const runner = createProcessFfmpegRunner();
 
 export async function createUpload(
   platform: Platform,
@@ -22,12 +25,6 @@ export async function createUpload(
   const limit = phoneVideoLimitMessage({ sizeBytes: input.sizeBytes });
   if (limit) {
     throw new InvookError("E_VALIDATION", limit);
-  }
-  if (input.sizeBytes > MAX_MEDIA_BYTES) {
-    throw new InvookError(
-      "E_VALIDATION",
-      `The file is larger than the ${MAX_MEDIA_BYTES} byte limit`,
-    );
   }
   const assetId = platform.newId("ast");
   const key = `assets/${input.projectId}/${assetId}/original`;
@@ -59,7 +56,12 @@ export async function createUpload(
     updatedAt: now,
   };
   await platform.assets.insert(record);
-  const upload = await platform.describeUpload({ assetId, key, contentType: input.contentType });
+  const upload = await platform.describeUpload({
+    assetId,
+    key,
+    contentType: input.contentType,
+    sizeBytes: input.sizeBytes,
+  });
   const curl = `curl -X PUT -H "Content-Type: ${input.contentType}" --upload-file ${shellQuote(input.filename)} ${shellQuote(upload.uploadUrl)}`;
   return {
     assetId,
@@ -78,11 +80,59 @@ export async function completeUpload(
   if (asset.status !== "uploading") {
     return { assetId: asset.id, status: asset.status };
   }
-  if (!asset.originalKey || !(await platform.blobs.get(asset.originalKey))) {
+  if (!asset.originalKey) {
     throw new InvookError("E_VALIDATION", "Upload the file before completing it");
+  }
+  const key = asset.originalKey;
+  const listed = await platform.blobs.list(key);
+  const declared = listed.find((item) => item.key === key);
+  if (declared) {
+    const oversized = phoneVideoLimitMessage({ sizeBytes: declared.size });
+    if (oversized) {
+      await refuseUpload(platform, asset, oversized);
+      throw new InvookError("E_VALIDATION", oversized);
+    }
+  }
+  const stored = await platform.blobs.get(key);
+  if (!stored) {
+    throw new InvookError("E_VALIDATION", "Upload the file before completing it");
+  }
+  const sizeLimit = phoneVideoLimitMessage({ sizeBytes: stored.size });
+  if (sizeLimit) {
+    await refuseUpload(platform, asset, sizeLimit);
+    throw new InvookError("E_VALIDATION", sizeLimit);
+  }
+  if (asset.kind === "video") {
+    const info = await readMediaInfo(runner, stored.body).catch(() => null);
+    if (!info) {
+      throw new InvookError("E_VALIDATION", "ffmpeg could not read that video.");
+    }
+    const timed = phoneVideoLimitMessage({
+      sizeBytes: stored.size,
+      durationSeconds: info.durationSeconds,
+    });
+    if (timed) {
+      await refuseUpload(platform, asset, timed);
+      throw new InvookError("E_VALIDATION", timed);
+    }
   }
   await platform.assets.update(asset.id, { status: "ready", updatedAt: platform.now() });
   return { assetId: asset.id, status: "ready" };
+}
+
+async function refuseUpload(
+  platform: Platform,
+  asset: AssetRecord,
+  message: string,
+): Promise<void> {
+  if (asset.originalKey) {
+    await platform.blobs.delete(asset.originalKey);
+  }
+  await platform.assets.update(asset.id, {
+    status: "failed",
+    error: message,
+    updatedAt: platform.now(),
+  });
 }
 
 export async function listAssets(

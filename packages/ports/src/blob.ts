@@ -27,6 +27,8 @@ export interface UploadSigner {
     readonly key: string;
     readonly contentType: string;
     readonly expiresInSeconds: number;
+    /** The signature is valid only for a body of this size. */
+    readonly contentLength: number;
   }): Promise<string>;
   presignGet(input: { readonly key: string; readonly expiresInSeconds: number }): Promise<string>;
   createMultipart(input: {

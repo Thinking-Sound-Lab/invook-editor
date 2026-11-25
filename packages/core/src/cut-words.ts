@@ -19,6 +19,19 @@ export type CutTranscriber = (video: {
   readonly contentType: string;
 }) => Promise<Transcript>;
 
+export type DraftSpan = {
+  readonly start: number;
+  readonly end: number;
+};
+
+export type DraftCut = {
+  readonly spans: readonly DraftSpan[];
+  readonly leadingSilence: boolean;
+  readonly trailingSilence: boolean;
+  readonly fillers: boolean;
+  readonly airGaps: boolean;
+};
+
 const FILLER_WORDS = new Set([
   "um",
   "uh",
@@ -45,8 +58,10 @@ const FILLER_PHRASES: readonly (readonly string[])[] = [
   ["uh", "huh"],
 ];
 
-/** A pause this long before or after "like" marks it as filler. A tight "I like this" stays. */
+/** A pause this long on an existing side of "like" marks it as filler. */
 const LIKE_PAUSE_SECONDS = 0.25;
+/** Words further apart than this are not the filler phrase they spell. */
+const PHRASE_GAP_SECONDS = 0.4;
 /** Keep a little audio around a word so a consonant is not clipped. */
 const WORD_PAD_SECONDS = 0.06;
 /** A gap between kept words longer than this is an air gap and is dropped. */
@@ -65,13 +80,10 @@ type Span = {
 };
 
 /**
- * Spans to remove so the kept audio is the content words, without filler, silence, or air gaps.
- * Later spans come first so each drop_span still addresses the original file.
+ * Spans to keep so one ffmpeg pass can join the content words.
+ * Silence, filler, and air stay outside those spans.
  */
-export function firstDraftDrops(
-  transcript: Transcript,
-  durationSeconds: number,
-): { readonly start: number; readonly end: number }[] {
+export function planFirstDraft(transcript: Transcript, durationSeconds: number): DraftCut {
   if (!(durationSeconds > 0)) {
     throw new InvookError("E_VALIDATION", "The video has no duration to cut.");
   }
@@ -89,47 +101,81 @@ export function firstDraftDrops(
     ),
   );
   const content = contentSpans(pieces, filler, fillerSpans, durationSeconds);
-  if (content.length === 0) {
+  const spans = content
+    .map((span) => ({
+      start: round3(span.start),
+      end: round3(Math.min(span.end, durationSeconds)),
+    }))
+    .filter((span) => span.end > span.start);
+  if (spans.length === 0) {
     throw new InvookError("E_VALIDATION", "The first draft found no speech to keep.");
   }
-  const drops: Span[] = [];
-  let cursor = 0;
-  for (const span of content) {
-    if (span.start - cursor > MIN_DROP_SECONDS) {
-      drops.push({ start: cursor, end: span.start });
-    }
-    cursor = Math.max(cursor, span.end);
+  const first = spans[0]!;
+  const last = spans.at(-1)!;
+  return {
+    spans,
+    leadingSilence: first.start > MIN_DROP_SECONDS,
+    trailingSilence: durationSeconds - last.end > MIN_DROP_SECONDS,
+    fillers: filler.some(Boolean),
+    airGaps: spans.some(
+      (span, index) => index > 0 && span.start - spans[index - 1]!.end > MIN_DROP_SECONDS,
+    ),
+  };
+}
+
+export function draftSummary(draft: DraftCut): string {
+  const { leadingSilence, trailingSilence, fillers, airGaps } = draft;
+  if (!leadingSilence && !trailingSilence && !fillers && !airGaps) {
+    return "First draft. The speech was already tight, so nothing was removed.";
   }
-  if (durationSeconds - cursor > MIN_DROP_SECONDS) {
-    drops.push({ start: cursor, end: durationSeconds });
+  if (trailingSilence && !leadingSilence && !fillers && !airGaps) {
+    return "First draft. Dropped the trailing silence.";
   }
-  return drops
-    .map((drop) => ({
-      start: round3(drop.start),
-      end: round3(Math.min(drop.end, durationSeconds)),
-    }))
-    .filter((drop) => drop.end > drop.start)
-    .sort((left, right) => right.start - left.start);
+  if (leadingSilence && !trailingSilence && !fillers && !airGaps) {
+    return "First draft. Dropped the leading silence.";
+  }
+  const parts: string[] = [];
+  if (leadingSilence || trailingSilence) {
+    parts.push("silence");
+  }
+  if (fillers) {
+    parts.push("filler words");
+  }
+  if (airGaps) {
+    parts.push("air gaps");
+  }
+  return `First draft. Dropped ${joinEnglish(parts)}.`;
 }
 
 function speechPieces(words: readonly TranscriptWord[]): Piece[] {
   return words
     .filter((word) => word.end > word.start && word.text.trim().length > 0)
     .sort((left, right) => left.start - right.start || left.end - right.end)
-    .flatMap((word) =>
-      tokens(word.text).map((token) => ({ token, start: word.start, end: word.end })),
-    );
+    .flatMap((word) => splitWord(word));
+}
+
+function splitWord(word: TranscriptWord): Piece[] {
+  const parts = tokens(word.text);
+  const only = parts[0];
+  if (!only) {
+    return [];
+  }
+  if (parts.length === 1) {
+    return [{ token: only, start: word.start, end: word.end }];
+  }
+  const slice = (word.end - word.start) / parts.length;
+  return parts.map((token, index) => ({
+    token,
+    start: word.start + slice * index,
+    end: index === parts.length - 1 ? word.end : word.start + slice * (index + 1),
+  }));
 }
 
 function fillerMask(pieces: readonly Piece[]): boolean[] {
   const mask = pieces.map((piece) => FILLER_WORDS.has(piece.token));
   for (let index = 0; index < pieces.length; index += 1) {
     for (const phrase of FILLER_PHRASES) {
-      if (index + phrase.length > pieces.length) {
-        continue;
-      }
-      const matches = phrase.every((token, offset) => pieces[index + offset]?.token === token);
-      if (!matches) {
+      if (!phraseFits(pieces, index, phrase)) {
         continue;
       }
       for (let offset = 0; offset < phrase.length; offset += 1) {
@@ -144,13 +190,35 @@ function fillerMask(pieces: readonly Piece[]): boolean[] {
     }
     const earlier = index === 0 ? undefined : pieces[index - 1];
     const later = index === pieces.length - 1 ? undefined : pieces[index + 1];
-    const before = earlier ? piece.start - earlier.end : Number.POSITIVE_INFINITY;
-    const after = later ? later.start - piece.end : Number.POSITIVE_INFINITY;
-    if (before >= LIKE_PAUSE_SECONDS || after >= LIKE_PAUSE_SECONDS) {
+    const gaps = [
+      ...(earlier ? [piece.start - earlier.end] : []),
+      ...(later ? [later.start - piece.end] : []),
+    ];
+    if (gaps.some((gap) => gap >= LIKE_PAUSE_SECONDS)) {
       mask[index] = true;
     }
   }
   return mask;
+}
+
+function phraseFits(pieces: readonly Piece[], index: number, phrase: readonly string[]): boolean {
+  if (index + phrase.length > pieces.length) {
+    return false;
+  }
+  for (let offset = 0; offset < phrase.length; offset += 1) {
+    const piece = pieces[index + offset];
+    if (!piece || piece.token !== phrase[offset]) {
+      return false;
+    }
+    if (offset === 0) {
+      continue;
+    }
+    const previous = pieces[index + offset - 1];
+    if (!previous || piece.start - previous.end > PHRASE_GAP_SECONDS) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function contentSpans(
@@ -166,7 +234,10 @@ function contentSpans(
     if (filler[index]) {
       continue;
     }
-    const piece = pieces[index]!;
+    const piece = pieces[index];
+    if (!piece) {
+      continue;
+    }
     if (previousPiece && previousPiece.start === piece.start && previousPiece.end === piece.end) {
       continue;
     }
@@ -219,9 +290,18 @@ function mergeSpans(spans: readonly Span[]): Span[] {
 function tokens(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9'\s]/g, " ")
-    .split(/\s+/)
+    .split(/[^\p{L}\p{N}']+/u)
     .filter((token) => token.length > 0);
+}
+
+function joinEnglish(parts: readonly string[]): string {
+  if (parts.length <= 1) {
+    return parts[0] ?? "";
+  }
+  if (parts.length === 2) {
+    return `${parts[0]} and ${parts[1]}`;
+  }
+  return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
 }
 
 function round3(value: number): number {

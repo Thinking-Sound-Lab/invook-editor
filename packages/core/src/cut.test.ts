@@ -18,6 +18,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   callOperation,
+  completeUpload,
   createUpload,
   issueDevKey,
   principalFromApiKey,
@@ -91,10 +92,18 @@ describe("cut tools", () => {
       }),
     });
     expect(chat.reply).toContain("First draft. Dropped silence, filler words, and air gaps.");
-    expect(chat.steps.at(-1)?.tool).toBe("export_cut");
-    expect(chat.steps.some((step) => step.tool === "drop_span")).toBe(true);
-    expect(chat.durationSeconds).toBeGreaterThan(0.4);
-    expect(chat.durationSeconds).toBeLessThan(2.2);
+    expect(chat.steps).toEqual([
+      {
+        tool: "keep_spans",
+        spans: [
+          { start: 0.74, end: 1.26 },
+          { start: 3.04, end: 3.56 },
+        ],
+      },
+      { tool: "export_cut" },
+    ]);
+    expect(chat.durationSeconds).toBeGreaterThan(0.8);
+    expect(chat.durationSeconds).toBeLessThan(1.4);
   });
 
   it("refuses an empty send when transcription is not configured", async () => {
@@ -128,6 +137,81 @@ describe("cut tools", () => {
         contentType: "video/mp4",
       }),
     ).rejects.toThrow(/over 1 GB/);
+  });
+
+  it("refuses a probed video longer than 15 minutes", async () => {
+    const local = platform();
+    const key = await issueDevKey(local, { displayName: "Ada" });
+    const principal = await principalFromApiKey(local, key.token);
+    if (!principal) {
+      throw new Error("dev key did not resolve");
+    }
+    const source = await longClip();
+    const assetId = await storeVideo(local, principal.userId, source);
+    await expect(
+      callOperation(local, principal, "trim", { assetId, start: 0, end: 1 }),
+    ).rejects.toThrow(/longer than 15 minutes/);
+    await expect(
+      callOperation(local, principal, "drop_span", { assetId, start: 0, end: 1 }),
+    ).rejects.toThrow(/longer than 15 minutes/);
+    await expect(callOperation(local, principal, "export_cut", { assetId })).rejects.toThrow(
+      /longer than 15 minutes/,
+    );
+
+    const created = (await callOperation(local, principal, "create_project", {
+      name: "Long",
+    })) as { projectId: string };
+    const upload = await createUpload(local, principal, {
+      projectId: created.projectId,
+      filename: "long.mp4",
+      sizeBytes: source.byteLength,
+      contentType: "video/mp4",
+    });
+    const asset = await local.assets.get(upload.assetId);
+    if (!asset?.originalKey) {
+      throw new Error("upload has no key");
+    }
+    await local.blobs.put(asset.originalKey, source, "video/mp4");
+    await expect(completeUpload(local, principal, { assetId: upload.assetId })).rejects.toThrow(
+      /longer than 15 minutes/,
+    );
+    expect((await local.assets.get(upload.assetId))?.status).toBe("failed");
+    expect(await local.blobs.get(asset.originalKey)).toBeNull();
+  });
+
+  it("names the 1 GB limit before reading an oversized object", async () => {
+    const local = platform();
+    const key = await issueDevKey(local, { displayName: "Ada" });
+    const principal = await principalFromApiKey(local, key.token);
+    if (!principal) {
+      throw new Error("dev key did not resolve");
+    }
+    const assetId = await storeVideo(local, principal.userId, await colorClip(1));
+    const asset = await local.assets.get(assetId);
+    const objectKey = asset?.originalKey;
+    if (!objectKey) {
+      throw new Error("video has no key");
+    }
+    let reads = 0;
+    const guarded: Platform = {
+      ...local,
+      blobs: {
+        ...local.blobs,
+        async list(prefix: string) {
+          return [{ key: objectKey, size: 1024 * 1024 * 1024 + 1 }].filter((item) =>
+            item.key.startsWith(prefix),
+          );
+        },
+        async get(storedKey: string) {
+          reads += 1;
+          return local.blobs.get(storedKey);
+        },
+      },
+    };
+    await expect(
+      callOperation(guarded, principal, "trim", { assetId, start: 0, end: 0.2 }),
+    ).rejects.toThrow(/over 1 GB/);
+    expect(reads).toBe(0);
   });
 });
 
@@ -198,6 +282,35 @@ async function storeVideo(local: Platform, ownerId: string, bytes: Uint8Array): 
   };
   await local.assets.insert(record);
   return assetId;
+}
+
+async function longClip(): Promise<Uint8Array> {
+  const runner = createProcessFfmpegRunner();
+  const directory = await mkdtemp(join(tmpdir(), "invook-cut-long-"));
+  try {
+    const output = join(directory, "long.mp4");
+    const result = await runner.exec([
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=16x16:d=901:r=1",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-tune",
+      "stillimage",
+      "-an",
+      output,
+    ]);
+    if (result.code !== 0) {
+      throw new Error(result.stderr.slice(-400));
+    }
+    return new Uint8Array(await readFile(output));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 async function colorClip(duration: number): Promise<Uint8Array> {

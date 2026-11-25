@@ -177,11 +177,21 @@ describe("cut chat", () => {
     const body = (await chat.json()) as {
       reply: string;
       durationSeconds: number;
-      steps: { tool: string }[];
+      steps: { tool: string; spans?: { start: number; end: number }[] }[];
     };
-    expect(body.reply).toContain("First draft");
-    expect(body.steps.some((step) => step.tool === "drop_span")).toBe(true);
-    expect(body.durationSeconds).toBeLessThan(2);
+    expect(body.reply).toContain("First draft. Dropped silence, filler words, and air gaps.");
+    expect(body.steps).toEqual([
+      {
+        tool: "keep_spans",
+        spans: [
+          { start: 0.64, end: 1.16 },
+          { start: 2.14, end: 2.66 },
+        ],
+      },
+      { tool: "export_cut" },
+    ]);
+    expect(body.durationSeconds).toBeGreaterThan(0.7);
+    expect(body.durationSeconds).toBeLessThan(1.5);
 
     const refused = await app.request(`/v1/projects/${project.projectId}/uploads`, {
       method: "POST",

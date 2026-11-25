@@ -11,6 +11,7 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@invook/schema": "workspace:*",
     "@invook/sdk": "workspace:*",
     "@invook/ui": "workspace:*",
     "@tanstack/react-query": "5.108.3",

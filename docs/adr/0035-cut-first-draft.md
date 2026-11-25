@@ -14,13 +14,13 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ## Decision
 
-An empty message is a first draft. The server transcribes the video into word times, then drops silence, filler words, and air gaps, and exports what remains. Filler words are um, uh, and the same class, including you know, i mean, sort of, and kind of. The word like is filler when a pause sets it apart, and it stays when it is part of a tight phrase such as “I like this”. Drops run from the end of the file toward the start so each `drop_span` still addresses the current timeline. `export_cut` follows.
+An empty message is a first draft. The server transcribes the video into word times, then keeps the spoken spans in one ffmpeg pass and exports that file. It does not re-encode once per gap. Filler words are um, uh, and the same class, including you know, i mean, sort of, and kind of, when those words sit close together. The word like is filler when a pause on an existing side sets it apart. A tight “like this” or “I like” keeps like. Words outside that list, including a non-Latin transcript, stay. `export_cut` follows.
 
 A typed time range stays an extra instruction and still uses `trim` or `drop_span`. A message that is not empty and has no times is still refused.
 
 Transcription is configured with `INVOOK_TRANSCRIBE_BIN` or `INVOOK_TRANSCRIBE_API_KEY`. A binary is used before the API. When both are unset, nothing is invented and the network is not called. An empty send then says that transcription is not configured. `INVOOK_MODEL_API_KEY` is not reused as a transcription key. The edit model, when set, still plans a non-empty instruction. It does not replace the empty-send draft.
 
-A phone video over 1 GB or longer than 15 minutes is refused. The message names the limit it hit, and names both when both are crossed. A file of exactly 1 GB or exactly 15 minutes is inside the limit.
+A phone video over 1 GB or longer than 15 minutes is refused on upload and on every cut, including trim, drop, and export. The message names the limit it hit, and names both when both are crossed. A file of exactly 1 GB or exactly 15 minutes is inside the limit. The stored size is known before the bytes are read. An S3 upload URL is signed for the declared content length. When the transcription API is used, a wav over the 25 MB request limit is refused and the reply names that limit. A configured transcription program is not subject to that cap.
 
 Home, Cut, and Profile stay the navigation. The draft is a chat result, not a timeline.
 

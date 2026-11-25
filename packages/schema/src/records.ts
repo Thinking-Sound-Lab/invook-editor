@@ -45,6 +45,4 @@ export type AssetRecord = z.infer<typeof assetRecordSchema>;
 export const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_MEDIA_SECONDS = 60 * 60;
 
-/** A phone video for the cut chat. Stricter than the storage ceiling above. */
-export const PHONE_VIDEO_BYTES = 1024 * 1024 * 1024;
-export const PHONE_VIDEO_SECONDS = 15 * 60;
+export { PHONE_VIDEO_BYTES, PHONE_VIDEO_SECONDS, phoneVideoLimitMessage } from "./limits.js";

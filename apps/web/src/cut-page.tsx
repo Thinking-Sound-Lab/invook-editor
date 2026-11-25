@@ -3,6 +3,7 @@
 
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { PHONE_VIDEO_BYTES, phoneVideoLimitMessage } from "@invook/schema/limits";
 import { Button } from "@invook/ui";
 import { ensureCutsProject, loadMedia, sendCut, uploadPhoneVideo } from "./api";
 import { readSession, subscribeSession, type Session } from "./session";
@@ -52,16 +53,30 @@ export function CutPage() {
   }
   const signedIn = session;
 
+  function refuse(message: string): void {
+    setAssetId(null);
+    setSourceSeconds(null);
+    setNotice(message);
+  }
+
   async function onFile(file: File): Promise<void> {
     setBusy(true);
-    setNotice(`Uploading ${file.name}…`);
     try {
-      const seconds = await measure(file);
-      const limit = phoneVideoLimit(file.size, seconds);
-      if (limit) {
-        setNotice(limit);
+      if (file.size > PHONE_VIDEO_BYTES) {
+        const seconds = await measureWithin(file, 1500);
+        refuse(limitMessage(file.size, seconds));
         return;
       }
+      const seconds = await measure(file);
+      const limit = phoneVideoLimitMessage({
+        sizeBytes: file.size,
+        ...(seconds !== null ? { durationSeconds: seconds } : {}),
+      });
+      if (limit) {
+        refuse(limit);
+        return;
+      }
+      setNotice(`Uploading ${file.name}…`);
       setSourceSeconds(seconds);
       const projectId = await ensureCutsProject(signedIn.token);
       const uploaded = await uploadPhoneVideo(signedIn.token, projectId, file);
@@ -241,20 +256,20 @@ function newId(): string {
   return Math.random().toString(36).slice(2);
 }
 
-const PHONE_VIDEO_BYTES = 1024 * 1024 * 1024;
-const PHONE_VIDEO_SECONDS = 15 * 60;
+function limitMessage(sizeBytes: number, durationSeconds: number | null): string {
+  return (
+    phoneVideoLimitMessage({
+      sizeBytes,
+      ...(durationSeconds !== null ? { durationSeconds } : {}),
+    }) ?? "This file is over 1 GB."
+  );
+}
 
-function phoneVideoLimit(sizeBytes: number, durationSeconds: number | null): string | null {
-  const overSize = sizeBytes > PHONE_VIDEO_BYTES;
-  const overTime = durationSeconds !== null && durationSeconds > PHONE_VIDEO_SECONDS;
-  if (overSize && overTime) {
-    return "This file is over 1 GB and longer than 15 minutes.";
-  }
-  if (overSize) {
-    return "This file is over 1 GB.";
-  }
-  if (overTime) {
-    return "This video is longer than 15 minutes.";
-  }
-  return null;
+function measureWithin(file: File, timeoutMs: number): Promise<number | null> {
+  return Promise.race([
+    measure(file),
+    new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), timeoutMs);
+    }),
+  ]);
 }

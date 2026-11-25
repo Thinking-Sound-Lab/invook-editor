@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import { dropCutSpan, exportCut, mediaPath, readCutVideo, trimCut } from "./cut.js";
-import { firstDraftDrops, type CutTranscriber } from "./cut-words.js";
+import { dropCutSpan, exportCut, keepCutSpans, mediaPath, readCutVideo, trimCut } from "./cut.js";
+import { draftSummary, planFirstDraft, type CutTranscriber, type DraftCut } from "./cut-words.js";
 import { InvookError } from "./errors.js";
-import { phoneVideoLimitMessage } from "./phone-video.js";
 import type { Platform } from "./platform.js";
 
 export type { CutTranscriber, Transcript, TranscriptWord } from "./cut-words.js";
@@ -13,6 +12,10 @@ export type { CutTranscriber, Transcript, TranscriptWord } from "./cut-words.js"
 export type CutStep =
   | { readonly tool: "trim"; readonly start: number; readonly end: number }
   | { readonly tool: "drop_span"; readonly start: number; readonly end: number }
+  | {
+      readonly tool: "keep_spans";
+      readonly spans: readonly { readonly start: number; readonly end: number }[];
+    }
   | { readonly tool: "export_cut" };
 
 export type CutToolResult = {
@@ -99,30 +102,20 @@ export async function runCutHarness(
   },
 ): Promise<CutHarnessResult> {
   const video = await readCutVideo(platform, principal, input.assetId);
-  const limit = phoneVideoLimitMessage({
-    sizeBytes: video.sizeBytes,
-    durationSeconds: video.durationSeconds,
-  });
-  if (limit) {
-    throw new InvookError("E_VALIDATION", limit);
-  }
   const blank = input.message.trim().length === 0;
-  const steps = blank
-    ? await draftFromSpeech(video, input.transcribe)
+  const draft = blank ? await draftFromSpeech(video, input.transcribe) : null;
+  const steps = draft
+    ? stepsForDraft(draft)
     : ensureExport(await (input.plan ?? planFromMessage)(input.message));
   const result = await applyCutPlan(steps, input.assetId, (step, assetId) =>
     executeCut(platform, principal, step, assetId),
   );
-  if (!blank) {
+  if (!draft) {
     return result;
   }
-  const removed = result.steps.some((step) => step.tool !== "export_cut");
-  const summary = removed
-    ? "First draft. Dropped silence, filler words, and air gaps."
-    : "First draft. The speech was already tight, so nothing was removed.";
   return {
     ...result,
-    reply: `${summary} The cut is ${result.durationSeconds.toFixed(1)} seconds.`,
+    reply: `${draftSummary(draft)} The cut is ${result.durationSeconds.toFixed(1)} seconds.`,
   };
 }
 
@@ -137,7 +130,7 @@ async function draftFromSpeech(
     readonly durationSeconds: number;
   },
   transcribe: CutTranscriber | undefined,
-): Promise<CutStep[]> {
+): Promise<DraftCut> {
   if (!transcribe) {
     throw new InvookError(
       "E_VALIDATION",
@@ -156,10 +149,15 @@ async function draftFromSpeech(
       error instanceof Error ? error.message : "Transcription failed.",
     );
   }
-  const drops = firstDraftDrops(transcript, video.durationSeconds);
-  return ensureExport(
-    drops.map((drop) => ({ tool: "drop_span" as const, start: drop.start, end: drop.end })),
-  );
+  return planFirstDraft(transcript, video.durationSeconds);
+}
+
+function stepsForDraft(draft: DraftCut): CutStep[] {
+  const removing = draft.leadingSilence || draft.trailingSilence || draft.fillers || draft.airGaps;
+  if (!removing) {
+    return [{ tool: "export_cut" }];
+  }
+  return ensureExport([{ tool: "keep_spans", spans: draft.spans }]);
 }
 
 async function executeCut(
@@ -173,6 +171,9 @@ async function executeCut(
   }
   if (step.tool === "drop_span") {
     return dropCutSpan(platform, principal, { assetId, start: step.start, end: step.end });
+  }
+  if (step.tool === "keep_spans") {
+    return keepCutSpans(platform, principal, { assetId, spans: step.spans });
   }
   const exported = await exportCut(platform, principal, { assetId });
   return {
@@ -189,6 +190,9 @@ function describeCut(steps: readonly CutStep[], durationSeconds: number): string
     }
     if (step.tool === "drop_span") {
       return [`Removed ${clock(step.start)} to ${clock(step.end)} and joined the kept parts.`];
+    }
+    if (step.tool === "keep_spans") {
+      return ["Kept the spoken spans."];
     }
     return [];
   });

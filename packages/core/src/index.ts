@@ -19,7 +19,7 @@ export type {
   Transcript,
   TranscriptWord,
 } from "./cut-harness.js";
-export { firstDraftDrops } from "./cut-words.js";
+export { draftSummary, planFirstDraft } from "./cut-words.js";
 export { phoneVideoLimitMessage } from "./phone-video.js";
 export { extractSpeechWav } from "./speech-wav.js";
 export { callOperation } from "./dispatch.js";

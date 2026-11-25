@@ -89,6 +89,7 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
           key: input.key,
           contentType: input.contentType,
           expiresInSeconds: 3600,
+          contentLength: input.sizeBytes,
         });
         return {
           uploadUrl,

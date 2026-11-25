@@ -28,5 +28,6 @@ export interface Platform {
     readonly assetId: string;
     readonly key: string;
     readonly contentType: string;
+    readonly sizeBytes: number;
   }): Promise<{ readonly uploadUrl: string; readonly expiresAt: string }>;
 }

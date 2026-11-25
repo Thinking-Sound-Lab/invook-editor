@@ -12,6 +12,11 @@ import {
   type TranscriptWord,
 } from "@invook/core";
 
+/** OpenAI whisper-1 rejects a request larger than 25 MB. The wav is checked before the POST. */
+export const WHISPER_REQUEST_BYTES = 25 * 1024 * 1024;
+const TRANSCRIBE_TIMEOUT_MS = 10 * 60 * 1000;
+const TRANSCRIBE_MAX_STDOUT = 8 * 1024 * 1024;
+
 export type TranscribeSpawn = (
   binary: string,
   args: readonly string[],
@@ -29,6 +34,8 @@ export function transcribeFromEnv(
     readonly fetch?: typeof fetch;
     readonly spawn?: TranscribeSpawn;
     readonly extractWav?: (bytes: Uint8Array) => Promise<Uint8Array>;
+    readonly timeoutMs?: number;
+    readonly maxStdoutBytes?: number;
   } = {},
 ): CutTranscriber | null {
   const binary = env["INVOOK_TRANSCRIBE_BIN"]?.trim();
@@ -37,8 +44,13 @@ export function transcribeFromEnv(
     return null;
   }
   const fetchImpl = deps.fetch ?? fetch;
-  const spawnImpl = deps.spawn ?? spawnTranscriber;
-  const extract = deps.extractWav ?? extractSpeechWav;
+  const timeoutMs = deps.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
+  const maxStdoutBytes = deps.maxStdoutBytes ?? TRANSCRIBE_MAX_STDOUT;
+  const spawnImpl =
+    deps.spawn ??
+    ((binary: string, args: readonly string[]) =>
+      spawnTranscriber(binary, args, { timeoutMs, maxStdoutBytes }));
+  const extract = deps.extractWav ?? ((bytes: Uint8Array) => extractSpeechWav(bytes, timeoutMs));
   const baseUrl = env["INVOOK_TRANSCRIBE_BASE_URL"] ?? "https://api.openai.com/v1";
   const model = env["INVOOK_TRANSCRIBE_MODEL"] ?? "whisper-1";
   const args = env["INVOOK_TRANSCRIBE_ARGS"];
@@ -56,6 +68,7 @@ export function transcribeFromEnv(
       baseUrl,
       model,
       fetch: fetchImpl,
+      timeoutMs,
     });
   };
 }
@@ -67,8 +80,12 @@ export async function transcribeWithModel(
     readonly baseUrl: string;
     readonly model: string;
     readonly fetch: typeof fetch;
+    readonly timeoutMs?: number;
   },
 ): Promise<Transcript> {
+  if (wav.byteLength > WHISPER_REQUEST_BYTES) {
+    throw new Error("This audio is over the 25 MB transcription limit.");
+  }
   const url = new URL(
     "audio/transcriptions",
     options.baseUrl.endsWith("/") ? options.baseUrl : `${options.baseUrl}/`,
@@ -78,11 +95,20 @@ export async function transcribeWithModel(
   form.set("model", options.model);
   form.set("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
-  const response = await options.fetch(url, {
-    method: "POST",
-    headers: { authorization: `Bearer ${options.apiKey}` },
-    body: form,
-  });
+  let response: Response;
+  try {
+    response = await options.fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${options.apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(options.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (isTimeout(error)) {
+      throw new Error("The transcription model took too long.");
+    }
+    throw error;
+  }
   if (!response.ok) {
     throw new Error("The transcription model did not answer.");
   }
@@ -201,15 +227,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function spawnTranscriber(
   binary: string,
   args: readonly string[],
+  limits: { readonly timeoutMs: number; readonly maxStdoutBytes: number },
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"] });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    let received = 0;
+    let timedOut = false;
+    let overflow = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, limits.timeoutMs);
+    child.stdout.on("data", (chunk: Buffer) => {
+      received += chunk.byteLength;
+      if (received > limits.maxStdoutBytes) {
+        overflow = true;
+        clearTimeout(timer);
+        child.kill();
+        return;
+      }
+      stdout.push(chunk);
+    });
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", reject);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on("close", (code) => {
+      clearTimeout(timer);
+      if (overflow) {
+        reject(new Error("The transcription program returned too much output."));
+        return;
+      }
+      if (timedOut) {
+        reject(new Error("The transcription program took too long."));
+        return;
+      }
       resolve({
         code: code ?? 1,
         stdout: Buffer.concat(stdout).toString("utf8"),
@@ -217,4 +272,8 @@ function spawnTranscriber(
       });
     });
   });
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 }

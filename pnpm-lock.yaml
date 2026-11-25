@@ -170,6 +170,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@invook/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@invook/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

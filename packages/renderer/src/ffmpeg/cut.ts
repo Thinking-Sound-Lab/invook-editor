@@ -104,6 +104,56 @@ export async function dropSpanMedia(
   });
 }
 
+/**
+ * Keep the spoken spans in one encode. One span is a trim. Several spans are one concat graph.
+ */
+export async function keepSpansMedia(
+  runner: FfmpegRunner,
+  input: {
+    readonly bytes: Uint8Array;
+    readonly spans: readonly { readonly start: number; readonly end: number }[];
+  },
+): Promise<CutMedia> {
+  const spans = [...input.spans].sort((left, right) => left.start - right.start);
+  const first = spans[0];
+  if (!first) {
+    throw new Error("There is no speech to keep.");
+  }
+  if (spans.length === 1) {
+    return trimMedia(runner, { bytes: input.bytes, start: first.start, end: first.end });
+  }
+  return withSource(input.bytes, async (source, directory) => {
+    const info = await probeFile(runner, source);
+    const output = join(directory, "kept.mp4");
+    const result = await runner.exec([
+      "-y",
+      "-hide_banner",
+      "-i",
+      source,
+      "-filter_complex",
+      keepFilter(spans, info.hasAudio),
+      "-map",
+      "[v]",
+      ...(info.hasAudio ? ["-map", "[a]", "-c:a", "aac", "-b:a", "128k"] : ["-an"]),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "23",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      output,
+    ]);
+    if (result.code !== 0) {
+      throw new Error(stderrTail(result.stderr));
+    }
+    return finish(runner, output);
+  });
+}
+
 const FRAME_GAP = 0.05;
 
 async function withSource<T>(
@@ -170,6 +220,27 @@ function encodeMaps(hasAudio: boolean): string[] {
     "yuv420p",
     ...(hasAudio ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k"] : ["-an"]),
   ];
+}
+
+function keepFilter(
+  spans: readonly { readonly start: number; readonly end: number }[],
+  hasAudio: boolean,
+): string {
+  const picture = "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p";
+  const video = spans.map(
+    (span, index) =>
+      `[0:v]trim=start=${seconds(span.start)}:end=${seconds(span.end)},setpts=PTS-STARTPTS,${picture}[v${index}]`,
+  );
+  if (!hasAudio) {
+    const inputs = spans.map((_, index) => `[v${index}]`).join("");
+    return `${video.join(";")};${inputs}concat=n=${spans.length}:v=1:a=0[v]`;
+  }
+  const audio = spans.map(
+    (span, index) =>
+      `[0:a]atrim=start=${seconds(span.start)}:end=${seconds(span.end)},asetpts=PTS-STARTPTS[a${index}]`,
+  );
+  const inputs = spans.map((_, index) => `[v${index}][a${index}]`).join("");
+  return `${video.join(";")};${audio.join(";")};${inputs}concat=n=${spans.length}:v=1:a=1[v][a]`;
 }
 
 function joinFilter(start: number, end: number, hasAudio: boolean): string {
