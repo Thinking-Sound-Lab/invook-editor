@@ -17,6 +17,7 @@ import {
   runCutHarness,
   startPairing,
   type CutStep,
+  type CutTranscriber,
   type Platform,
 } from "@invook/core";
 import type { Principal, TokenVerifier } from "@invook/ports";
@@ -24,7 +25,6 @@ import { permissions, type Permission } from "@invook/schema";
 import { composition } from "./composition.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
 import { handleMcp } from "./mcp.js";
-import { mountPreviewRoutes } from "./preview.js";
 
 export type RequestActor =
   { readonly kind: "system" } | { readonly kind: "user"; readonly userId: string };
@@ -41,12 +41,12 @@ export interface AppOptions {
   readonly dev?: boolean;
   readonly origin?: string;
   readonly webOrigin?: string;
-  readonly previewOrigin?: string;
   readonly uploadSecret?: string;
   readonly authorizationServers?: readonly string[];
-  readonly heartbeatMs?: number;
   /** When omitted, the cut chat uses the deterministic stand-in. */
   readonly planCut?: (message: string) => Promise<readonly CutStep[]>;
+  /** Word times for an empty send. When omitted, an empty send says transcription is not configured. */
+  readonly transcribe?: CutTranscriber;
 }
 
 const rejectedUploadSecret = "local-upload-secret";
@@ -94,6 +94,7 @@ const statuses: Record<string, number> = {
 
 export function createApp(options: AppOptions = {}): Hono {
   const origin = options.origin ?? process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
+  const webOrigin = options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
   const dev = options.dev ?? process.env.INVOOK_DEV === "1";
   const uploadSecret = acceptUploadSecret(options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET);
   const fallback =
@@ -101,8 +102,8 @@ export function createApp(options: AppOptions = {}): Hono {
       ? (options.platform ??
         createLocalPlatform({
           origin,
+          webOrigin,
           uploadSecret: uploadSecret ?? randomBytes(32).toString("base64url"),
-          ...(options.webOrigin ? { webOrigin: options.webOrigin } : {}),
         }))
       : options.platform;
   const use = (actor: RequestActor): Platform => {
@@ -121,13 +122,7 @@ export function createApp(options: AppOptions = {}): Hono {
   };
   const app = new Hono();
   const allowedOrigins = new Set(
-    [
-      origin,
-      options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173",
-      options.previewOrigin ?? process.env.INVOOK_PREVIEW_ORIGIN ?? "http://127.0.0.1:5174",
-    ]
-      .filter((value) => value.length > 0)
-      .flatMap(loopbackTwins),
+    [origin, webOrigin].filter((value) => value.length > 0).flatMap(loopbackTwins),
   );
   app.use(
     "*",
@@ -242,11 +237,6 @@ export function createApp(options: AppOptions = {}): Hono {
     });
   }
 
-  mountPreviewRoutes(app, {
-    use,
-    ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
-  });
-
   app.get("/v1/assets/:assetId/media", async (context) => {
     const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
     if (!principal) {
@@ -297,6 +287,7 @@ export function createApp(options: AppOptions = {}): Hono {
           assetId,
           message,
           ...(options.planCut ? { plan: options.planCut } : {}),
+          ...(options.transcribe ? { transcribe: options.transcribe } : {}),
         },
       );
       return context.json(result);

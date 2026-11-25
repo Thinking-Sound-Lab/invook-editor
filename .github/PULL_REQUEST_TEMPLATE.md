@@ -7,11 +7,6 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ## How it was tested
 
-## Rendered output
-
-- [ ] This change leaves rendered pixels and audio as they are
-- [ ] This change alters rendered output, and the difference is described above
-
 ## Changeset
 
 - [ ] A changeset is included (`pnpm changeset`)

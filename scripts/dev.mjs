@@ -20,8 +20,6 @@ const env = withDevUploadSecret({
   AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID ?? "invook",
   AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY ?? "invooksecret",
   AWS_REGION: process.env.AWS_REGION ?? "us-east-1",
-  TEMPORAL_ADDRESS: process.env.TEMPORAL_ADDRESS ?? "127.0.0.1:7233",
-  TEMPORAL_NAMESPACE: process.env.TEMPORAL_NAMESPACE ?? "default",
 });
 
 const binaries = {
@@ -30,8 +28,6 @@ const binaries = {
   supabase: await which("supabase"),
   minio: process.env.MINIO_BIN ?? (await which("minio")),
   minioData: process.env.MINIO_DATA ?? ".minio-data",
-  temporal: await which("temporal"),
-  temporalDb: process.env.TEMPORAL_DB ?? ".temporal.db",
 };
 if (binaries.docker) {
   binaries.dockerRunning = await commandOk(binaries.docker, ["info"]);
@@ -42,7 +38,6 @@ if (binaries.docker) {
 const ports = {
   postgres: (await portOpen(5432)) || (await portOpen(54322)),
   minio: await portOpen(9000),
-  temporal: await portOpen(7233),
 };
 const plan = planLocalStack({ ports, binaries });
 if (plan.missing.length > 0) {
@@ -68,16 +63,20 @@ if (plan.steps.some((step) => step.name === "supabase")) {
 if (plan.steps.some((step) => step.name === "minio")) {
   await waitFor(() => portOpen(9000), "MinIO");
 }
-if (plan.steps.some((step) => step.name === "temporal")) {
-  await waitFor(() => portOpen(7233), "temporal server start-dev");
-}
 
 const migrate = spawn(process.execPath, ["scripts/db-migrate.mjs"], { stdio: "inherit", env });
 await exitOf(migrate);
 
 const api = spawn("pnpm", ["--filter", "@invook/api", "start"], { stdio: "inherit", env });
-const worker = spawn("pnpm", ["--filter", "@invook/worker", "start"], { stdio: "inherit", env });
-for (const child of [...children, api, worker]) {
+const web = spawn(
+  "pnpm",
+  ["--filter", "@invook/web", "dev", "--host", "127.0.0.1", "--port", "5173"],
+  {
+    stdio: "inherit",
+    env,
+  },
+);
+for (const child of [...children, api, web]) {
   child.on("exit", (code) => {
     if (code) {
       process.exitCode = code;

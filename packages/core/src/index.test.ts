@@ -9,11 +9,6 @@ describe("@invook/core", () => {
     expect(packageId).toBe("@invook/core");
   });
   it("declares its dependency direction", () => {
-    expect([...dependsOn]).toEqual([
-      "@invook/ports",
-      "@invook/schema",
-      "@invook/ops",
-      "@invook/contract",
-    ]);
+    expect([...dependsOn]).toEqual(["@invook/ports", "@invook/schema", "@invook/contract"]);
   });
 });

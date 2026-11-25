@@ -4,12 +4,10 @@
 /**
  * Interim dependency licence gate from the design document, section 15.8.
  * Lists every licence in the lockfile and fails when one is outside the
- * allowlist. It does not call GitHub. A scene-library manifest is checked
- * the same way once packages/scene-kit/libraries.json exists.
+ * allowlist. It does not call GitHub.
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,21 +98,6 @@ function readLockfileLicences() {
   return rows;
 }
 
-function readSceneLibraries() {
-  const path = resolve(root, "packages/scene-kit/libraries.json");
-  if (!existsSync(path)) return [];
-  const manifest = JSON.parse(readFileSync(path, "utf8"));
-  const libraries = manifest.libraries ?? manifest;
-  if (!Array.isArray(libraries)) {
-    throw new Error("packages/scene-kit/libraries.json must contain a libraries array.");
-  }
-  return libraries.map((library) => ({
-    name: library.name,
-    version: library.version ?? "",
-    expression: library.licence || library.license || "",
-  }));
-}
-
 function violations(rows) {
   return rows.filter((row) => !licenceAllowed(row.expression));
 }
@@ -133,15 +116,7 @@ function report(label, rows) {
 }
 
 function main() {
-  const lockfile = report("Lockfile", readLockfileLicences());
-  const manifest = resolve(root, "packages/scene-kit/libraries.json");
-  if (!existsSync(manifest)) {
-    console.log("Scene libraries: no manifest yet.");
-    if (lockfile) process.exit(1);
-    return;
-  }
-  const libraries = report("Scene libraries", readSceneLibraries());
-  if (lockfile || libraries) process.exit(1);
+  if (report("Lockfile", readLockfileLicences())) process.exit(1);
 }
 
 const invokedDirectly =

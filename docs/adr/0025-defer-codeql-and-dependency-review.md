@@ -19,7 +19,7 @@ The design document lists CodeQL and GitHub dependency review as day-one checks.
 
 Scorecard still runs on pushes to `main` and on its weekly schedule. It does not upload `results.sarif`. That step used `github/codeql-action/upload-sarif`, and code scanning rejects the upload with the same "Code Security must be enabled" error that removed CodeQL. Leaving the upload in place would turn `main` red after merge. The job does not request `security-events: write` until the upload returns.
 
-Until dependency review returns, `pnpm licences` (`scripts/check-dependency-licences.mjs`) is the pull-request gate for dependency licences. It reads `pnpm licenses list --json` and fails when a licence is outside the allowlist in section 15.8, including BlueOak-1.0.0. `CI / verify` runs it. It does not detect known vulnerabilities, and it needs no GitHub setting. When `packages/scene-kit/libraries.json` exists, the same allowlist is applied to each library's `licence` field.
+Until dependency review returns, `pnpm licences` (`scripts/check-dependency-licences.mjs`) is the pull-request gate for dependency licences. It reads `pnpm licenses list --json` and fails when a licence is outside the allowlist in section 15.8, including BlueOak-1.0.0. `CI / verify` runs it. It does not detect known vulnerabilities, and it needs no GitHub setting.
 
 Restore both workflows when the repository is public, or when Code security is enabled at the repository's code-security settings (and the dependency graph, if that switch is separate). Do not skip the jobs to make a red check go green.
 

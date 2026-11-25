@@ -36,13 +36,9 @@ SPDX-License-Identifier = "Apache-2.0"
 [[annotations]]
 path = [
   ".changeset/cut-chat.md",
-  ".changeset/engine-core.md",
-  ".changeset/live-preview.md",
-  ".changeset/media-in-the-engine.md",
+  ".changeset/cut-editor-cleanup.md",
+  ".changeset/cut-first-draft.md",
   "third_party/ffmpeg/pins.json",
-  "tests/golden/expected/*.png",
-  "functions/render/sample/mark.png",
-  "functions/render/sample/project.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Invook contributors"
@@ -53,9 +49,3 @@ path = "DCO"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
 SPDX-License-Identifier = "LicenseRef-Developer-Certificate-of-Origin-1.1"
-
-[[annotations]]
-path = ["LICENSES/Unlicense.txt", "third_party/unionfs/**"]
-precedence = "aggregate"
-SPDX-FileCopyrightText = "unionfs contributors"
-SPDX-License-Identifier = "Unlicense"

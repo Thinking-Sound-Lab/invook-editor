@@ -37,8 +37,10 @@ describe("@invook/storage-s3", () => {
       key: "media/a",
       contentType: "text/plain",
       expiresInSeconds: 60,
+      contentLength: 1234,
     });
     expect(url).toContain("media/a");
+    expect(url).toContain("content-length");
     expect(new S3Client({ region: "ap-south-1" })).toBeTruthy();
   });
 });

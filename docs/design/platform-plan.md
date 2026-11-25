@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-> Design document for this repository, copied from the planning draft of 23 November 2026. Architecture is in sections 3 and 13. The roadmap is in section 16. Later decisions are ADRs in `docs/adr/`, and an ADR wins where it disagrees with this snapshot. CodeQL and dependency review, named below as day-one checks, are deferred by ADR 0025. The interim lockfile licence gate is `pnpm licences`.
+> Historical planning draft of 23 November 2026. The product that shipped is the cut editor in [ADR 0033](../adr/0033-cut-chat.md): Home, Cut, and Profile, with CPU ffmpeg. The scene renderer, live preview, Temporal workflows, and cloud render described below are not in the build. An ADR wins where it disagrees with this snapshot. CodeQL and dependency review are deferred by ADR 0025. The lockfile licence gate is `pnpm licences`.
 
 # Invook: product and technical plan
 

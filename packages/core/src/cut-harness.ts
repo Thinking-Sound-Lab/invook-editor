@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import { dropCutSpan, exportCut, mediaPath, trimCut } from "./cut.js";
+import { dropCutSpan, exportCut, keepCutSpans, mediaPath, readCutVideo, trimCut } from "./cut.js";
+import { draftSummary, planFirstDraft, type CutTranscriber, type DraftCut } from "./cut-words.js";
 import { InvookError } from "./errors.js";
 import type { Platform } from "./platform.js";
+
+export type { CutTranscriber, Transcript, TranscriptWord } from "./cut-words.js";
 
 export type CutStep =
   | { readonly tool: "trim"; readonly start: number; readonly end: number }
   | { readonly tool: "drop_span"; readonly start: number; readonly end: number }
+  | {
+      readonly tool: "keep_spans";
+      readonly spans: readonly { readonly start: number; readonly end: number }[];
+    }
   | { readonly tool: "export_cut" };
 
 export type CutToolResult = {
@@ -91,13 +98,66 @@ export async function runCutHarness(
     readonly assetId: string;
     readonly message: string;
     readonly plan?: (message: string) => Promise<readonly CutStep[]>;
+    readonly transcribe?: CutTranscriber;
   },
 ): Promise<CutHarnessResult> {
-  const propose = input.plan ?? (async (message: string) => planCut(message));
-  const steps = ensureExport(await propose(input.message));
-  return applyCutPlan(steps, input.assetId, (step, assetId) =>
+  const video = await readCutVideo(platform, principal, input.assetId);
+  const blank = input.message.trim().length === 0;
+  const draft = blank ? await draftFromSpeech(video, input.transcribe) : null;
+  const steps = draft
+    ? stepsForDraft(draft)
+    : ensureExport(await (input.plan ?? planFromMessage)(input.message));
+  const result = await applyCutPlan(steps, input.assetId, (step, assetId) =>
     executeCut(platform, principal, step, assetId),
   );
+  if (!draft) {
+    return result;
+  }
+  return {
+    ...result,
+    reply: `${draftSummary(draft)} The cut is ${result.durationSeconds.toFixed(1)} seconds.`,
+  };
+}
+
+async function planFromMessage(message: string): Promise<readonly CutStep[]> {
+  return planCut(message);
+}
+
+async function draftFromSpeech(
+  video: {
+    readonly bytes: Uint8Array;
+    readonly contentType: string;
+    readonly durationSeconds: number;
+  },
+  transcribe: CutTranscriber | undefined,
+): Promise<DraftCut> {
+  if (!transcribe) {
+    throw new InvookError(
+      "E_VALIDATION",
+      "Transcription is not configured, so an empty send cannot draft the cut.",
+    );
+  }
+  let transcript;
+  try {
+    transcript = await transcribe({ bytes: video.bytes, contentType: video.contentType });
+  } catch (error) {
+    if (error instanceof InvookError) {
+      throw error;
+    }
+    throw new InvookError(
+      "E_VALIDATION",
+      error instanceof Error ? error.message : "Transcription failed.",
+    );
+  }
+  return planFirstDraft(transcript, video.durationSeconds);
+}
+
+function stepsForDraft(draft: DraftCut): CutStep[] {
+  const removing = draft.leadingSilence || draft.trailingSilence || draft.fillers || draft.airGaps;
+  if (!removing) {
+    return [{ tool: "export_cut" }];
+  }
+  return ensureExport([{ tool: "keep_spans", spans: draft.spans }]);
 }
 
 async function executeCut(
@@ -111,6 +171,9 @@ async function executeCut(
   }
   if (step.tool === "drop_span") {
     return dropCutSpan(platform, principal, { assetId, start: step.start, end: step.end });
+  }
+  if (step.tool === "keep_spans") {
+    return keepCutSpans(platform, principal, { assetId, spans: step.spans });
   }
   const exported = await exportCut(platform, principal, { assetId });
   return {
@@ -127,6 +190,9 @@ function describeCut(steps: readonly CutStep[], durationSeconds: number): string
     }
     if (step.tool === "drop_span") {
       return [`Removed ${clock(step.start)} to ${clock(step.end)} and joined the kept parts.`];
+    }
+    if (step.tool === "keep_spans") {
+      return ["Kept the spoken spans."];
     }
     return [];
   });

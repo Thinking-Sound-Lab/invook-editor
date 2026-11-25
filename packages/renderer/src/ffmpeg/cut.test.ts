@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dropSpanMedia, parseProbe, readMediaInfo, trimMedia } from "./cut.js";
+import { dropSpanMedia, keepSpansMedia, parseProbe, readMediaInfo, trimMedia } from "./cut.js";
 import { createProcessFfmpegRunner } from "./runner.js";
 
 const runner = createProcessFfmpegRunner();
@@ -27,6 +27,17 @@ describe("ffmpeg cuts", () => {
     expect(joined.durationSeconds).toBeLessThan(2.5);
     expect(joined.durationSeconds).toBeLessThan(original.durationSeconds);
     expect(joined.hasAudio).toBe(true);
+
+    const kept = await keepSpansMedia(runner, {
+      bytes: source,
+      spans: [
+        { start: 0, end: 1 },
+        { start: 3, end: 4 },
+      ],
+    });
+    expect(kept.durationSeconds).toBeGreaterThan(1.6);
+    expect(kept.durationSeconds).toBeLessThan(2.4);
+    expect(kept.hasAudio).toBe(true);
   });
 
   it("reads a duration line from ffmpeg", () => {

@@ -1,65 +1,37 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { InvookClient, packTar } from "@invook/sdk";
+import { readFileSync } from "node:fs";
+import { InvookClient } from "@invook/sdk";
 
 export type UploadDeps = {
   readonly fetch?: typeof fetch;
   readonly readFile?: (path: string) => Uint8Array;
-  readonly listFiles?: (path: string) => readonly { name: string; bytes: Uint8Array }[];
 };
 
-export async function uploadSequence(
+export async function uploadLocalFile(
   argv: readonly string[],
   client: InvookClient,
   deps: UploadDeps = {},
 ): Promise<{ readonly exitCode: number; readonly stdout: string }> {
   const parsed = flags(argv);
   const projectId = typeof parsed["project"] === "string" ? parsed["project"] : "";
-  const fps = parsed["fps"];
   const path = positional(argv);
   if (!projectId || !path) {
-    return {
-      exitCode: 1,
-      stdout: "Usage: invook upload <path> --project <id> [--sequence --fps 24]\n",
-    };
+    return { exitCode: 1, stdout: "Usage: invook upload <file> --project <id>\n" };
   }
-  const sequence = parsed["sequence"] === true;
-  if (sequence && fps !== 24 && fps !== 25 && fps !== 30 && fps !== 60) {
-    return { exitCode: 1, stdout: "Sequence fps must be 24, 25, 30 or 60.\n" };
+  if (parsed["sequence"] === true) {
+    return { exitCode: 1, stdout: "Upload one video file.\n" };
   }
   const read = deps.readFile ?? ((file: string) => new Uint8Array(readFileSync(file)));
-  let bytes: Uint8Array;
-  let filename: string;
-  let contentType: string;
-  if (sequence) {
-    const files = deps.listFiles
-      ? deps.listFiles(path)
-      : readdirSync(path)
-          .filter((name) => name.toLowerCase().endsWith(".png"))
-          .sort()
-          .map((name) => ({ name, bytes: read(join(path, name)) }));
-    if (files.length === 0) {
-      return { exitCode: 1, stdout: "The folder has no PNG frames.\n" };
-    }
-    bytes = packTar(files.map((file) => ({ name: file.name, bytes: file.bytes })));
-    filename = "sequence.tar";
-    contentType = "application/x-tar";
-  } else {
-    bytes = read(path);
-    filename = path.split("/").pop() ?? "upload.bin";
-    contentType = contentTypeOf(filename);
-  }
+  const bytes = read(path);
+  const filename = path.split("/").pop() ?? "upload.bin";
+  const contentType = contentTypeOf(filename);
   const created = (await client.call("create_upload", {
     projectId,
     filename,
     sizeBytes: bytes.byteLength,
     contentType,
-    ...(sequence && (fps === 24 || fps === 25 || fps === 30 || fps === 60)
-      ? { sequence: { fps } }
-      : {}),
   })) as { assetId: string; uploadUrl: string };
   const upload = await (deps.fetch ?? fetch)(created.uploadUrl, {
     method: "PUT",
@@ -101,10 +73,8 @@ function positional(argv: readonly string[]): string | undefined {
 }
 
 function contentTypeOf(filename: string): string {
-  if (filename.endsWith(".png")) return "image/png";
-  if (filename.endsWith(".wav")) return "audio/wav";
-  if (filename.endsWith(".zip")) return "application/zip";
   if (filename.endsWith(".mp4") || filename.endsWith(".m4v")) return "video/mp4";
   if (filename.endsWith(".mov")) return "video/quicktime";
+  if (filename.endsWith(".wav")) return "audio/wav";
   return "application/octet-stream";
 }

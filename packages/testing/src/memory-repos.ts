@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AssetRecord, ProjectDocument, RenderRecord } from "@invook/schema";
+import type { AssetRecord, ProjectDocument } from "@invook/schema";
 import type {
   ApiKeyRecord,
   ApiKeyRepo,
@@ -12,10 +12,7 @@ import type {
   PairingRepo,
   ProjectRecord,
   ProjectRepo,
-  RenderRepo,
   RevisionRecord,
-  ShareRecord,
-  ShareRepo,
   UserRecord,
   UserRepo,
 } from "@invook/ports";
@@ -132,30 +129,6 @@ export function createMemoryAssetRepo(): AssetRepo {
   };
 }
 
-export function createMemoryRenderRepo(): RenderRepo {
-  const renders = new Map<string, RenderRecord>();
-  return {
-    async insert(record) {
-      renders.set(record.id, record);
-    },
-    async get(id) {
-      return renders.get(id) ?? null;
-    },
-    async listByProject(projectId) {
-      return [...renders.values()].filter((render) => render.projectId === projectId);
-    },
-    async update(id, patch) {
-      const current = renders.get(id);
-      if (!current) {
-        throw new Error(`Render ${id} does not exist`);
-      }
-      const next = stripUndefined(current, patch);
-      renders.set(id, next);
-      return next;
-    },
-  };
-}
-
 export function createMemoryGrantRepo(): GrantRepo {
   const grants = new Map<string, GrantRecord>();
   const key = (userId: string, clientId: string) => `${userId}:${clientId}`;
@@ -219,30 +192,6 @@ export function createMemoryPairingRepo(): PairingRepo {
       }
       codes.set(code, { ...current, token: null });
       return current;
-    },
-  };
-}
-
-export function createMemoryShareRepo(): ShareRepo {
-  const shares = new Map<string, ShareRecord>();
-  return {
-    async insert(record) {
-      shares.set(record.token, record);
-    },
-    async getActive(token) {
-      const share = shares.get(token);
-      if (!share || share.revokedAt) {
-        return null;
-      }
-      return share;
-    },
-    async revoke(token, revokedAt) {
-      const share = shares.get(token);
-      if (!share || share.revokedAt) {
-        return false;
-      }
-      shares.set(token, { ...share, revokedAt });
-      return true;
     },
   };
 }

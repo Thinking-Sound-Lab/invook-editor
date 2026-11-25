@@ -2,7 +2,7 @@
   "name": "invook",
   "version": "0.0.0",
   "private": true,
-  "description": "Open-source AI video creation platform.",
+  "description": "Open-source browser editor for one phone video.",
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@10.33.4",
@@ -27,7 +27,6 @@
     "licences": "node scripts/check-dependency-licences.mjs",
     "dco": "node scripts/check-dco.mjs",
     "setup:auth": "node scripts/setup-auth.mjs",
-    "setup:temporal": "node scripts/setup-temporal.mjs",
     "secrets:set": "node scripts/secrets-set.mjs",
     "changeset": "changeset"
   },

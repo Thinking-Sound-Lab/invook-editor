@@ -29,7 +29,7 @@ async function rpc(
 }
 
 describe("MCP tools", () => {
-  it("lists tools and runs the graphics loop's calls", async () => {
+  it("lists the cut tools and creates a project", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     const app = createApp({ platform, dev: true, origin });
     const key = (await (
@@ -39,7 +39,17 @@ describe("MCP tools", () => {
     expect(listed.status).toBe(200);
     const names = JSON.stringify(listed.body);
     expect(names).toContain("create_project");
-    expect(names).toContain("render_frames");
+    expect(names).toContain("trim");
+    expect(names).toContain("drop_span");
+    expect(names).toContain("export_cut");
+    expect(names).not.toContain("render_frames");
+    expect(names).not.toContain("edit_timeline");
+    const resources = await rpc(app, key.token, "resources/list", {}, 4);
+    expect(resources.status).toBe(200);
+    const resourceText = JSON.stringify(resources.body);
+    expect(resourceText).toContain("invook://guide/authoring");
+    expect(resourceText).not.toContain("invook://schema/project");
+    expect(resourceText).not.toContain("tracks");
 
     const created = await rpc(
       app,
@@ -49,46 +59,13 @@ describe("MCP tools", () => {
       2,
     );
     expect(created.status).toBe(200);
-    const createdText = JSON.stringify(created.body);
-    expect(createdText).toContain("prj_");
+    expect(JSON.stringify(created.body)).toContain("prj_");
 
-    const projectId = /prj_[a-z0-9_]+/.exec(createdText)?.[0];
-    expect(projectId).toBeTruthy();
-    const edited = await rpc(
-      app,
-      key.token,
-      "tools/call",
-      {
-        name: "edit_timeline",
-        arguments: {
-          projectId,
-          ops: [
-            { op: "addTrack", id: "v1", kind: "video" },
-            {
-              op: "addClip",
-              trackId: "v1",
-              clip: { type: "text", text: "Title", start: 0, duration: 2 },
-            },
-          ],
-        },
-      },
-      3,
-    );
-    expect(edited.status).toBe(200);
-    expect(JSON.stringify(edited.body)).toContain("revision");
-
-    const frames = await rpc(
-      app,
-      key.token,
-      "tools/call",
-      { name: "render_frames", arguments: { projectId, times: [0, 1], width: 8 } },
-      4,
-    );
-    expect(frames.status).toBe(200);
-    expect(JSON.stringify(frames.body)).toContain("base64");
-
-    const who = await rpc(app, key.token, "tools/call", { name: "whoami", arguments: {} }, 5);
+    const who = await rpc(app, key.token, "tools/call", { name: "whoami", arguments: {} }, 3);
     expect(who.status).toBe(200);
-    expect(JSON.stringify(who.body)).toContain("user");
+    const whoText = JSON.stringify(who.body);
+    expect(whoText).toContain("user");
+    expect(whoText).not.toContain("maxSequenceFrames");
+    expect(whoText).not.toContain("tracks");
   });
 });

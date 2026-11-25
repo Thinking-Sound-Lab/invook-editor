@@ -7,8 +7,7 @@
  * Apps are the only composition roots that may import an adapter.
  */
 
-const domain =
-  "^packages/(schema|ops|timeline|runtime|player|renderer|audio-plan|scene-kit|scene-lint|subtitles)/";
+const domain = "^packages/(schema|renderer)/";
 
 const adapterEntry = "^packages/adapters/[^/]+/src/index\\.ts$";
 
@@ -119,7 +118,7 @@ const forbidden = [
     severity: "error",
     from: { path: "^packages/ui/" },
     to: {
-      path: "^packages/(schema|ops|timeline|runtime|player|renderer|audio-plan|scene-kit|scene-lint|subtitles|core|ports|adapters|contract|sdk)/|^apps/",
+      path: "^packages/(schema|renderer|core|ports|adapters|contract|sdk)/|^apps/",
     },
   },
   {
@@ -132,7 +131,7 @@ const forbidden = [
     name: "aws-sdk-only-in-aws-adapters",
     severity: "error",
     from: {
-      pathNot: "^packages/adapters/(storage-s3|render-lambda|media-lambda|transcribe-aws)/",
+      pathNot: "^packages/adapters/storage-s3/",
     },
     to: { path: "(^|/)node_modules/(@aws-sdk|aws-sdk)(/|$)|^(@aws-sdk/|aws-sdk$)" },
   },

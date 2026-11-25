@@ -36,6 +36,7 @@ export interface ObjectClient {
     readonly key: string;
     readonly contentType: string;
     readonly expiresInSeconds: number;
+    readonly contentLength: number;
   }): Promise<string>;
   presignGet(input: { readonly key: string; readonly expiresInSeconds: number }): Promise<string>;
   createMultipart(input: {
@@ -150,10 +151,15 @@ export function createS3ObjectClientFrom(client: CommandSender, bucket: string):
         item.Key ? [{ key: item.Key, size: item.Size ?? 0 }] : [],
       );
     },
-    presignPut({ key, contentType, expiresInSeconds }) {
+    presignPut({ key, contentType, expiresInSeconds, contentLength }) {
       return getSignedUrl(
         signer,
-        new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType }),
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: contentType,
+          ContentLength: contentLength,
+        }),
         {
           expiresIn: expiresInSeconds,
         },

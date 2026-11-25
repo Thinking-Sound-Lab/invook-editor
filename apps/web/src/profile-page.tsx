@@ -9,14 +9,42 @@ import { readSession, subscribeSession, supabaseAuth, writeSession, type Session
 export function ProfilePage() {
   const session = useSession();
   const hosted = supabaseAuth();
+  const code = pairingCode();
   const [displayName, setDisplayName] = useState(session?.displayName ?? "");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [notice, setNotice] = useState(
-    hosted ? "Sign in with the hosted account." : "This browser is using a local profile.",
+    code
+      ? `Sign in to confirm pairing code ${code}.`
+      : hosted
+        ? "Sign in with the hosted account."
+        : "This browser is using a local profile.",
   );
 
   const token = session?.token ?? null;
+  useEffect(() => {
+    if (!token || !code) {
+      return;
+    }
+    let cancel = false;
+    confirmPairing(token, code)
+      .then((message) => {
+        if (!cancel) {
+          setNotice(message);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancel) {
+          setNotice(
+            error instanceof Error ? error.message : "The pairing code could not be confirmed.",
+          );
+        }
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [token, code]);
+
   useEffect(() => {
     if (!token) {
       return;
@@ -85,6 +113,11 @@ export function ProfilePage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Profile</h1>
         <p className="mt-2 text-neutral-600">{notice}</p>
+        {code ? (
+          <p className="mt-2 text-sm text-neutral-600">
+            Pairing code <span className="font-mono">{code}</span>
+          </p>
+        ) : null}
       </div>
       {session ? (
         <form className="flex flex-col gap-4" onSubmit={(event) => void onSave(event)}>
@@ -156,6 +189,25 @@ function NameField(props: { readonly value: string; readonly onChange: (value: s
       />
     </label>
   );
+}
+
+function pairingCode(): string | null {
+  const code = new URLSearchParams(window.location.search).get("code")?.trim();
+  return code ? code : null;
+}
+
+async function confirmPairing(token: string, code: string): Promise<string> {
+  const response = await fetch(
+    new URL(`/v1/pairing/${encodeURIComponent(code)}/confirm`, apiOrigin()),
+    { method: "POST", headers: { authorization: `Bearer ${token}` } },
+  );
+  if (response.ok || response.status === 409) {
+    return `Confirmed pairing code ${code}. Return to the terminal.`;
+  }
+  const body = (await response.json().catch(() => null)) as {
+    error?: { message?: string };
+  } | null;
+  throw new Error(body?.error?.message ?? "The pairing code could not be confirmed.");
 }
 
 function useSession(): Session | null {

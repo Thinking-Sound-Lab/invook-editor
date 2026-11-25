@@ -2,7 +2,7 @@
   "name": "@invook/renderer",
   "version": "0.0.0",
   "private": true,
-  "description": "Render driver: Chromium, capture, the frame server, FfmpegRunner and the planner.",
+  "description": "CPU ffmpeg trim, drop, and join for one phone video.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -24,14 +24,6 @@
   },
   "publishConfig": {
     "access": "public"
-  },
-  "dependencies": {
-    "@fontsource/inter": "5.3.0",
-    "@invook/audio-plan": "workspace:*",
-    "@invook/runtime": "workspace:*",
-    "@invook/timeline": "workspace:*",
-    "esbuild": "0.28.2",
-    "puppeteer-core": "25.18.1"
   },
   "devDependencies": {
     "@types/node": "catalog:",

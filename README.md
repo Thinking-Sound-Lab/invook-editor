@@ -5,17 +5,17 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Invook
 
-Invook is an open-source, web-based AI video creation platform. A person connects an AI agent through MCP or the CLI. The agent edits a project, the person watches it in a live preview, and the final video renders in the cloud on that person's own AWS account.
+Invook is an open-source browser editor for one phone video. Home lists exported cuts. Cut uploads an mp4 or mov. An empty send drafts a shorter cut from the spoken words: silence, filler words, and air gaps come out. A typed time range still trims or drops a span with CPU ffmpeg. A file over 1 GB or longer than 15 minutes is refused. Profile is sign-in. The same cut tools are on the CLI and the MCP server.
 
-The platform core runs locally: a project document, a REST and MCP API, and the `invook` CLI. The dashboard and the cloud render are still later milestones. Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
+Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
 
-The design document is [docs/design/platform-plan.md](docs/design/platform-plan.md). Architecture is sections 3 and 13. The roadmap is section 16. Decisions that change the design are recorded in [docs/adr/](docs/adr/).
+The product is recorded in [ADR 0033](docs/adr/0033-cut-chat.md) and [ADR 0035](docs/adr/0035-cut-first-draft.md). The November 2026 planning draft, [docs/design/platform-plan.md](docs/design/platform-plan.md), describes a scene editor that is not in this tree. Later decisions are in [docs/adr/](docs/adr/).
 
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [TRADEMARKS](TRADEMARKS).
 
-Container images, when they are published, also contain separately licensed programs (ffmpeg, Chromium, and fonts). Those binaries are not in this repository. ffmpeg is built from [third_party/ffmpeg](third_party/ffmpeg).
+ffmpeg is a separate program. The pin and build script are in [third_party/ffmpeg](third_party/ffmpeg). No ffmpeg binary is committed.
 
 ## Quick start
 
@@ -34,46 +34,42 @@ pnpm licences
 
 `pnpm licence` needs the [REUSE tool](https://reuse.software/) (`pip install reuse`). `pnpm licences` checks dependency licences in the lockfile and needs no extra tool.
 
-## Local platform loop
+## Local loop
 
-No cloud account is required. `pnpm dev` starts the local stack and paints frames with Chromium.
-
-`pnpm dev` starts `supabase start`, MinIO and `temporal server start-dev` when those ports are closed, then migrates and starts the API and the worker. It prints which tool is missing instead of continuing without it.
+No cloud account is required. `pnpm dev` starts `supabase start` and MinIO when those ports are closed, migrates, then starts the API and the web app at <http://127.0.0.1:5173>. It prints which tool is missing instead of continuing without it.
 
 ```sh
 pnpm install
 pnpm build
-pnpm dev                       # supabase start, MinIO, Temporal, then the API and the worker
+pnpm dev
 ```
 
-Docker and the Supabase CLI have to be installed for `supabase start`. MinIO and the Temporal CLI have to be on `PATH` (or `MINIO_BIN` for MinIO). A port that is already open is left as it is. `docker compose` remains a Postgres and MinIO stand-in when you start those yourself. In another shell:
+Docker and the Supabase CLI have to be installed for `supabase start`. MinIO has to be on `PATH` (or `MINIO_BIN`). A port that is already open is left as it is. `docker compose` remains a Postgres and MinIO stand-in when you start those yourself. In another shell:
 
 ```sh
 curl -s -X POST http://127.0.0.1:3000/v1/dev/keys
 # set INVOOK_API_KEY from the token field, then:
 pnpm --filter @invook/cli exec invook whoami
 pnpm --filter @invook/cli exec invook project create --name "Demo"
+pnpm --filter @invook/cli exec invook cut trim --asset-id <id> --start 0 --end 1
 ```
 
-`POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. It does not implement the section 5.2 authorization-server fallback. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else.
+`POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else. `invook login` prints a Profile URL on the web app, which confirms the pairing code.
 
-`render_frames` draws scene HTML with the pinned chrome-headless-shell (`engine: "chromium"`). The schematic PNG remains the test double, `INVOOK_RENDER_BACKEND=schematic-stand-in`. `LISTEN` uses the session connection on port 5432. Port 6543 is refused.
-
-Do not add AWS, Supabase, or Temporal credentials to the repository.
+Do not add cloud account credentials to the repository.
 
 ## Repository map
 
-The layout matches section 14.1 of the design document.
+The tree is the cut editor.
 
-- `apps/` — composition roots. Only apps construct adapters.
-- `packages/` — domain, ports, core, contract, adapters, and shared libraries.
-- `functions/` — Lambda entry points. npm names are `@invook/function-ingest`, `@invook/function-fetch`, and `@invook/function-render`.
+- `apps/web` — Home, Cut, and Profile.
+- `apps/api` — REST and MCP. Only apps construct adapters.
+- `apps/cli` — `invook` command and the stdio MCP server.
+- `packages/` — domain, ports, core, contract, and adapters.
+- `packages/renderer` — CPU ffmpeg trim, drop, and join.
 - `packages/adapters/` — one package per external system. Adapters do not import each other.
-- `infra/` — AWS CDK application, added in the deployment milestone.
 - `supabase/` — local stack, migrations, and policy tests.
-- `third_party/ffmpeg/` — separate ffmpeg image. No binary.
-- `tests/golden/` — reference frames for the engine. Images only, no executables.
-- `examples/`, `skills/` — samples and agent skills, added with the product.
+- `third_party/ffmpeg/` — separate ffmpeg build. No binary.
 - `docs/adr/` — architecture decision records.
 - `packages/config/` — shared TypeScript, lint, and dependency rules.
 
@@ -96,7 +92,7 @@ The layout matches section 14.1 of the design document.
 | [CHANGELOG.md](CHANGELOG.md)                                         | Keep a Changelog history                                |
 | [TRADEMARKS.md](TRADEMARKS.md)                                       | How the Invook name may be used                         |
 | [REUSE.toml](REUSE.toml)                                             | Licence data for files that cannot carry a header       |
-| [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)                   | Bug, rendering, feature, and documentation forms        |
+| [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)                   | Bug, feature, and documentation forms                   |
 | [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) | What a pull request explains                            |
 | [.github/dependabot.yml](.github/dependabot.yml)                     | Weekly dependency updates                               |
 | [docs/adr/](docs/adr/)                                               | Architecture decision records                           |

@@ -36,8 +36,8 @@ export function createMemoryBlobStore(): MemoryBlobStore {
     async delete(key) {
       objects.delete(key);
     },
-    async presignPut({ key }) {
-      return `memory://put/${encodeURIComponent(key)}`;
+    async presignPut({ key, contentLength }) {
+      return `memory://put/${encodeURIComponent(key)}?length=${contentLength}`;
     },
     async presignGet({ key }) {
       return `memory://get/${encodeURIComponent(key)}`;
