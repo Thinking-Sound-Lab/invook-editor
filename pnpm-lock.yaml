@@ -246,14 +246,14 @@ importers:
         version: link:../../schema
       drizzle-orm:
         specifier: 0.45.4
-        version: 0.45.4(@electric-sql/pglite@0.5.17)(postgres@3.4.7)
+        version: 0.45.4(@electric-sql/pglite@0.6.1)(postgres@3.4.7)
       postgres:
         specifier: 3.4.7
         version: 3.4.7
     devDependencies:
       '@electric-sql/pglite':
-        specifier: 0.5.17
-        version: 0.5.17
+        specifier: 0.6.1
+        version: 0.6.1
       '@invook/testing':
         specifier: workspace:*
         version: link:../../testing
@@ -596,8 +596,8 @@ packages:
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
     engines: {node: '>= 20.12.0'}
 
-  '@electric-sql/pglite@0.5.17':
-    resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
+  '@electric-sql/pglite@0.6.1':
+    resolution: {integrity: sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw==}
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -2962,7 +2962,7 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.0
 
-  '@electric-sql/pglite@0.5.17': {}
+  '@electric-sql/pglite@0.6.1': {}
 
   '@emnapi/core@2.0.0-beta.2':
     dependencies:
@@ -3776,9 +3776,9 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  drizzle-orm@0.45.4(@electric-sql/pglite@0.5.17)(postgres@3.4.7):
+  drizzle-orm@0.45.4(@electric-sql/pglite@0.6.1)(postgres@3.4.7):
     optionalDependencies:
-      '@electric-sql/pglite': 0.5.17
+      '@electric-sql/pglite': 0.6.1
       postgres: 3.4.7
 
   dunder-proto@1.0.1:
