@@ -26,7 +26,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1175.0",
+    "@aws-sdk/client-s3": "3.1179.0",
     "@aws-sdk/s3-request-presigner": "3.1175.0",
     "@invook/ports": "workspace:*"
   },
