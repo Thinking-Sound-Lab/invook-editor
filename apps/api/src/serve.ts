@@ -3,8 +3,6 @@
 
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
-import { modelPlanFromEnv } from "./cut-model.js";
-import { transcribeFromEnv } from "./cut-transcribe.js";
 import { createServiceApp } from "./services.js";
 
 export function listenOptions(
@@ -21,15 +19,7 @@ export async function start(port: number): Promise<ReturnType<typeof serve>> {
   if (process.env.INVOOK_LOCAL === "1") {
     const origin = process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
     const webOrigin = process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
-    const planCut = modelPlanFromEnv(process.env);
-    const transcribe = transcribeFromEnv(process.env);
-    const app = createApp({
-      dev: true,
-      origin,
-      webOrigin,
-      ...(planCut ? { planCut } : {}),
-      ...(transcribe ? { transcribe } : {}),
-    });
+    const app = createApp({ dev: true, origin, webOrigin });
     return serve({ fetch: app.fetch, port });
   }
   const { app } = await createServiceApp();

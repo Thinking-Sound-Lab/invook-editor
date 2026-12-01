@@ -34,7 +34,8 @@ export type FfmpegRunner = {
 };
 
 export function createProcessFfmpegRunner(
-  binary = process.env["INVOOK_FFMPEG"] ?? pinnedFfmpegBinary() ?? "ffmpeg",
+  // An empty INVOOK_FFMPEG (as a copied .env.example leaves it) means unset.
+  binary = process.env["INVOOK_FFMPEG"]?.trim() || pinnedFfmpegBinary() || "ffmpeg",
 ): FfmpegRunner {
   return {
     path: binary,
@@ -92,15 +93,6 @@ function collect(
   });
 }
 
-export async function assertH264Encoder(runner: FfmpegRunner): Promise<void> {
-  const result = await runner.exec(["-hide_banner", "-encoders"]);
-  if (result.code !== 0 || !result.stdout.includes("libx264")) {
-    throw new Error(
-      `${runner.path} has no libx264 encoder. Use the pinned GPL build in third_party/ffmpeg.`,
-    );
-  }
-}
-
 /**
  * Local build of the pinned 8.1.3 sources, laid out like the renderer image's
  * `/usr/local/bin/ffmpeg`. The image itself sets `INVOOK_FFMPEG` and does not
@@ -125,9 +117,4 @@ function pinnedFfmpegBinary(): string | undefined {
     }
   }
   return undefined;
-}
-
-export async function ffmpegVersion(runner: FfmpegRunner): Promise<string> {
-  const result = await runner.exec(["-version"]);
-  return result.stdout.split("\n")[0] ?? runner.path;
 }

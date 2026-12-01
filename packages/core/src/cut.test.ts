@@ -22,12 +22,13 @@ import {
   createUpload,
   issueDevKey,
   principalFromApiKey,
-  runCutHarness,
+  readCutVideo,
+  saveRenderedCut,
 } from "./index.js";
 import type { Platform } from "./platform.js";
 
-describe("cut tools", () => {
-  it("trims, drops a span, and exports a shorter video", async () => {
+describe("videos for the editing tools", () => {
+  it("reads an upload and saves a render beside it in the library", async () => {
     const local = platform();
     const key = await issueDevKey(local, { displayName: "Ada" });
     const principal = await principalFromApiKey(local, key.token);
@@ -37,86 +38,21 @@ describe("cut tools", () => {
     const source = await colorClip(4);
     const assetId = await storeVideo(local, principal.userId, source);
 
-    const trimmed = (await callOperation(local, principal, "trim", {
-      assetId,
-      start: 0,
-      end: 1,
-    })) as { assetId: string; durationSeconds: number };
-    expect(trimmed.durationSeconds).toBeGreaterThan(0.7);
-    expect(trimmed.durationSeconds).toBeLessThan(1.4);
+    const read = await readCutVideo(local, principal, assetId);
+    expect(read.durationSeconds).toBeGreaterThan(3.5);
+    expect(read.contentType).toBe("video/mp4");
 
-    const joined = (await callOperation(local, principal, "drop_span", {
-      assetId,
-      start: 1,
-      end: 3,
-    })) as { durationSeconds: number };
-    expect(joined.durationSeconds).toBeGreaterThan(1.6);
-    expect(joined.durationSeconds).toBeLessThan(2.5);
-
-    const exported = (await callOperation(local, principal, "export_cut", {
-      assetId: trimmed.assetId,
-    })) as { assetId: string; filename: string; mediaPath: string; durationSeconds: number };
-    expect(exported.filename.startsWith("cut-")).toBe(true);
-    expect(exported.mediaPath).toBe(`/v1/assets/${encodeURIComponent(exported.assetId)}/media`);
-    expect(exported.durationSeconds).toBeLessThan(3);
-
-    const chat = await runCutHarness(local, principal, {
-      assetId,
-      message: "cut 0:00 to 0:01",
+    const render = await colorClip(1);
+    const saved = await saveRenderedCut(local, principal, {
+      sourceAssetId: assetId,
+      bytes: render,
+      info: { durationSeconds: 1, width: 160, height: 90, hasAudio: true, fps: 30 },
     });
-    expect(chat.steps.map((step) => step.tool)).toEqual(["trim", "export_cut"]);
-    expect(chat.durationSeconds).toBeLessThan(1.4);
-    expect(chat.filename.startsWith("cut-")).toBe(true);
-  });
-
-  it("drafts a shorter cut from word times when the message is empty", async () => {
-    const local = platform();
-    const key = await issueDevKey(local, { displayName: "Ada" });
-    const principal = await principalFromApiKey(local, key.token);
-    if (!principal) {
-      throw new Error("dev key did not resolve");
-    }
-    const source = await colorClip(4);
-    const assetId = await storeVideo(local, principal.userId, source);
-    const chat = await runCutHarness(local, principal, {
-      assetId,
-      message: "",
-      transcribe: async () => ({
-        words: [
-          { text: "um", start: 0.3, end: 0.6 },
-          { text: "hello", start: 0.8, end: 1.2 },
-          { text: "you", start: 2.0, end: 2.3 },
-          { text: "know", start: 2.35, end: 2.6 },
-          { text: "there", start: 3.1, end: 3.5 },
-        ],
-      }),
-    });
-    expect(chat.reply).toContain("First draft. Dropped silence, filler words, and air gaps.");
-    expect(chat.steps).toEqual([
-      {
-        tool: "keep_spans",
-        spans: [
-          { start: 0.74, end: 1.26 },
-          { start: 3.04, end: 3.56 },
-        ],
-      },
-      { tool: "export_cut" },
-    ]);
-    expect(chat.durationSeconds).toBeGreaterThan(0.8);
-    expect(chat.durationSeconds).toBeLessThan(1.4);
-  });
-
-  it("refuses an empty send when transcription is not configured", async () => {
-    const local = platform();
-    const key = await issueDevKey(local, { displayName: "Ada" });
-    const principal = await principalFromApiKey(local, key.token);
-    if (!principal) {
-      throw new Error("dev key did not resolve");
-    }
-    const assetId = await storeVideo(local, principal.userId, await colorClip(1));
-    await expect(runCutHarness(local, principal, { assetId, message: "   " })).rejects.toThrow(
-      /Transcription is not configured/,
-    );
+    expect(saved.filename).toBe(`cut-${saved.assetId}.mp4`);
+    expect(saved.mediaPath).toBe(`/v1/assets/${encodeURIComponent(saved.assetId)}/media`);
+    const stored = await local.assets.get(saved.assetId);
+    expect(stored?.projectId).toBe((await local.assets.get(assetId))?.projectId);
+    expect(stored?.status).toBe("ready");
   });
 
   it("refuses an upload over 1 GB and names that limit", async () => {
@@ -148,15 +84,7 @@ describe("cut tools", () => {
     }
     const source = await longClip();
     const assetId = await storeVideo(local, principal.userId, source);
-    await expect(
-      callOperation(local, principal, "trim", { assetId, start: 0, end: 1 }),
-    ).rejects.toThrow(/longer than 15 minutes/);
-    await expect(
-      callOperation(local, principal, "drop_span", { assetId, start: 0, end: 1 }),
-    ).rejects.toThrow(/longer than 15 minutes/);
-    await expect(callOperation(local, principal, "export_cut", { assetId })).rejects.toThrow(
-      /longer than 15 minutes/,
-    );
+    await expect(readCutVideo(local, principal, assetId)).rejects.toThrow(/longer than 15 minutes/);
 
     const created = (await callOperation(local, principal, "create_project", {
       name: "Long",
@@ -208,9 +136,7 @@ describe("cut tools", () => {
         },
       },
     };
-    await expect(
-      callOperation(guarded, principal, "trim", { assetId, start: 0, end: 0.2 }),
-    ).rejects.toThrow(/over 1 GB/);
+    await expect(readCutVideo(guarded, principal, assetId)).rejects.toThrow(/over 1 GB/);
     expect(reads).toBe(0);
   });
 });

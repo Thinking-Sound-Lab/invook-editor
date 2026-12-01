@@ -4,6 +4,7 @@
   "commit": false,
   "fixed": [
     [
+      "@invook/ai-models",
       "@invook/api",
       "@invook/auth-supabase",
       "@invook/cli",
@@ -11,6 +12,7 @@
       "@invook/contract",
       "@invook/core",
       "@invook/db-postgres",
+      "@invook/editor",
       "@invook/ports",
       "@invook/renderer",
       "@invook/schema",

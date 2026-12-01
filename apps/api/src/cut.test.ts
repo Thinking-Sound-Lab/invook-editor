@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { createLocalPlatform } from "./local.js";
 
-describe("cut chat", () => {
-  it("uploads a phone video, cuts it, and returns a shorter file", async () => {
+describe("uploads and renders over REST", () => {
+  it("uploads a phone video, renders it, and plays the render", async () => {
     const origin = "http://127.0.0.1:3000";
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     const app = createApp({ platform, dev: true, origin, uploadSecret: "secret" });
@@ -63,21 +63,16 @@ describe("cut chat", () => {
       ).status,
     ).toBe(200);
 
-    const chat = await app.request("/v1/cut/chat", {
+    const rendered = await app.request(`/v1/projects/${project.projectId}/edit/render`, {
       method: "POST",
       headers: auth,
-      body: JSON.stringify({ assetId: upload.assetId, message: "cut 0:00 to 0:01" }),
+      body: "{}",
     });
-    expect(chat.status).toBe(200);
-    const body = (await chat.json()) as {
-      durationSeconds: number;
-      mediaPath: string;
-      filename: string;
-      steps: { tool: string }[];
-    };
-    expect(body.steps.map((step) => step.tool)).toEqual(["trim", "export_cut"]);
-    expect(body.durationSeconds).toBeLessThan(1.5);
-    expect(body.filename.startsWith("cut-")).toBe(true);
+    expect(rendered.status).toBe(200);
+    const render = ((await rendered.json()) as { render: { assetId: string; filename: string } })
+      .render;
+    expect(render.filename.startsWith("cut-")).toBe(true);
+    const body = { mediaPath: `/v1/assets/${render.assetId}/media` };
 
     const media = await app.request(body.mediaPath, {
       headers: { authorization: auth.authorization },
@@ -87,7 +82,8 @@ describe("cut chat", () => {
     const bytes = new Uint8Array(await media.arrayBuffer());
     expect(bytes.byteLength).toBeGreaterThan(200);
     const probed = await probeDuration(bytes);
-    expect(probed).toBeLessThan(1.5);
+    expect(probed).toBeGreaterThan(2.5);
+    expect(probed).toBeLessThan(3.5);
 
     const listed = await app.request("/mcp", {
       method: "POST",
@@ -100,28 +96,16 @@ describe("cut chat", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     });
     const names = await listed.text();
-    expect(names).toContain("trim");
-    expect(names).toContain("drop_span");
-    expect(names).toContain("export_cut");
+    expect(names).toContain("rough_cut");
+    expect(names).toContain("render");
+    expect(names).not.toContain('"trim"');
     expect(names).toContain("create_project");
   });
 
-  it("drafts from word times when the chat message is empty", async () => {
+  it("refuses an upload over 1 GB and names that limit", async () => {
     const origin = "http://127.0.0.1:3000";
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
-    const app = createApp({
-      platform,
-      dev: true,
-      origin,
-      uploadSecret: "secret",
-      transcribe: async () => ({
-        words: [
-          { text: "um", start: 0.2, end: 0.5 },
-          { text: "hello", start: 0.7, end: 1.1 },
-          { text: "there", start: 2.2, end: 2.6 },
-        ],
-      }),
-    });
+    const app = createApp({ platform, dev: true, origin, uploadSecret: "secret" });
     const key = (await (
       await app.request("/v1/dev/keys", {
         method: "POST",
@@ -137,62 +121,6 @@ describe("cut chat", () => {
         body: JSON.stringify({ name: "Cuts" }),
       })
     ).json()) as { projectId: string };
-    const source = await colorClip(3);
-    const upload = (await (
-      await app.request(`/v1/projects/${project.projectId}/uploads`, {
-        method: "POST",
-        headers: auth,
-        body: JSON.stringify({
-          filename: "phone.mp4",
-          sizeBytes: source.byteLength,
-          contentType: "video/mp4",
-        }),
-      })
-    ).json()) as { assetId: string; uploadUrl: string };
-    const putUrl = new URL(upload.uploadUrl);
-    expect(
-      (
-        await app.request(`${putUrl.pathname}${putUrl.search}`, {
-          method: "PUT",
-          headers: { "content-type": "video/mp4" },
-          body: source,
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await app.request(`/v1/assets/${upload.assetId}/complete`, {
-          method: "POST",
-          headers: auth,
-          body: "{}",
-        })
-      ).status,
-    ).toBe(200);
-    const chat = await app.request("/v1/cut/chat", {
-      method: "POST",
-      headers: auth,
-      body: JSON.stringify({ assetId: upload.assetId, message: "" }),
-    });
-    expect(chat.status).toBe(200);
-    const body = (await chat.json()) as {
-      reply: string;
-      durationSeconds: number;
-      steps: { tool: string; spans?: { start: number; end: number }[] }[];
-    };
-    expect(body.reply).toContain("First draft. Dropped silence, filler words, and air gaps.");
-    expect(body.steps).toEqual([
-      {
-        tool: "keep_spans",
-        spans: [
-          { start: 0.64, end: 1.16 },
-          { start: 2.14, end: 2.66 },
-        ],
-      },
-      { tool: "export_cut" },
-    ]);
-    expect(body.durationSeconds).toBeGreaterThan(0.7);
-    expect(body.durationSeconds).toBeLessThan(1.5);
-
     const refused = await app.request(`/v1/projects/${project.projectId}/uploads`, {
       method: "POST",
       headers: auth,

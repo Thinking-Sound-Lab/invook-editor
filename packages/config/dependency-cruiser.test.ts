@@ -31,17 +31,13 @@ describe("dependency-cruiser graph", () => {
   it("keeps published dist dependencies and workspace source edges", async () => {
     const modules = await dependenciesOf([
       "apps/api/src/app.ts",
-      "apps/web/src/App.tsx",
-      "apps/web/vite.config.ts",
+      "apps/web/components/theme-provider.tsx",
       "packages/core/src/index.ts",
     ]);
 
     expect(resolved(modules, "apps/api/src/app.ts", "hono")).toMatch(/node_modules\/hono\/dist\//);
-    expect(resolved(modules, "apps/web/src/App.tsx", "@tanstack/react-router")).toMatch(
-      /node_modules\/@tanstack\/react-router\/dist\//,
-    );
-    expect(resolved(modules, "apps/web/vite.config.ts", "vite")).toMatch(
-      /node_modules\/vite\/dist\//,
+    expect(resolved(modules, "apps/web/components/theme-provider.tsx", "next-themes")).toMatch(
+      /node_modules\/next-themes\/dist\//,
     );
     expect(resolved(modules, "packages/core/src/index.ts", "@invook/ports")).toMatch(
       /^packages\/ports\/src\//,

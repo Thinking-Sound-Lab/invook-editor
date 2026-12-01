@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0023: Build the marketing site with Next.js static export
 
-- Status: accepted
+- Status: accepted. The web app half is replaced by [ADR 0036](0036-web-app-nextjs-shadcn.md).
 - Date: 2026-11-23
 - Source: design document, section 18.1
 

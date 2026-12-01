@@ -6,8 +6,7 @@ import { frameRateSchema } from "./time.js";
 
 export const permissions = ["projects:read", "projects:write", "assets:write"] as const;
 
-export const permissionSchema = z.enum(permissions);
-export type Permission = z.infer<typeof permissionSchema>;
+export type Permission = (typeof permissions)[number];
 
 export const assetKinds = ["video", "audio", "image", "sequence", "font"] as const;
 export const assetStatuses = ["uploading", "processing", "ready", "failed"] as const;
@@ -42,7 +41,4 @@ export type AssetKind = z.infer<typeof assetRecordSchema>["kind"];
 export type AssetStatus = z.infer<typeof assetRecordSchema>["status"];
 export type AssetRecord = z.infer<typeof assetRecordSchema>;
 
-export const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
-export const MAX_MEDIA_SECONDS = 60 * 60;
-
-export { PHONE_VIDEO_BYTES, PHONE_VIDEO_SECONDS, phoneVideoLimitMessage } from "./limits.js";
+export { PHONE_VIDEO_BYTES, PHONE_VIDEO_SECONDS } from "./limits.js";

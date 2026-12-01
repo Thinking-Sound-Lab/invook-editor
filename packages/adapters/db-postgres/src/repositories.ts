@@ -52,14 +52,6 @@ export function createPostgresGateway(connectionString: string): {
   };
 }
 
-export function createPostgresRepositories(
-  connectionString: string,
-  actor: Actor,
-): Repositories & { close(): Promise<void> } {
-  const gateway = createPostgresGateway(connectionString);
-  return { ...gateway.forActor(actor), close: () => gateway.close() };
-}
-
 export function createRepositories(db: Database, actor: Actor): Repositories {
   return {
     projects: bindRepo(db, actor, createProjects),

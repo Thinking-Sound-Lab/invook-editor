@@ -16,12 +16,14 @@ path = [
   "turbo.json",
   ".prettierrc.json",
   "apps/web/components.json",
+  "packages/ui/components.json",
   ".changeset/config.json",
   ".nvmrc",
   "**/.gitkeep",
   "pnpm-lock.yaml",
   "NOTICE",
   "apps/site/next-env.d.ts",
+  "apps/web/next-env.d.ts",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Invook contributors"
@@ -38,6 +40,14 @@ path = [
   ".changeset/cut-chat.md",
   ".changeset/cut-editor-cleanup.md",
   ".changeset/cut-first-draft.md",
+  ".changeset/web-nextjs-shadcn.md",
+  ".changeset/agent-harness.md",
+  ".changeset/agent-chat.md",
+  ".changeset/remove-dead-code.md",
+  ".changeset/agent-first.md",
+  ".changeset/mcp-sign-in.md",
+  ".changeset/talking-head-editor.md",
+  ".changeset/retakes.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

@@ -1,30 +1,39 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { cors } from "hono/cors";
 import { Hono, type Context } from "hono";
+import {
+  retakeFinderFromEnv,
+  speechServiceFromEnv,
+  type RetakeFinder,
+  type SpeechService,
+} from "@invook/ai-models";
 import { matchRest } from "@invook/contract";
+import { editingTool } from "@invook/editor";
 import {
   callOperation,
   confirmPairing,
+  createApiKey,
   InvookError,
   issueDevKey,
+  OAuthServer,
   ownedAsset,
   pollPairing,
   principalFromApiKey,
-  runCutHarness,
   startPairing,
-  type CutStep,
-  type CutTranscriber,
   type Platform,
 } from "@invook/core";
 import type { Principal, TokenVerifier } from "@invook/ports";
 import { permissions, type Permission } from "@invook/schema";
 import { composition } from "./composition.js";
+import { editorRoutes, sendFile } from "./editor-routes.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
 import { handleMcp } from "./mcp.js";
+import { isPublicOAuthPath, oauthRoutes } from "./oauth-routes.js";
+import { ProjectWorkspaces, requireEditingPermission } from "./project-workspaces.js";
 
 export type RequestActor =
   { readonly kind: "system" } | { readonly kind: "user"; readonly userId: string };
@@ -39,14 +48,42 @@ export interface AppOptions {
   readonly openPlatform?: (actor: RequestActor) => Platform;
   readonly tokenVerifier?: TokenVerifier;
   readonly dev?: boolean;
+  /** With dev on, also issue dev keys to private network addresses, such as a container's gateway. */
+  readonly devTrustPrivateNetwork?: boolean;
   readonly origin?: string;
   readonly webOrigin?: string;
   readonly uploadSecret?: string;
-  readonly authorizationServers?: readonly string[];
-  /** When omitted, the cut chat uses the deterministic stand-in. */
-  readonly planCut?: (message: string) => Promise<readonly CutStep[]>;
-  /** Word times for an empty send. When omitted, an empty send says transcription is not configured. */
-  readonly transcribe?: CutTranscriber;
+  /** Word times for the editing tools. Read from the environment when omitted; null turns them off. */
+  readonly speech?: SpeechService | null;
+  /** Finds retakes for the rough cut. Read from the environment when omitted; null turns it off. */
+  readonly retakes?: RetakeFinder | null;
+  /** Signs links that play a render without signing in. Defaults to the upload secret. */
+  readonly mediaSecret?: string;
+  /**
+   * Signs OAuth client ids, codes and tokens for MCP clients. Set it in
+   * production (INVOOK_OAUTH_SECRET) so sign-ins survive a restart and work
+   * across API processes. Derived from the media secret when omitted.
+   */
+  readonly oauthSecret?: string;
+  /** Editing workspaces for the MCP and REST editing tools. Built from the options when omitted. */
+  readonly projectWorkspaces?: ProjectWorkspaces;
+}
+
+/** How long a render link from the editing tools keeps working. */
+const MEDIA_LINK_MS = 7 * 24 * 60 * 60 * 1000;
+
+function signMedia(secret: string, assetId: string, expires: number): string {
+  return createHmac("sha256", secret).update(`media.${assetId}.${expires}`).digest("base64url");
+}
+
+function mediaIsValid(secret: string, assetId: string, expires: string, token: string): boolean {
+  const expiresAt = Number(expires);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) {
+    return false;
+  }
+  const expected = Buffer.from(signMedia(secret, assetId, expiresAt));
+  const given = Buffer.from(token);
+  return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
 const rejectedUploadSecret = "local-upload-secret";
@@ -58,14 +95,38 @@ function acceptUploadSecret(value: string | undefined): string | undefined {
   return value;
 }
 
-function devKeyFromLoopback(context: Context): boolean {
+function devKeyFromLoopback(context: Context, trustPrivateNetwork = false): boolean {
   try {
-    return isLoopback(getConnInfo(context).remote.address);
+    const address = getConnInfo(context).remote.address;
+    return isLoopback(address) || (trustPrivateNetwork && isPrivateNetwork(address));
   } catch {
     // app.request() has no socket. pnpm dev binds 127.0.0.1, so a missing
     // address is an in-process call rather than a remote interface.
     return true;
   }
+}
+
+/**
+ * RFC 1918 and IPv6 unique-local addresses. In a container, a request from the
+ * host's browser arrives from the container network's gateway, not loopback.
+ */
+export function isPrivateNetwork(address: string | undefined): boolean {
+  if (!address) {
+    return false;
+  }
+  const normalized = address.toLowerCase().replace(/^::ffff:/, "");
+  if (/^f[cd][0-9a-f]{2}:/.test(normalized)) {
+    return true;
+  }
+  const octets = normalized.split(".").map((octet) => Number(octet));
+  if (
+    octets.length !== 4 ||
+    !octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255)
+  ) {
+    return false;
+  }
+  const [a, b] = octets as [number, number, number, number];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 function isLoopback(address: string | undefined): boolean {
@@ -96,15 +157,22 @@ export function createApp(options: AppOptions = {}): Hono {
   const origin = options.origin ?? process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
   const webOrigin = options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
   const dev = options.dev ?? process.env.INVOOK_DEV === "1";
-  const uploadSecret = acceptUploadSecret(options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET);
+  // Only for a dev API in a container whose port is published on loopback.
+  const trustPrivateNetwork =
+    options.devTrustPrivateNetwork ?? process.env.INVOOK_DEV_TRUST_PRIVATE_NETWORK === "1";
+  const configuredSecret = acceptUploadSecret(
+    options.uploadSecret ?? process.env.INVOOK_UPLOAD_SECRET,
+  );
+  // An in-memory platform made here signs upload URLs with a secret of its own,
+  // so the upload route has to check them with that same secret.
+  const ownsPlatform = options.openPlatform === undefined && options.platform === undefined;
+  const uploadSecret = ownsPlatform
+    ? (configuredSecret ?? randomBytes(32).toString("base64url"))
+    : configuredSecret;
   const fallback =
     options.openPlatform === undefined
       ? (options.platform ??
-        createLocalPlatform({
-          origin,
-          webOrigin,
-          uploadSecret: uploadSecret ?? randomBytes(32).toString("base64url"),
-        }))
+        createLocalPlatform({ origin, webOrigin, uploadSecret: uploadSecret ?? "" }))
       : options.platform;
   const use = (actor: RequestActor): Platform => {
     if (options.openPlatform) {
@@ -120,6 +188,37 @@ export function createApp(options: AppOptions = {}): Hono {
       return null;
     },
   };
+  const speech = options.speech === undefined ? speechServiceFromEnv(process.env) : options.speech;
+  const retakes =
+    options.retakes === undefined ? retakeFinderFromEnv(process.env) : options.retakes;
+  const mediaSecret =
+    options.mediaSecret ??
+    acceptUploadSecret(process.env.INVOOK_MEDIA_SECRET) ??
+    uploadSecret ??
+    randomBytes(32).toString("base64url");
+  const oauth = new OAuthServer({
+    issuer: origin,
+    secret:
+      options.oauthSecret ??
+      acceptUploadSecret(process.env.INVOOK_OAUTH_SECRET) ??
+      createHmac("sha256", mediaSecret).update("oauth").digest("base64url"),
+    consentPage: `${webOrigin}/authorize`,
+  });
+  const workspaces =
+    options.projectWorkspaces ??
+    new ProjectWorkspaces({
+      speech,
+      retakes,
+      watchUrl: (assetId) => {
+        const expires = Date.now() + MEDIA_LINK_MS;
+        const query = new URLSearchParams({
+          expires: String(expires),
+          token: signMedia(mediaSecret, assetId, expires),
+        });
+        return `${origin}/v1/media/${encodeURIComponent(assetId)}?${query.toString()}`;
+      },
+      uploadPage: (projectId) => `${webOrigin}/upload?project=${encodeURIComponent(projectId)}`,
+    });
   const app = new Hono();
   const allowedOrigins = new Set(
     [origin, webOrigin].filter((value) => value.length > 0).flatMap(loopbackTwins),
@@ -127,7 +226,13 @@ export function createApp(options: AppOptions = {}): Hono {
   app.use(
     "*",
     cors({
-      origin: (requestOrigin) => (allowedOrigins.has(requestOrigin) ? requestOrigin : null),
+      // Discovery, registration and tokens are for any client; the rest only for Invook's own pages.
+      origin: (requestOrigin, context) =>
+        isPublicOAuthPath(context.req.path)
+          ? requestOrigin || "*"
+          : allowedOrigins.has(requestOrigin)
+            ? requestOrigin
+            : null,
       allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
       allowHeaders: ["Authorization", "Content-Type"],
       maxAge: 600,
@@ -135,13 +240,12 @@ export function createApp(options: AppOptions = {}): Hono {
   );
 
   app.get("/health", (context) => context.json({ status: "ok" }));
-  app.get("/.well-known/oauth-protected-resource", (context) =>
-    context.json({
-      resource: origin,
-      authorization_servers: options.authorizationServers ?? [],
-      bearer_methods_supported: ["header"],
-    }),
-  );
+  oauthRoutes(app, {
+    oauth,
+    use,
+    session: (header) => authenticate(use, verifier, oauth, header, false),
+    unauthorized: (context) => unauthorized(context, origin),
+  });
 
   app.use("/mcp", async (context, next) => {
     if (!originAllowed(context.req.header("origin"), origin)) {
@@ -150,11 +254,22 @@ export function createApp(options: AppOptions = {}): Hono {
     return next();
   });
   app.post("/mcp", async (context) => {
-    const principal = await authenticate(use, verifier, context.req.header("authorization"), true);
+    const principal = await authenticate(
+      use,
+      verifier,
+      oauth,
+      context.req.header("authorization"),
+      true,
+    );
     if (!principal) {
       return unauthorized(context, origin);
     }
-    return handleMcp(use({ kind: "user", userId: principal.userId }), principal, context.req.raw);
+    return handleMcp(
+      use({ kind: "user", userId: principal.userId }),
+      principal,
+      workspaces,
+      context.req.raw,
+    );
   });
 
   app.put("/v1/uploads/:assetId", async (context) => {
@@ -204,7 +319,13 @@ export function createApp(options: AppOptions = {}): Hono {
     }
   });
   app.post("/v1/pairing/:code/confirm", async (context) => {
-    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
+    const principal = await authenticate(
+      use,
+      verifier,
+      oauth,
+      context.req.header("authorization"),
+      false,
+    );
     if (!principal) {
       return unauthorized(context, origin);
     }
@@ -217,9 +338,26 @@ export function createApp(options: AppOptions = {}): Hono {
     }
   });
 
+  // An API key for an AI client, made from the Connect page.
+  app.post("/v1/keys", async (context) => {
+    const principal = await authenticate(
+      use,
+      verifier,
+      oauth,
+      context.req.header("authorization"),
+      false,
+    );
+    if (!principal) {
+      return unauthorized(context, origin);
+    }
+    return context.json(
+      await createApiKey(use({ kind: "user", userId: principal.userId }), principal),
+    );
+  });
+
   if (dev) {
     app.post("/v1/dev/keys", async (context) => {
-      if (!devKeyFromLoopback(context)) {
+      if (!devKeyFromLoopback(context, trustPrivateNetwork)) {
         return context.json(
           { error: { code: "E_FORBIDDEN", message: "Dev keys are only issued to loopback" } },
           403,
@@ -238,7 +376,13 @@ export function createApp(options: AppOptions = {}): Hono {
   }
 
   app.get("/v1/assets/:assetId/media", async (context) => {
-    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
+    const principal = await authenticate(
+      use,
+      verifier,
+      oauth,
+      context.req.header("authorization"),
+      false,
+    );
     if (!principal) {
       return unauthorized(context, origin);
     }
@@ -251,53 +395,116 @@ export function createApp(options: AppOptions = {}): Hono {
           404,
         );
       }
-      const stored = await platform.blobs.get(asset.originalKey);
-      if (!stored) {
-        return context.json(
-          { error: { code: "E_NOT_FOUND", message: "The video is not ready" } },
-          404,
+      const filename = asset.filename.replace(/["\r\n\\]/g, "");
+      return await sendFile(
+        await workspaces.mediaFile(platform, asset),
+        context.req.header("range"),
+        {
+          "content-type": asset.contentType || "video/mp4",
+          "content-disposition": `inline; filename="${filename}"`,
+          "cache-control": "private, no-store",
+        },
+      );
+    } catch (error) {
+      return fail(context, error);
+    }
+  });
+
+  // A render link from the editing tools: it plays (or, with download=1, saves) without signing in.
+  app.get("/v1/media/:assetId", async (context) => {
+    const assetId = context.req.param("assetId");
+    if (
+      !mediaIsValid(
+        mediaSecret,
+        assetId,
+        context.req.query("expires") ?? "",
+        context.req.query("token") ?? "",
+      )
+    ) {
+      return context.json(
+        {
+          error: { code: "E_UNAUTHORIZED", message: "This video link is not valid or has expired" },
+        },
+        401,
+      );
+    }
+    const system = use({ kind: "system" });
+    const asset = await system.assets.get(assetId);
+    if (!asset?.originalKey) {
+      return context.json({ error: { code: "E_NOT_FOUND", message: "The video is gone" } }, 404);
+    }
+    try {
+      const filename = asset.filename.replace(/["\r\n\\]/g, "");
+      const disposition = context.req.query("download") === "1" ? "attachment" : "inline";
+      // A signed link names one stored file that never changes, so the browser may keep it.
+      return await sendFile(
+        await workspaces.mediaFile(system, asset),
+        context.req.header("range"),
+        {
+          "content-type": asset.contentType || "video/mp4",
+          "content-disposition": `${disposition}; filename="${filename}"`,
+          "cache-control": "private, max-age=3600",
+        },
+      );
+    } catch (error) {
+      return fail(context, error);
+    }
+  });
+
+  // The editing tools over REST, for the CLI and the SDK. MCP clients use /mcp.
+  app.post("/v1/projects/:projectId/edit/:tool", async (context) => {
+    const principal = await authenticate(
+      use,
+      verifier,
+      oauth,
+      context.req.header("authorization"),
+      false,
+    );
+    if (!principal) {
+      return unauthorized(context, origin);
+    }
+    try {
+      const tool = editingTool(context.req.param("tool"));
+      if (!tool) {
+        throw new InvookError(
+          "E_NOT_FOUND",
+          `There is no editing tool called ${context.req.param("tool")}`,
         );
       }
-      const filename = asset.filename.replace(/["\r\n\\]/g, "");
-      const bytes = new Uint8Array(stored.body.byteLength);
-      bytes.set(stored.body);
-      return context.body(bytes, 200, {
-        "content-type": stored.contentType || asset.contentType || "video/mp4",
-        "content-disposition": `inline; filename="${filename}"`,
-        "cache-control": "private, no-store",
+      requireEditingPermission(principal, tool);
+      const platform = use({ kind: "user", userId: principal.userId });
+      const workspace = await workspaces.open(platform, principal, context.req.param("projectId"));
+      const result = await tool.run(workspace, await readJson(context.req.raw));
+      return context.json({
+        text: result.text,
+        images: (result.images ?? []).map((image) => ({
+          label: image.label,
+          jpeg: Buffer.from(image.jpeg).toString("base64"),
+        })),
+        ...(result.render ? { render: result.render } : {}),
+        ...(result.isError ? { isError: true } : {}),
       });
     } catch (error) {
       return fail(context, error);
     }
   });
 
-  app.post("/v1/cut/chat", async (context) => {
-    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
-    if (!principal) {
-      return unauthorized(context, origin);
-    }
-    const body = await readJson(context.req.raw);
-    const assetId = typeof body.assetId === "string" ? body.assetId : "";
-    const message = typeof body.message === "string" ? body.message : "";
-    try {
-      const result = await runCutHarness(
-        use({ kind: "user", userId: principal.userId }),
-        principal,
-        {
-          assetId,
-          message,
-          ...(options.planCut ? { plan: options.planCut } : {}),
-          ...(options.transcribe ? { transcribe: options.transcribe } : {}),
-        },
-      );
-      return context.json(result);
-    } catch (error) {
-      return fail(context, error);
-    }
+  editorRoutes(app, {
+    use,
+    session: (header) => authenticate(use, verifier, oauth, header, false),
+    unauthorized: (context) => unauthorized(context, origin),
+    fail,
+    workspaces,
   });
 
   app.all("/v1/*", async (context) => {
-    const principal = await authenticate(use, verifier, context.req.header("authorization"), false);
+    const principal = await authenticate(
+      use,
+      verifier,
+      oauth,
+      context.req.header("authorization"),
+      false,
+    );
     if (!principal) {
       return unauthorized(context, origin);
     }
@@ -330,6 +537,7 @@ export function createApp(options: AppOptions = {}): Hono {
 async function authenticate(
   use: (actor: RequestActor) => Platform,
   verifier: TokenVerifier,
+  oauth: OAuthServer,
   header: string | undefined,
   requireClient: boolean,
 ): Promise<Principal | null> {
@@ -339,6 +547,11 @@ async function authenticate(
   }
   if (token.startsWith("inv_")) {
     return principalFromApiKey(use({ kind: "system" }), token);
+  }
+  // An AI client signed in through Invook's own authorization server.
+  const access = oauth.readAccessToken(token);
+  if (access) {
+    return oauth.principal(use({ kind: "user", userId: access.uid }), access);
   }
   const verified = await verifier.verify(token);
   if (!verified) {
@@ -381,7 +594,7 @@ function unauthorized(
 ): Response {
   context.header(
     "WWW-Authenticate",
-    `Bearer realm="invook", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+    `Bearer realm="invook", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
   );
   return context.json(
     { error: { code: "E_UNAUTHORIZED", message: "Sign in or send an API key" } },

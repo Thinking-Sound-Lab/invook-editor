@@ -75,7 +75,8 @@ describe("@invook/db-postgres", () => {
       "SELECT event->'claims'->>'client_id' AS id FROM hook_events",
     );
     expect(logged.rows.map((row) => row.id)).toEqual(["claude", null]);
-  });
+    // PGlite boots and migrates in about 1.5 s alone, but much slower beside ffmpeg tests.
+  }, 30_000);
 
   it("keeps an existing uuid auth.uid() and still creates the tables", async () => {
     const client = new PGlite();

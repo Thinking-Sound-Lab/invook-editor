@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0035: Draft a cut from the spoken words
 
-- Status: accepted
+- Status: accepted. The empty-send draft is replaced by [ADR 0038](0038-agent-chat.md), whose `rough_cut` tool uses the same filler rules. The 1 GB and 15 minute limits still apply.
 - Date: 2026-11-25
 
 ## Context

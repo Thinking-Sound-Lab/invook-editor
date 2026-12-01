@@ -30,15 +30,3 @@ export function frameRate(fps: 24 | 25 | 30 | 60): FrameRate {
 export function framesPerSecond(fps: FrameRate): number {
   return fps.numerator / fps.denominator;
 }
-
-/** Agents send seconds. Stored times are whole frames, rounded to the nearest frame. */
-export function secondsToFrames(seconds: number, fps: FrameRate): number {
-  if (!Number.isFinite(seconds)) {
-    throw new Error("A time must be a finite number of seconds");
-  }
-  return Math.round(seconds * framesPerSecond(fps));
-}
-
-export function framesToSeconds(frames: number, fps: FrameRate): number {
-  return frames / framesPerSecond(fps);
-}

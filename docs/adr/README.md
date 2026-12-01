@@ -7,24 +7,31 @@ SPDX-License-Identifier: CC-BY-4.0
 
 These records start from the decisions in section 18.1 of the [design document](../design/platform-plan.md). Status is accepted. The date is 2026-11-23 unless a record says otherwise.
 
-A later change to a port, the project document schema, the public tool contract, a security control, or the governance rules adds the next number. An ADR wins over the design document where they disagree. The current product is [0033](0033-cut-chat.md) and [0035](0035-cut-first-draft.md).
+A later change to a port, the project document schema, the public tool contract, a security control, or the governance rules adds the next number. An ADR wins over the design document where they disagree. The current product is [0041](0041-talking-head-editor.md): a talking-head editor in the web app that makes the rough cut on upload and fixes it on a timeline. The rough cut also drops retakes with a language model ([0042](0042-retakes-with-a-language-model.md)). The same tools reach AI agents through the MCP servers and the CLI from [0039](0039-agent-first-mcp-and-cli.md). Agents sign in through [0040](0040-mcp-sign-in.md). The web app's stack is [0036](0036-web-app-nextjs-shadcn.md). The timeline tools began in [0037](0037-own-agent-harness.md). The chat in [0038](0038-agent-chat.md) was deleted. [0035](0035-cut-first-draft.md) still sets the upload limits.
 
-| ADR                                                                                   | Title                                                                |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [0003-self-host-first](0003-self-host-first.md)                                       | Self-host first, multi-user, no billing                              |
-| [0004-apache-2-0](0004-apache-2-0.md)                                                 | Licence the project under Apache-2.0                                 |
-| [0005-region-ap-south-1](0005-region-ap-south-1.md)                                   | Deploy in ap-south-1 with default CloudFront domains                 |
-| [0006-supabase-and-s3](0006-supabase-and-s3.md)                                       | Supabase for data and auth, S3 for files                             |
-| [0007-hosted-supabase](0007-hosted-supabase.md)                                       | Use hosted Supabase, and keep the data layer portable                |
-| [0012-solid-and-open-source-practice](0012-solid-and-open-source-practice.md)         | Apply SOLID and the open-source baseline from the first commit       |
-| [0016-dco-and-maintainer-governance](0016-dco-and-maintainer-governance.md)           | Use the DCO and maintainer-led governance                            |
-| [0020-dashboard-without-prompt-box](0020-dashboard-without-prompt-box.md)             | The dashboard connects an agent and shows videos                     |
-| [0021-agent-connection-is-phase-one](0021-agent-connection-is-phase-one.md)           | Ship the agent connection in phase one                               |
-| [0023-marketing-site-nextjs](0023-marketing-site-nextjs.md)                           | Build the marketing site with Next.js static export                  |
-| [0024-project-is-open-source](0024-project-is-open-source.md)                         | The whole project is open source                                     |
-| [0025-defer-codeql-and-dependency-review](0025-defer-codeql-and-dependency-review.md) | Defer CodeQL and dependency review until the repository can run them |
-| [0026-project-document-schema](0026-project-document-schema.md)                       | Project document schema version 1                                    |
-| [0027-ports-and-local-adapters](0027-ports-and-local-adapters.md)                     | Ports ship with a local adapter and a fake                           |
-| [0028-public-tool-contract](0028-public-tool-contract.md)                             | One registry for MCP, REST and the CLI                               |
-| [0033-cut-chat](0033-cut-chat.md)                                                     | Cut a phone video in a chat                                          |
-| [0035-cut-first-draft](0035-cut-first-draft.md)                                       | Draft a cut from the spoken words                                    |
+| ADR                                                                                   | Title                                                                  |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [0003-self-host-first](0003-self-host-first.md)                                       | Self-host first, multi-user, no billing                                |
+| [0004-apache-2-0](0004-apache-2-0.md)                                                 | Licence the project under Apache-2.0                                   |
+| [0005-region-ap-south-1](0005-region-ap-south-1.md)                                   | Deploy in ap-south-1 with default CloudFront domains                   |
+| [0006-supabase-and-s3](0006-supabase-and-s3.md)                                       | Supabase for data and auth, S3 for files                               |
+| [0007-hosted-supabase](0007-hosted-supabase.md)                                       | Use hosted Supabase, and keep the data layer portable                  |
+| [0012-solid-and-open-source-practice](0012-solid-and-open-source-practice.md)         | Apply SOLID and the open-source baseline from the first commit         |
+| [0016-dco-and-maintainer-governance](0016-dco-and-maintainer-governance.md)           | Use the DCO and maintainer-led governance                              |
+| [0020-dashboard-without-prompt-box](0020-dashboard-without-prompt-box.md)             | The dashboard connects an agent and shows videos                       |
+| [0021-agent-connection-is-phase-one](0021-agent-connection-is-phase-one.md)           | Ship the agent connection in phase one                                 |
+| [0023-marketing-site-nextjs](0023-marketing-site-nextjs.md)                           | Build the marketing site with Next.js static export                    |
+| [0024-project-is-open-source](0024-project-is-open-source.md)                         | The whole project is open source                                       |
+| [0025-defer-codeql-and-dependency-review](0025-defer-codeql-and-dependency-review.md) | Defer CodeQL and dependency review until the repository can run them   |
+| [0026-project-document-schema](0026-project-document-schema.md)                       | Project document schema version 1                                      |
+| [0027-ports-and-local-adapters](0027-ports-and-local-adapters.md)                     | Ports ship with a local adapter and a fake                             |
+| [0028-public-tool-contract](0028-public-tool-contract.md)                             | One registry for MCP, REST and the CLI                                 |
+| [0033-cut-chat](0033-cut-chat.md)                                                     | Cut a phone video in a chat                                            |
+| [0035-cut-first-draft](0035-cut-first-draft.md)                                       | Draft a cut from the spoken words                                      |
+| [0036-web-app-nextjs-shadcn](0036-web-app-nextjs-shadcn.md)                           | Build the web app with Next.js and the shadcn preset, hosted on Vercel |
+| [0037-own-agent-harness](0037-own-agent-harness.md)                                   | Run our own editing agent on the AI SDK, editing a timeline            |
+| [0038-agent-chat](0038-agent-chat.md)                                                 | Run the editing agent behind the Cut chat, on any configured model     |
+| [0039-agent-first-mcp-and-cli](0039-agent-first-mcp-and-cli.md)                       | Agent first: the editing tools over MCP and the CLI                    |
+| [0040-mcp-sign-in](0040-mcp-sign-in.md)                                               | Sign MCP clients in with Invook's own OAuth server                     |
+| [0041-talking-head-editor](0041-talking-head-editor.md)                               | A talking-head editor in the web app                                   |
+| [0042-retakes-with-a-language-model](0042-retakes-with-a-language-model.md)           | Cut retakes with a language model                                      |

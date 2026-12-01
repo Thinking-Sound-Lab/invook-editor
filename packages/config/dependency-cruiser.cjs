@@ -18,6 +18,9 @@ module.exports = {
       path: ownTreeOnly,
     },
     tsPreCompilationDeps: true,
+    // The web app's tsconfig holds the only path aliases in the tree: `@/*` for
+    // the Next.js app and `@invook/ui/*` for shadcn components.
+    tsConfig: { fileName: "apps/web/tsconfig.json" },
     enhancedResolveOptions: {
       exportsFields: ["exports"],
       conditionNames: ["development", "import", "default"],

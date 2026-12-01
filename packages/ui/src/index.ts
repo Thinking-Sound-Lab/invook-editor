@@ -3,10 +3,8 @@
 
 /**
  * Scaffold marker for `@invook/ui`. Not a public API.
- * Shared React components. The dashboard milestone extends this module.
+ * Components are imported by path, as shadcn adds them:
+ * `@invook/ui/components/button`, `@invook/ui/lib/utils`, `@invook/ui/globals.css`.
  */
 
 export const packageId = "@invook/ui" as const;
-
-export { Button } from "./button.js";
-export { cn } from "./cn.js";

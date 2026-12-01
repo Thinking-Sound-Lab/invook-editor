@@ -6,8 +6,6 @@ import type { Platform } from "@invook/core";
 import { createPostgresGateway, type Actor } from "@invook/db-postgres";
 import { createBlobStore, createS3ObjectClient, ensureBucket } from "@invook/storage-s3";
 import { createApp, type RequestActor } from "./app.js";
-import { modelPlanFromEnv } from "./cut-model.js";
-import { transcribeFromEnv } from "./cut-transcribe.js";
 
 export interface ServiceConfig {
   readonly databaseUrl: string;
@@ -108,15 +106,11 @@ export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
     config.jwksUrl ??
     (config.supabaseUrl ? `${config.supabaseUrl}/auth/v1/.well-known/jwks.json` : undefined);
   const issuer = config.supabaseUrl ? `${config.supabaseUrl}/auth/v1` : undefined;
-  const planCut = modelPlanFromEnv(env);
-  const transcribe = transcribeFromEnv(env);
   const app = createApp({
     openPlatform: runtime.openPlatform,
     dev: config.dev,
     origin: config.origin,
     webOrigin: config.webOrigin ?? "http://127.0.0.1:5173",
-    ...(planCut ? { planCut } : {}),
-    ...(transcribe ? { transcribe } : {}),
     ...(issuer && jwksUrl
       ? {
           tokenVerifier: createRemoteSupabaseVerifier({
@@ -124,7 +118,6 @@ export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
             audience: config.audience,
             jwksUrl,
           }),
-          authorizationServers: [config.supabaseUrl ?? issuer],
         }
       : {}),
   });

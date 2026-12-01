@@ -5,11 +5,20 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Invook
 
-Invook is an open-source browser editor for one phone video. Home lists exported cuts. Cut uploads an mp4 or mov. An empty send drafts a shorter cut from the spoken words: silence, filler words, and air gaps come out. A typed time range still trims or drops a span with CPU ffmpeg. A file over 1 GB or longer than 15 minutes is refused. Profile is sign-in. The same cut tools are on the CLI and the MCP server.
+Invook is an open-source editor for talking-head and UGC video. Upload one take or several, and Invook makes the first rough cut straight away:
+
+- every silence before, between and after the words;
+- filler words (um, uh, you know, I mean, a filler "like");
+- pauses longer than 0.4 s;
+- retakes: when a line is said more than once, a language model keeps the last clean take and drops the earlier attempts, false starts and stumbles.
+
+The editor then shows the cut on a timeline with thumbnails and the waveform, laid out like a phone video editor. Drag a piece's handle to trim it to the frame, put back any part that was cut, reorder the takes, and play the result in the browser without waiting for a render. Export renders the mp4 once. A file over 1 GB or longer than 15 minutes is refused.
+
+The same editing tools reach AI agents. Claude, ChatGPT, Cursor or any MCP client can edit a project through the API's `/mcp`, or files on the user's own computer through `invook mcp --local`. Connect makes an API key and shows each client's setup.
 
 Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.
 
-The product is recorded in [ADR 0033](docs/adr/0033-cut-chat.md) and [ADR 0035](docs/adr/0035-cut-first-draft.md). The November 2026 planning draft, [docs/design/platform-plan.md](docs/design/platform-plan.md), describes a scene editor that is not in this tree. Later decisions are in [docs/adr/](docs/adr/).
+The editor is recorded in [ADR 0041](docs/adr/0041-talking-head-editor.md), and the agent tools in [ADR 0039](docs/adr/0039-agent-first-mcp-and-cli.md). The November 2026 planning draft, [docs/design/platform-plan.md](docs/design/platform-plan.md), describes a scene editor that is not in this tree. Later decisions are in [docs/adr/](docs/adr/).
 
 ## Licence
 
@@ -51,22 +60,55 @@ curl -s -X POST http://127.0.0.1:3000/v1/dev/keys
 # set INVOOK_API_KEY from the token field, then:
 pnpm --filter @invook/cli exec invook whoami
 pnpm --filter @invook/cli exec invook project create --name "Demo"
-pnpm --filter @invook/cli exec invook cut trim --asset-id <id> --start 0 --end 1
+pnpm --filter @invook/cli exec invook edit list-sources --project <projectId>
 ```
 
 `POST /mcp` speaks MCP with the same bearer token. The API verifies Supabase JWTs against the project's JWKS when `SUPABASE_URL` is set. `INVOOK_DEV` exposes `POST /v1/dev/keys` for a local machine. Leave it unset anywhere else. `invook login` prints a Profile URL on the web app, which confirms the pairing code.
 
 Do not add cloud account credentials to the repository.
 
+## Quickest local run
+
+`pnpm dev:local` needs no Docker or Supabase. It keeps projects and uploads in memory, so a restart forgets them. It needs ffmpeg (`brew install ffmpeg`, or `INVOOK_FFMPEG`). Copy `.env.example` to `.env`; `DEEPGRAM_API_KEY` or `OPENAI_API_KEY` there gives the tools word times. Then open the web address it prints, sign up with any display name, and choose New video.
+
+## Run in Docker
+
+`pnpm docker:up` builds and starts two containers from `docker-compose.app.yml`:
+
+- **API:** the API with ffmpeg beside it, the image that runs on AWS (`apps/api/Dockerfile`).
+- **Web:** the web app, for local use; production runs it on Vercel.
+
+Keys come from `.env` when the containers start and are never copied into an image. The web app is at <http://127.0.0.1:5174> and the API at <http://127.0.0.1:3000>; both listen on loopback only. Projects and uploads live in the API's memory, so `pnpm docker:down` forgets them. After editing `.env`, run `pnpm docker:up` again to restart with the new keys.
+
+## Connect an AI agent
+
+Add Invook to your AI with the MCP address, `<api>/mcp` (`http://127.0.0.1:3000/mcp` in the Docker stack). claude.ai, ChatGPT, and Claude Code sign you in through Invook ([ADR 0040](docs/adr/0040-mcp-sign-in.md)). They open the consent page in the web app, you choose Allow, and they can edit your videos. For example:
+
+```sh
+claude mcp add --transport http invook http://127.0.0.1:3000/mcp
+# then run /mcp in Claude Code and choose Authenticate
+```
+
+claude.ai and ChatGPT reach the server from the internet, so they need Invook at a public https address. Production sets `INVOOK_OAUTH_SECRET`, so sign-ins survive restarts.
+
+Clients that cannot sign in, such as Cursor and `invook mcp`, use an API key from the Connect page. That page also lists connected apps and disconnects them.
+
+Then ask the agent to edit. It creates a project and sends you to the Upload page for the video. It edits with the tools and replies with a link to the render.
+
+To edit files on your own computer instead, with nothing uploaded, run `claude mcp add invook-local -- invook mcp --local` (it needs ffmpeg). The same tools work from a terminal, for example `invook edit rough-cut --project <id> --source-id s1`; run `invook --help` for the list.
+
 ## Repository map
 
 The tree is the cut editor.
 
-- `apps/web` — Home, Cut, and Profile.
-- `apps/api` — REST and MCP. Only apps construct adapters.
-- `apps/cli` — `invook` command and the stdio MCP server.
+- `apps/web` — marketing page, sign-in and sign-up, then Home, Upload, the editor at `/edit`, Connect, and Profile. Next.js with the shadcn theme from `packages/ui`.
+- `apps/api` — REST and the hosted MCP server, with the editing tools over stored projects. Only apps construct adapters.
+- `apps/cli` — the `invook` command, `invook mcp` for an Invook account, and `invook mcp --local` for files on this computer.
 - `packages/` — domain, ports, core, contract, and adapters.
-- `packages/renderer` — CPU ffmpeg trim, drop, and join.
+- `packages/editor` — the editing tools every agent uses, the media workspace over ffmpeg, and the guide agents read.
+- `packages/adapters/ai-models` — word times from Deepgram or OpenAI speech, chosen by which key is set.
+- `packages/schema` — stored shapes, including the timeline the agent edits.
+- `packages/renderer` — CPU ffmpeg: probing, silence and shot detection, contact sheets and frames, and multi-source timeline renders.
 - `packages/adapters/` — one package per external system. Adapters do not import each other.
 - `supabase/` — local stack, migrations, and policy tests.
 - `third_party/ffmpeg/` — separate ffmpeg build. No binary.

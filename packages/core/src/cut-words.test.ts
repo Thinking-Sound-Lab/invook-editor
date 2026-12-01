@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { draftSummary, planFirstDraft } from "./cut-words.js";
+import { labelSpeech, planFirstDraft } from "./cut-words.js";
 
 describe("first draft from word times", () => {
   it("keeps the spoken words and leaves silence, um, you know, and the air gap out", () => {
@@ -22,7 +22,35 @@ describe("first draft from word times", () => {
       { start: 0.94, end: 1.46 },
       { start: 3.54, end: 4.06 },
     ]);
-    expect(draftSummary(draft)).toBe("First draft. Dropped silence, filler words, and air gaps.");
+  });
+
+  it("drops a retake's words with the air around them, and marks them", () => {
+    // "so today I want, so today I want to show you": the first attempt goes.
+    const transcript = {
+      words: [
+        { text: "so", start: 0.5, end: 0.7 },
+        { text: "today", start: 0.75, end: 1.1 },
+        { text: "I", start: 1.15, end: 1.25 },
+        { text: "want", start: 1.3, end: 1.5 },
+        { text: "so", start: 2.2, end: 2.4 },
+        { text: "today", start: 2.45, end: 2.8 },
+        { text: "I", start: 2.85, end: 2.95 },
+        { text: "want", start: 3.0, end: 3.2 },
+        { text: "to", start: 3.25, end: 3.35 },
+        { text: "show", start: 3.4, end: 3.7 },
+        { text: "you", start: 3.75, end: 4.0 },
+      ],
+    };
+    const retakes = [{ from: 0, to: 3, note: "said again" }];
+    expect(planFirstDraft(transcript, 5, { retakes }).spans).toEqual([{ start: 2.14, end: 4.06 }]);
+    const tokens = labelSpeech(transcript, retakes);
+    expect(tokens.filter((token) => token.retake).map((token) => token.text)).toEqual([
+      "so",
+      "today",
+      "I",
+      "want",
+    ]);
+    expect(tokens[4]?.retake).toBeUndefined();
   });
 
   it("keeps like when it sits inside a tight phrase", () => {
@@ -37,7 +65,6 @@ describe("first draft from word times", () => {
       1.5,
     );
     expect(draft.spans).toEqual([{ start: 0.14, end: 1.16 }]);
-    expect(draft.fillers).toBe(false);
   });
 
   it("keeps a tight leading like and a tight trailing like", () => {
@@ -51,7 +78,6 @@ describe("first draft from word times", () => {
       1.2,
     );
     expect(leading.spans).toEqual([{ start: 0.14, end: 0.96 }]);
-    expect(leading.fillers).toBe(false);
 
     const trailing = planFirstDraft(
       {
@@ -63,7 +89,6 @@ describe("first draft from word times", () => {
       1,
     );
     expect(trailing.spans).toEqual([{ start: 0.14, end: 0.76 }]);
-    expect(trailing.fillers).toBe(false);
   });
 
   it("drops like when a pause sets it apart from the words on both sides", () => {
@@ -81,7 +106,6 @@ describe("first draft from word times", () => {
       { start: 0.04, end: 0.46 },
       { start: 1.94, end: 2.36 },
     ]);
-    expect(draft.fillers).toBe(true);
   });
 
   it("keeps you and know when a long gap separates them", () => {
@@ -98,30 +122,47 @@ describe("first draft from word times", () => {
       { start: 0.14, end: 0.56 },
       { start: 1.94, end: 2.46 },
     ]);
-    expect(draft.fillers).toBe(false);
-    expect(draft.airGaps).toBe(true);
   });
 
   it("keeps the content word when one token mixes a filler with speech", () => {
     const draft = planFirstDraft({ words: [{ text: "um hello", start: 0.2, end: 1.2 }] }, 1.5);
     expect(draft.spans).toEqual([{ start: 0.7, end: 1.26 }]);
-    expect(draft.fillers).toBe(true);
   });
 
   it("keeps a non-Latin transcript as speech", () => {
     const draft = planFirstDraft({ words: [{ text: "नमस्ते", start: 0.4, end: 1.0 }] }, 1.5);
     expect(draft.spans).toEqual([{ start: 0.34, end: 1.06 }]);
-    expect(draft.fillers).toBe(false);
   });
 
-  it("names a trailing silence without claiming fillers or air gaps", () => {
+  it("drops the silence after the last word", () => {
     const draft = planFirstDraft({ words: [{ text: "hello", start: 0, end: 0.5 }] }, 2);
-    expect(draftSummary(draft)).toBe("First draft. Dropped the trailing silence.");
+    expect(draft.spans).toEqual([{ start: 0, end: 0.56 }]);
   });
 
   it("refuses a transcript that is only filler", () => {
     expect(() => planFirstDraft({ words: [{ text: "um", start: 0.2, end: 0.5 }] }, 1)).toThrow(
       /no speech to keep/,
     );
+  });
+});
+
+describe("labelSpeech", () => {
+  it("keeps the transcribed spelling and marks filler", () => {
+    const tokens = labelSpeech({
+      words: [
+        { text: "So,", start: 0, end: 0.2 },
+        { text: "um", start: 0.3, end: 0.5 },
+        { text: "you", start: 0.6, end: 0.7 },
+        { text: "know", start: 0.7, end: 0.9 },
+        { text: "Mumbai.", start: 1, end: 1.4 },
+      ],
+    });
+    expect(tokens.map((token) => [token.text, token.filler])).toEqual([
+      ["So,", false],
+      ["um", true],
+      ["you", true],
+      ["know", true],
+      ["Mumbai.", false],
+    ]);
   });
 });

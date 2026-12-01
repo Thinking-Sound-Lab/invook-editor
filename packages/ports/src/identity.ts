@@ -31,5 +31,6 @@ export interface Principal {
   readonly email: string | null;
   readonly clientId: string | null;
   readonly permissions: readonly Permission[];
-  readonly tokenKind: "api-key" | "supabase";
+  /** oauth: an AI client signed in through Invook's authorization server, acting under a grant. */
+  readonly tokenKind: "api-key" | "supabase" | "oauth";
 }

@@ -1,0 +1,25 @@
+<!--
+SPDX-FileCopyrightText: 2026 Invook contributors
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Notes for coding agents
+
+## Run the application in Docker
+
+Always use Docker to run the application. Do not start it on the host with `pnpm dev`, `pnpm dev:local`, `next dev`, `next start`, or by running the API directly.
+
+- Start: `pnpm docker:up`. It builds the API and web images from `docker-compose.app.yml` and starts both containers in the background.
+- Stop: `pnpm docker:down`.
+- Web app: <http://127.0.0.1:5174>. API: <http://127.0.0.1:3000>. Both listen on loopback only.
+- After changing code or `.env`, run `pnpm docker:up` again to rebuild the images and restart the containers.
+- Logs: `docker compose -f docker-compose.app.yml logs -f api` (or `web`).
+- Keys come from `.env` (see `.env.example`) when the containers start. Never copy `.env` into an image.
+- The API image has its own ffmpeg, so the host does not need ffmpeg to run the app.
+- The API keeps projects, uploads, and chats in memory, so stopping the containers forgets them.
+
+Checks are not the application. `pnpm test`, `pnpm typecheck`, `pnpm lint`, and the other check scripts still run on the host.
+
+## Product shape
+
+Invook is a talking-head editor ([ADR 0041](docs/adr/0041-talking-head-editor.md)). A creator uploads one or more takes, the editor makes the rough cut (silence, filler words, pauses), and they fix it on a timeline at `/edit?project=<id>` before exporting. The same editing tools reach AI agents through the MCP servers and the CLI ([ADR 0039](docs/adr/0039-agent-first-mcp-and-cli.md)). The tools live once in `packages/editor`. A new tool goes there, and the hosted MCP server (`apps/api/src/mcp.ts`), the CLI's servers (`apps/cli/src/stdio.ts`), `invook edit` and the web editor (through `POST /v1/projects/:projectId/edit/:tool`) all pick it up. The web editor's reads are in `apps/api/src/editor-routes.ts`; its cut model and preview player are in `apps/web/lib/`.

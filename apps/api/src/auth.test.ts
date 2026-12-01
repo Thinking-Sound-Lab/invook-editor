@@ -124,7 +124,6 @@ describe("API authentication", () => {
         audience: origin,
         jwksUrl: `${jwks.url}/jwks`,
       }),
-      authorizationServers: [issuer],
     });
     const sign = (claims: Record<string, string>) =>
       new SignJWT(claims)

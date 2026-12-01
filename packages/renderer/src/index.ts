@@ -3,13 +3,21 @@
 
 export const packageId = "@invook/renderer" as const;
 
-export { assertH264Encoder, createProcessFfmpegRunner, ffmpegVersion } from "./ffmpeg/runner.js";
+export { createProcessFfmpegRunner } from "./ffmpeg/runner.js";
 export type { FfmpegRunner } from "./ffmpeg/runner.js";
+export { parseProbe, readMediaInfo } from "./ffmpeg/probe.js";
+export type { MediaInfo } from "./ffmpeg/probe.js";
+export { extractFrame, probeMediaFile, renderClips, renderPlan } from "./ffmpeg/timeline.js";
 export {
-  dropSpanMedia,
-  keepSpansMedia,
-  parseProbe,
-  readMediaInfo,
-  trimMedia,
-} from "./ffmpeg/cut.js";
-export type { CutMedia, MediaInfo } from "./ffmpeg/cut.js";
+  audioPeaks,
+  contactSheet,
+  detectScenes,
+  detectSilences,
+  filmstrip,
+  parseSceneTimes,
+  parseSilences,
+  peaksFromPcm,
+  speechWavFile,
+} from "./ffmpeg/analysis.js";
+export type { Filmstrip, Span } from "./ffmpeg/analysis.js";
+export type { RenderClip, RenderQuality, RenderSource } from "./ffmpeg/timeline.js";

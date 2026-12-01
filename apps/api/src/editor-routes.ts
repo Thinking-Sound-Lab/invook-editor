@@ -1,0 +1,244 @@
+// SPDX-FileCopyrightText: 2026 Invook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { Readable } from "node:stream";
+import type { Context, Hono } from "hono";
+import { getProject, InvookError, type Platform } from "@invook/core";
+import { PEAKS_PER_SECOND } from "@invook/editor";
+import type { Principal } from "@invook/ports";
+import { videoClips } from "@invook/schema";
+import type { ProjectWorkspaces } from "./project-workspaces.js";
+
+/** One video in the editor, with a link the browser can play and seek. */
+export type EditorSource = {
+  readonly id: string;
+  readonly assetId: string;
+  readonly filename: string;
+  readonly durationSeconds: number;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly fps: number | null;
+  readonly hasAudio: boolean;
+  readonly mediaUrl: string;
+  /** Word times already made for this video, each marked when it is filler; null before any. */
+  readonly words:
+    | readonly {
+        readonly text: string;
+        readonly start: number;
+        readonly end: number;
+        readonly filler: boolean;
+        /** Part of an attempt the rough cut dropped as a retake. */
+        readonly retake?: boolean;
+      }[]
+    | null;
+};
+
+/** What the web editor needs to draw a project: its videos and the cut. */
+export type EditorState = {
+  readonly projectId: string;
+  readonly name: string;
+  /** The timeline revision the clips are from. */
+  readonly revision: number;
+  /** Whether the server can make word times. Without them cuts come from the sound level. */
+  readonly transcribes: boolean;
+  /** Whether the rough cut also drops retakes, with a language model. */
+  readonly findsRetakes: boolean;
+  readonly sources: readonly EditorSource[];
+  readonly clips: readonly {
+    readonly sourceId: string;
+    readonly in: number;
+    readonly out: number;
+  }[];
+};
+
+function requireRead(principal: Principal): void {
+  if (!principal.permissions.includes("projects:read")) {
+    throw new InvookError("E_FORBIDDEN", "The editor needs the projects:read permission");
+  }
+}
+
+/**
+ * The web editor's reads. Changes to the cut go through the editing tools at
+ * POST /v1/projects/:projectId/edit/:tool, the same tools agents use.
+ */
+export function editorRoutes(
+  app: Hono,
+  deps: {
+    readonly use: (actor: { readonly kind: "user"; readonly userId: string }) => Platform;
+    readonly session: (header: string | undefined) => Promise<Principal | null>;
+    readonly unauthorized: (context: Context) => Response;
+    readonly fail: (context: Context, error: unknown) => Response;
+    readonly workspaces: ProjectWorkspaces;
+  },
+): void {
+  const { use, session, unauthorized, fail, workspaces } = deps;
+
+  app.get("/v1/projects/:projectId/editor", async (context) => {
+    const principal = await session(context.req.header("authorization"));
+    if (!principal) {
+      return unauthorized(context);
+    }
+    try {
+      requireRead(principal);
+      const platform = use({ kind: "user", userId: principal.userId });
+      const projectId = context.req.param("projectId");
+      const project = await getProject(platform, principal, { projectId });
+      const workspace = await workspaces.open(platform, principal, projectId);
+      const sources: EditorSource[] = [];
+      for (const source of workspace.sources()) {
+        const asset = source.assetId ? await platform.assets.get(source.assetId) : null;
+        if (!asset) {
+          continue;
+        }
+        sources.push({
+          id: source.id,
+          assetId: asset.id,
+          filename: source.filename,
+          durationSeconds: source.durationSeconds,
+          width: source.width,
+          height: source.height,
+          fps: source.info.fps,
+          hasAudio: source.hasAudio,
+          mediaUrl: workspaces.mediaUrl(asset.id),
+          words: await workspaces.storedWords(platform, asset),
+        });
+      }
+      const timeline = workspace.hasTimeline() ? workspace.timeline() : null;
+      const state: EditorState = {
+        projectId,
+        name: project.name,
+        revision: timeline?.revision ?? 0,
+        transcribes: workspaces.canTranscribe(),
+        findsRetakes: workspaces.canFindRetakes(),
+        sources,
+        clips: timeline
+          ? videoClips(timeline).map((clip) => ({
+              sourceId: clip.sourceId,
+              in: clip.in,
+              out: clip.out,
+            }))
+          : [],
+      };
+      return context.json(state);
+    } catch (error) {
+      return fail(context, error);
+    }
+  });
+
+  app.get("/v1/projects/:projectId/sources/:sourceId/peaks", async (context) => {
+    const principal = await session(context.req.header("authorization"));
+    if (!principal) {
+      return unauthorized(context);
+    }
+    try {
+      requireRead(principal);
+      const platform = use({ kind: "user", userId: principal.userId });
+      const workspace = await workspaces.open(platform, principal, context.req.param("projectId"));
+      const peaks = await workspace.peaks(context.req.param("sourceId"));
+      return context.json(
+        { perSecond: PEAKS_PER_SECOND, peaks: Buffer.from(peaks).toString("base64") },
+        200,
+        { "cache-control": "private, max-age=3600" },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimelineEditError") {
+        return fail(context, new InvookError("E_NOT_FOUND", error.message));
+      }
+      return fail(context, error);
+    }
+  });
+
+  app.get("/v1/projects/:projectId/sources/:sourceId/filmstrip", async (context) => {
+    const principal = await session(context.req.header("authorization"));
+    if (!principal) {
+      return unauthorized(context);
+    }
+    try {
+      requireRead(principal);
+      const platform = use({ kind: "user", userId: principal.userId });
+      const workspace = await workspaces.open(platform, principal, context.req.param("projectId"));
+      const strip = await workspace.filmstrip(context.req.param("sourceId"));
+      return context.json(
+        {
+          every: strip.every,
+          count: strip.count,
+          columns: strip.columns,
+          tileWidth: strip.tileWidth,
+          tileHeight: strip.tileHeight,
+          jpeg: Buffer.from(strip.jpeg).toString("base64"),
+        },
+        200,
+        { "cache-control": "private, max-age=3600" },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimelineEditError") {
+        return fail(context, new InvookError("E_NOT_FOUND", error.message));
+      }
+      return fail(context, error);
+    }
+  });
+}
+
+/**
+ * A file as an HTTP response that honours one byte range, so a video element
+ * can seek without downloading the whole file first.
+ */
+export async function sendFile(
+  path: string,
+  range: string | undefined,
+  headers: Readonly<Record<string, string>>,
+): Promise<Response> {
+  const size = (await stat(path)).size;
+  const base = { ...headers, "accept-ranges": "bytes" };
+  const wanted = range ? parseRange(range, size) : null;
+  if (range && !wanted) {
+    return new Response(null, {
+      status: 416,
+      headers: { ...base, "content-range": `bytes */${size}` },
+    });
+  }
+  const start = wanted?.start ?? 0;
+  const end = wanted?.end ?? size - 1;
+  const body =
+    size === 0
+      ? null
+      : (Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream<Uint8Array>);
+  return new Response(body, {
+    status: wanted ? 206 : 200,
+    headers: {
+      ...base,
+      "content-length": String(size === 0 ? 0 : end - start + 1),
+      ...(wanted ? { "content-range": `bytes ${start}-${end}/${size}` } : {}),
+    },
+  });
+}
+
+/** One `bytes=` range, clamped to the file; null when it cannot be served. */
+export function parseRange(
+  header: string,
+  size: number,
+): { readonly start: number; readonly end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || size === 0) {
+    return null;
+  }
+  const [, from, to] = match;
+  if (from === "" && to === "") {
+    return null;
+  }
+  if (from === "") {
+    const suffix = Number(to);
+    if (suffix === 0) {
+      return null;
+    }
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(from);
+  const end = to === "" ? size - 1 : Math.min(Number(to), size - 1);
+  if (start >= size || end < start) {
+    return null;
+  }
+  return { start, end };
+}

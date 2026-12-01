@@ -12,6 +12,10 @@
     "@invook/site#typecheck": {
       "dependsOn": ["@invook/site#build"],
       "outputs": []
+    },
+    "@invook/web#typecheck": {
+      "dependsOn": ["@invook/web#build"],
+      "outputs": []
     }
   }
 }

@@ -29,7 +29,7 @@ async function rpc(
 }
 
 describe("MCP tools", () => {
-  it("lists the cut tools and creates a project", async () => {
+  it("lists the editing tools and creates a project", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     const app = createApp({ platform, dev: true, origin });
     const key = (await (
@@ -39,15 +39,22 @@ describe("MCP tools", () => {
     expect(listed.status).toBe(200);
     const names = JSON.stringify(listed.body);
     expect(names).toContain("create_project");
-    expect(names).toContain("trim");
-    expect(names).toContain("drop_span");
-    expect(names).toContain("export_cut");
-    expect(names).not.toContain("render_frames");
-    expect(names).not.toContain("edit_timeline");
+    for (const removed of ['"trim"', '"drop_span"', '"export_cut"', "render_frames"]) {
+      expect(names).not.toContain(removed);
+    }
+    for (const editing of [
+      "list_sources",
+      "rough_cut",
+      "edit_timeline",
+      "get_timeline",
+      "render",
+    ]) {
+      expect(names).toContain(editing);
+    }
     const resources = await rpc(app, key.token, "resources/list", {}, 4);
     expect(resources.status).toBe(200);
     const resourceText = JSON.stringify(resources.body);
-    expect(resourceText).toContain("invook://guide/authoring");
+    expect(resourceText).toContain("invook://guide/editing");
     expect(resourceText).not.toContain("invook://schema/project");
     expect(resourceText).not.toContain("tracks");
 

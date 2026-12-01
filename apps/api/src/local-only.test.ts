@@ -161,4 +161,60 @@ describe("local-only dev guards", () => {
     expect(written.status).toBe(200);
     expect(await objectText(platform, key)).toBe("fresh");
   });
+
+  it("accepts uploads signed by the in-memory platform it made, with no secret configured", async () => {
+    delete process.env.INVOOK_UPLOAD_SECRET;
+    const app = createApp({ dev: true, origin });
+    const key = (await (
+      await app.request("/v1/dev/keys", { method: "POST", body: "{}" })
+    ).json()) as { token: string };
+    const auth = { authorization: `Bearer ${key.token}`, "content-type": "application/json" };
+    const project = (await (
+      await app.request("/v1/projects", { method: "POST", headers: auth, body: '{"name":"Cuts"}' })
+    ).json()) as { projectId: string };
+    const upload = (await (
+      await app.request(`/v1/projects/${project.projectId}/uploads`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ filename: "a.mp4", sizeBytes: 4, contentType: "video/mp4" }),
+      })
+    ).json()) as { uploadUrl: string };
+    const url = new URL(upload.uploadUrl);
+    const put = await app.request(`${url.pathname}${url.search}`, { method: "PUT", body: "data" });
+    expect(put.status).toBe(200);
+  });
+
+  it("issues dev keys to a private network only when told to, and never to a public one", async () => {
+    const platform = createLocalPlatform({ origin, uploadSecret: "real-upload-secret" });
+    const strict = createApp({ dev: true, platform, uploadSecret: "real-upload-secret" });
+    const gateway = await strict.request(
+      "/v1/dev/keys",
+      { method: "POST", body: "{}" },
+      peer("192.168.65.1"),
+    );
+    expect(gateway.status).toBe(403);
+
+    const container = createApp({
+      dev: true,
+      devTrustPrivateNetwork: true,
+      platform,
+      uploadSecret: "real-upload-secret",
+    });
+    for (const address of ["192.168.65.1", "172.17.0.1", "10.0.0.5", "::ffff:172.20.0.1"]) {
+      const allowed = await container.request(
+        "/v1/dev/keys",
+        { method: "POST", body: "{}" },
+        peer(address),
+      );
+      expect(allowed.status).toBe(200);
+    }
+    for (const address of ["203.0.113.8", "172.32.0.1", "8.8.8.8"]) {
+      const refused = await container.request(
+        "/v1/dev/keys",
+        { method: "POST", body: "{}" },
+        peer(address),
+      );
+      expect(refused.status).toBe(403);
+    }
+  });
 });

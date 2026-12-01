@@ -101,25 +101,26 @@ describe("invook cli", () => {
     ).toContain("Confirmed");
   });
 
-  it("sends the same trim tool the chat harness calls", async () => {
+  it("sends an editing tool to the project's edit route", async () => {
     let path = "";
     let body = "";
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input.toString());
       path = url.pathname;
       body = String(init?.body ?? "");
-      return new Response(
-        JSON.stringify({ assetId: "ast_cut", durationSeconds: 6, filename: "trim.mp4" }),
-        { headers: { "content-type": "application/json" } },
-      );
+      return new Response(JSON.stringify({ text: "Saved revision 1.", images: [] }), {
+        headers: { "content-type": "application/json" },
+      });
     };
     const result = await run(
-      ["cut", "trim", "--asset-id", "ast_source", "--start", "12", "--end", "18"],
+      ["edit", "rough-cut", "--project", "prj_1", "--source-id", "s1", "--apply", "false"],
       { fetch: fetchImpl, env: { INVOOK_API_URL: "http://127.0.0.1:3000" } },
     );
-    expect(result.exitCode).toBe(0);
-    expect(path).toBe("/v1/assets/ast_source/trim");
-    expect(JSON.parse(body)).toEqual({ start: 12, end: 18 });
-    expect((await run(["--help"])).stdout).toContain("invook cut drop");
+    expect(result).toEqual({ exitCode: 0, stdout: "Saved revision 1.\n" });
+    expect(path).toBe("/v1/projects/prj_1/edit/rough_cut");
+    expect(JSON.parse(body)).toEqual({ sourceId: "s1", apply: false });
+    const help = (await run(["--help"])).stdout;
+    expect(help).toContain("invook edit <tool>");
+    expect(help).not.toContain("invook cut");
   });
 });

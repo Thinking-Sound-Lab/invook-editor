@@ -6,6 +6,5 @@ import { packageId as schemaPackageId } from "@invook/schema";
 export const packageId = "@invook/contract" as const;
 export const dependsOn = [schemaPackageId] as const;
 
-export { authoringGuide, makeVideoPrompt } from "./guide.js";
-export { matchRest, operationByName, operationByTool, operations } from "./registry.js";
+export { matchRest, operationByTool, operations } from "./registry.js";
 export type { OperationDefinition, OperationName } from "./registry.js";

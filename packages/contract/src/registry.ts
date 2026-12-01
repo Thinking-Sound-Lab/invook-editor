@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { permissionSchema, type Permission } from "@invook/schema";
+import type { Permission } from "@invook/schema";
 import { z, type ZodType } from "zod";
 
 const id = z.string().trim().min(1).max(128);
-const seconds = z.number().finite();
 
 const projectSummary = z.object({
   projectId: id,
@@ -191,65 +190,9 @@ export const operations = [
     input: z.object({ assetId: id }),
     output: assetView,
   }),
-  operation({
-    name: "cuts.trim",
-    tool: "trim",
-    description:
-      "Keep the picture and sound from start to end of a video. Times are seconds. Returns a new video and leaves the source in place.",
-    permission: "assets:write",
-    readOnly: false,
-    destructive: false,
-    rest: { method: "POST", path: "/v1/assets/:assetId/trim" },
-    cli: ["cut", "trim"],
-    input: z.object({ assetId: id, start: seconds.nonnegative(), end: seconds.positive() }),
-    output: z.object({
-      assetId: id,
-      durationSeconds: z.number().positive(),
-      filename: z.string(),
-    }),
-  }),
-  operation({
-    name: "cuts.dropSpan",
-    tool: "drop_span",
-    description:
-      "Remove the span from start to end and join the parts that remain. Times are seconds. Returns a new video.",
-    permission: "assets:write",
-    readOnly: false,
-    destructive: false,
-    rest: { method: "POST", path: "/v1/assets/:assetId/drop" },
-    cli: ["cut", "drop"],
-    input: z.object({ assetId: id, start: seconds.nonnegative(), end: seconds.positive() }),
-    output: z.object({
-      assetId: id,
-      durationSeconds: z.number().positive(),
-      filename: z.string(),
-    }),
-  }),
-  operation({
-    name: "cuts.export",
-    tool: "export_cut",
-    description:
-      "Copy a cut into the library and return the path that plays and downloads the mp4.",
-    permission: "assets:write",
-    readOnly: false,
-    destructive: false,
-    rest: { method: "POST", path: "/v1/assets/:assetId/export" },
-    cli: ["cut", "export"],
-    input: z.object({ assetId: id }),
-    output: z.object({
-      assetId: id,
-      durationSeconds: z.number().positive(),
-      filename: z.string(),
-      mediaPath: z.string(),
-    }),
-  }),
 ] as const satisfies readonly OperationDefinition[];
 
 export type OperationName = (typeof operations)[number]["name"];
-
-export function operationByName(name: string): OperationDefinition | undefined {
-  return operations.find((item) => item.name === name);
-}
 
 export function operationByTool(tool: string): OperationDefinition | undefined {
   return operations.find((item) => item.tool === tool);
@@ -289,5 +232,3 @@ function matchPath(template: string, path: string): Record<string, string> | nul
   }
   return params;
 }
-
-export { permissionSchema };

@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0033: Cut a phone video in a chat
 
-- Status: accepted
+- Status: accepted. The chat loop is replaced by [ADR 0038](0038-agent-chat.md), and the `trim`, `drop_span`, and `export_cut` tools are removed by [ADR 0039](0039-agent-first-mcp-and-cli.md).
 - Date: 2026-11-24
 
 ## Context

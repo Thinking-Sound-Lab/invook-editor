@@ -9,25 +9,34 @@ export const packageId = "@invook/core" as const;
 export const dependsOn = [portsPackageId, schemaPackageId, contractPackageId] as const;
 
 export { completeUpload, createUpload, getAsset, listAssets, ownedAsset } from "./assets.js";
-export { dropCutSpan, exportCut, mediaPath, readCutVideo, trimCut } from "./cut.js";
-export { applyCutPlan, ensureExport, planCut, runCutHarness } from "./cut-harness.js";
+export { mediaPath, readCutVideo, saveRenderedCut } from "./cut.js";
+export { labelSpeech, planFirstDraft } from "./cut-words.js";
 export type {
-  CutHarnessResult,
-  CutStep,
-  CutToolResult,
-  CutTranscriber,
+  DraftCut,
+  DraftSpan,
+  RetakeCut,
+  SpeechToken,
   Transcript,
   TranscriptWord,
-} from "./cut-harness.js";
-export { draftSummary, planFirstDraft } from "./cut-words.js";
-export { phoneVideoLimitMessage } from "./phone-video.js";
-export { extractSpeechWav } from "./speech-wav.js";
+} from "./cut-words.js";
 export { callOperation } from "./dispatch.js";
+export {
+  ACCESS_TOKEN_SECONDS,
+  OAuthError,
+  OAuthServer,
+  clientName,
+  disconnect,
+  listConnections,
+} from "./oauth.js";
+export type { AuthorizeResult, OAuthErrorCode, TokenClaims, TokenResponse } from "./oauth.js";
+export { isMadeVideo, readEditing, saveEditing } from "./editing.js";
+export type { EditingState } from "./editing.js";
 export { InvookError } from "./errors.js";
 export type { ErrorCode, LintFinding } from "./errors.js";
 export type { Platform } from "./platform.js";
 export {
   confirmPairing,
+  createApiKey,
   createProject,
   getProject,
   hashApiKey,

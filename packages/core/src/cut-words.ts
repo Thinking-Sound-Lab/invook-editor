@@ -13,12 +13,6 @@ export type Transcript = {
   readonly words: readonly TranscriptWord[];
 };
 
-/** Turns video bytes into word times. The cut harness does not choose how. */
-export type CutTranscriber = (video: {
-  readonly bytes: Uint8Array;
-  readonly contentType: string;
-}) => Promise<Transcript>;
-
 export type DraftSpan = {
   readonly start: number;
   readonly end: number;
@@ -26,10 +20,6 @@ export type DraftSpan = {
 
 export type DraftCut = {
   readonly spans: readonly DraftSpan[];
-  readonly leadingSilence: boolean;
-  readonly trailingSilence: boolean;
-  readonly fillers: boolean;
-  readonly airGaps: boolean;
 };
 
 const FILLER_WORDS = new Set([
@@ -66,12 +56,33 @@ const PHRASE_GAP_SECONDS = 0.4;
 const WORD_PAD_SECONDS = 0.06;
 /** A gap between kept words longer than this is an air gap and is dropped. */
 const AIR_GAP_SECONDS = 0.4;
-const MIN_DROP_SECONDS = 0.05;
 
 type Piece = {
   readonly token: string;
+  /** The word as transcribed, with case and punctuation, when the word is one token. */
+  readonly display: string;
   readonly start: number;
   readonly end: number;
+};
+
+export type SpeechToken = {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+  readonly filler: boolean;
+  /** Part of an attempt the speaker made again, a false start, or a stumble. */
+  readonly retake?: boolean;
+};
+
+/**
+ * Words to drop because the speaker said them again or abandoned them:
+ * indexes into `labelSpeech(transcript)`, `from` to `to` inclusive.
+ */
+export type RetakeCut = {
+  readonly from: number;
+  readonly to: number;
+  /** A few words on why, such as "said again at 14.2s". */
+  readonly note: string;
 };
 
 type Span = {
@@ -83,7 +94,11 @@ type Span = {
  * Spans to keep so one ffmpeg pass can join the content words.
  * Silence, filler, and air stay outside those spans.
  */
-export function planFirstDraft(transcript: Transcript, durationSeconds: number): DraftCut {
+export function planFirstDraft(
+  transcript: Transcript,
+  durationSeconds: number,
+  options: { readonly retakes?: readonly RetakeCut[] } = {},
+): DraftCut {
   if (!(durationSeconds > 0)) {
     throw new InvookError("E_VALIDATION", "The video has no duration to cut.");
   }
@@ -94,7 +109,8 @@ export function planFirstDraft(transcript: Transcript, durationSeconds: number):
       "The transcript has no words, so the first draft cannot follow speech.",
     );
   }
-  const filler = fillerMask(pieces);
+  // Retakes go the way of filler: out of the cut, with the air around them.
+  const filler = withRetakes(fillerMask(pieces), options.retakes);
   const fillerSpans = mergeSpans(
     pieces.flatMap((piece, index) =>
       filler[index] ? [{ start: piece.start, end: piece.end }] : [],
@@ -110,41 +126,38 @@ export function planFirstDraft(transcript: Transcript, durationSeconds: number):
   if (spans.length === 0) {
     throw new InvookError("E_VALIDATION", "The first draft found no speech to keep.");
   }
-  const first = spans[0]!;
-  const last = spans.at(-1)!;
-  return {
-    spans,
-    leadingSilence: first.start > MIN_DROP_SECONDS,
-    trailingSilence: durationSeconds - last.end > MIN_DROP_SECONDS,
-    fillers: filler.some(Boolean),
-    airGaps: spans.some(
-      (span, index) => index > 0 && span.start - spans[index - 1]!.end > MIN_DROP_SECONDS,
-    ),
-  };
+  return { spans };
 }
 
-export function draftSummary(draft: DraftCut): string {
-  const { leadingSilence, trailingSilence, fillers, airGaps } = draft;
-  if (!leadingSilence && !trailingSilence && !fillers && !airGaps) {
-    return "First draft. The speech was already tight, so nothing was removed.";
+/** The words the first draft reads, in time order, each marked when the draft treats it as filler. */
+export function labelSpeech(
+  transcript: Transcript,
+  retakes: readonly RetakeCut[] = [],
+): SpeechToken[] {
+  const pieces = speechPieces(transcript.words);
+  const filler = fillerMask(pieces);
+  const dropped = withRetakes(
+    pieces.map(() => false),
+    retakes,
+  );
+  return pieces.map((piece, index) => ({
+    text: piece.display,
+    start: piece.start,
+    end: piece.end,
+    filler: filler[index] ?? false,
+    ...(dropped[index] ? { retake: true } : {}),
+  }));
+}
+
+function withRetakes(mask: boolean[], retakes: readonly RetakeCut[] | undefined): boolean[] {
+  for (const cut of retakes ?? []) {
+    const from = Math.max(0, Math.floor(cut.from));
+    const to = Math.min(mask.length - 1, Math.floor(cut.to));
+    for (let index = from; index <= to; index += 1) {
+      mask[index] = true;
+    }
   }
-  if (trailingSilence && !leadingSilence && !fillers && !airGaps) {
-    return "First draft. Dropped the trailing silence.";
-  }
-  if (leadingSilence && !trailingSilence && !fillers && !airGaps) {
-    return "First draft. Dropped the leading silence.";
-  }
-  const parts: string[] = [];
-  if (leadingSilence || trailingSilence) {
-    parts.push("silence");
-  }
-  if (fillers) {
-    parts.push("filler words");
-  }
-  if (airGaps) {
-    parts.push("air gaps");
-  }
-  return `First draft. Dropped ${joinEnglish(parts)}.`;
+  return mask;
 }
 
 function speechPieces(words: readonly TranscriptWord[]): Piece[] {
@@ -161,11 +174,12 @@ function splitWord(word: TranscriptWord): Piece[] {
     return [];
   }
   if (parts.length === 1) {
-    return [{ token: only, start: word.start, end: word.end }];
+    return [{ token: only, display: word.text.trim(), start: word.start, end: word.end }];
   }
   const slice = (word.end - word.start) / parts.length;
   return parts.map((token, index) => ({
     token,
+    display: token,
     start: word.start + slice * index,
     end: index === parts.length - 1 ? word.end : word.start + slice * (index + 1),
   }));
@@ -292,16 +306,6 @@ function tokens(text: string): string[] {
     .toLowerCase()
     .split(/[^\p{L}\p{N}']+/u)
     .filter((token) => token.length > 0);
-}
-
-function joinEnglish(parts: readonly string[]): string {
-  if (parts.length <= 1) {
-    return parts[0] ?? "";
-  }
-  if (parts.length === 2) {
-    return `${parts[0]} and ${parts[1]}`;
-  }
-  return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
 }
 
 function round3(value: number): number {

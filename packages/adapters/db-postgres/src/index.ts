@@ -7,10 +7,5 @@ export const packageId = "@invook/db-postgres" as const;
 export const adapterId = "db-postgres" as const;
 export const dependsOn = [portsPackageId] as const;
 
-export {
-  createPostgresGateway,
-  createPostgresRepositories,
-  createRepositories,
-  execSql,
-} from "./repositories.js";
+export { createPostgresGateway, createRepositories, execSql } from "./repositories.js";
 export type { Actor, Database, Repositories } from "./repositories.js";

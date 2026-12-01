@@ -20,17 +20,18 @@ describe("operation registry", () => {
     }
     expect(tools.has("create_project")).toBe(true);
     expect(tools.has("create_upload")).toBe(true);
-    expect(tools.has("trim")).toBe(true);
-    expect(tools.has("drop_span")).toBe(true);
-    expect(tools.has("export_cut")).toBe(true);
-    expect(tools.has("edit_timeline")).toBe(false);
+    // Cutting is the timeline tools in @invook/editor; the old one-shot cuts are gone.
+    for (const removed of ["trim", "drop_span", "export_cut", "edit_timeline"]) {
+      expect(tools.has(removed)).toBe(false);
+    }
     expect(tools.has("render_frames")).toBe(false);
     expect(tools.has("transcribe")).toBe(false);
   });
 
   it("matches path parameters", () => {
-    const matched = matchRest("POST", "/v1/assets/ast_1/trim");
-    expect(matched?.operation.tool).toBe("trim");
+    const matched = matchRest("POST", "/v1/assets/ast_1/complete");
+    expect(matched?.operation.tool).toBe("complete_upload");
     expect(matched?.params).toEqual({ assetId: "ast_1" });
+    expect(matchRest("POST", "/v1/assets/ast_1/trim")).toBeNull();
   });
 });

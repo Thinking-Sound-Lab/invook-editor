@@ -68,14 +68,8 @@ const migrate = spawn(process.execPath, ["scripts/db-migrate.mjs"], { stdio: "in
 await exitOf(migrate);
 
 const api = spawn("pnpm", ["--filter", "@invook/api", "start"], { stdio: "inherit", env });
-const web = spawn(
-  "pnpm",
-  ["--filter", "@invook/web", "dev", "--host", "127.0.0.1", "--port", "5173"],
-  {
-    stdio: "inherit",
-    env,
-  },
-);
+// The web app's dev script binds Next.js to 127.0.0.1:5173.
+const web = spawn("pnpm", ["--filter", "@invook/web", "dev"], { stdio: "inherit", env });
 for (const child of [...children, api, web]) {
   child.on("exit", (code) => {
     if (code) {

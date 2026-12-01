@@ -2,7 +2,7 @@
   "name": "@invook/cli",
   "version": "0.0.0",
   "private": true,
-  "description": "invook CLI and the stdio MCP server.",
+  "description": "invook CLI, and the MCP servers that connect AI agents to Invook (hosted and local).",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
@@ -13,7 +13,11 @@
     "typecheck": "tsc -p tsconfig.typecheck.json --pretty false"
   },
   "dependencies": {
+    "@invook/ai-models": "workspace:*",
     "@invook/contract": "workspace:*",
+    "@invook/editor": "workspace:*",
+    "@invook/renderer": "workspace:*",
+    "@invook/schema": "workspace:*",
     "@invook/sdk": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.7"

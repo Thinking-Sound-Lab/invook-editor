@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { createProjectDocument, readProjectDocument } from "./document.js";
-import { frameRate, framesToSeconds, secondsToFrames } from "./time.js";
+import { createProjectDocument, projectDocumentSchema } from "./document.js";
 
 describe("project document", () => {
   it("stores settings and ignores a scene timeline", () => {
@@ -20,7 +19,7 @@ describe("project document", () => {
       },
     });
     expect(
-      readProjectDocument({
+      projectDocumentSchema.parse({
         ...document,
         tracks: [{ id: "trk_1", kind: "video", clips: [] }],
         scenes: [{ id: "scn_1" }],
@@ -29,18 +28,9 @@ describe("project document", () => {
     ).toEqual(document);
   });
 
-  it("snaps seconds to whole frames at the project frame rate", () => {
-    const fps = frameRate(30);
-    expect(secondsToFrames(1, fps)).toBe(30);
-    expect(secondsToFrames(1 / 30, fps)).toBe(1);
-    expect(secondsToFrames(0.02, fps)).toBe(1);
-    expect(framesToSeconds(45, fps)).toBe(1.5);
-    expect(secondsToFrames(1, frameRate(24))).toBe(24);
-  });
-
   it("rejects a frame rate outside the MVP set", () => {
     expect(() =>
-      readProjectDocument({
+      projectDocumentSchema.parse({
         ...createProjectDocument({ id: "prj_1" }),
         settings: {
           width: 100,
@@ -54,6 +44,6 @@ describe("project document", () => {
 
   it("rejects a document whose schema version is not 1", () => {
     const document = createProjectDocument({ id: "prj_1" });
-    expect(() => readProjectDocument({ ...document, schemaVersion: 2 })).toThrow();
+    expect(() => projectDocumentSchema.parse({ ...document, schemaVersion: 2 })).toThrow();
   });
 });

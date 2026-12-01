@@ -1,0 +1,287 @@
+// SPDX-FileCopyrightText: 2026 Invook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { outputToSource, type PlacedSpan } from "./cut-model";
+
+/**
+ * Plays the cut straight from the uploaded files, with nothing rendered.
+ *
+ * Two video elements take turns. While one plays a kept span, the other is
+ * parked on the first frame of the next span, so most joins switch without a
+ * seek. A join the other element is not ready for seeks in place instead.
+ */
+export class PreviewEngine {
+  private placed: readonly PlacedSpan[] = [];
+  private readonly urls = new Map<string, string>();
+  private readonly fps = new Map<string, number>();
+  private readonly pending = new WeakMap<HTMLVideoElement, number>();
+  private active: 0 | 1 = 0;
+  /** Index in `placed` of the span the active element plays. */
+  private position = 0;
+  /** Index in `placed` the standby element is parked for, or -1. */
+  private standbyFor = -1;
+  private playing = false;
+  private frame = 0;
+  private time = 0;
+  /** A source frame outside the playhead is on screen, such as an edge being trimmed. */
+  private holding = false;
+  /** The cut changed while holding that frame; `position` catches up on the next play. */
+  private stale = false;
+  private muted = false;
+
+  constructor(
+    private readonly videos: readonly [HTMLVideoElement, HTMLVideoElement],
+    private readonly onTime: (time: number, playing: boolean) => void,
+    private readonly onError: (sourceId: string) => void,
+  ) {
+    for (const video of videos) {
+      video.playsInline = true;
+      video.preload = "auto";
+      video.addEventListener("error", () => {
+        const sourceId = video.dataset["source"];
+        if (sourceId) {
+          this.onError(sourceId);
+        }
+      });
+    }
+    this.show();
+  }
+
+  setSources(sources: readonly { id: string; url: string; fps: number | null }[]): void {
+    for (const source of sources) {
+      // A refreshed link to the same file would only make the element reload it.
+      if (!this.urls.has(source.id)) {
+        this.urls.set(source.id, source.url);
+      }
+      this.fps.set(source.id, source.fps && source.fps > 0 ? source.fps : 30);
+    }
+  }
+
+  /**
+   * Use a new cut, keeping the time in the finished video. A frame shown with
+   * showSourceFrame, such as an edge just trimmed, stays on screen until the
+   * next play or seek.
+   */
+  setCut(placed: readonly PlacedSpan[]): void {
+    this.placed = placed;
+    const total = this.duration();
+    if (total <= 0) {
+      this.pause();
+      this.time = 0;
+      this.onTime(0, false);
+      return;
+    }
+    const time = Math.min(this.time, total);
+    if (this.holding) {
+      this.time = time;
+      this.stale = true;
+      this.onTime(time, false);
+    } else {
+      this.seek(time);
+    }
+  }
+
+  duration(): number {
+    return this.placed.at(-1)?.outputEnd ?? 0;
+  }
+
+  currentTime(): number {
+    return this.time;
+  }
+
+  isPlaying(): boolean {
+    return this.playing;
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.videos[this.active].muted = muted;
+  }
+
+  play(): void {
+    if (this.placed.length === 0) {
+      return;
+    }
+    if (this.time >= this.duration() - 0.02) {
+      this.seek(0);
+    } else if (this.stale) {
+      this.seek(this.time);
+    }
+    this.playing = true;
+    const video = this.videos[this.active];
+    video.muted = this.muted;
+    video.play().catch(() => {
+      // The browser refused to start (for example, no user gesture yet).
+      this.pause();
+    });
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(this.tick);
+    this.onTime(this.time, true);
+  }
+
+  pause(): void {
+    this.playing = false;
+    cancelAnimationFrame(this.frame);
+    for (const video of this.videos) {
+      video.pause();
+    }
+    this.onTime(this.time, false);
+  }
+
+  toggle(): void {
+    if (this.playing) {
+      this.pause();
+    } else {
+      this.play();
+    }
+  }
+
+  /** Jump to a time in the finished video. */
+  seek(time: number): void {
+    const found = outputToSource(this.placed, Math.max(0, time));
+    if (!found) {
+      return;
+    }
+    this.position = found.position;
+    this.stale = false;
+    this.holding = false;
+    const video = this.videos[this.active];
+    this.load(video, found.span.sourceId, found.time);
+    this.time = Math.max(0, Math.min(time, this.duration()));
+    this.show();
+    if (this.playing) {
+      video.muted = this.muted;
+      void video.play().catch(() => this.pause());
+    }
+    this.prepareStandby();
+    this.onTime(this.time, this.playing);
+  }
+
+  /** Show one source frame, even one the cut leaves out, such as an edge being dragged. */
+  showSourceFrame(sourceId: string, time: number): void {
+    if (this.playing) {
+      this.pause();
+    }
+    this.holding = true;
+    this.stale = true;
+    this.load(this.videos[this.active], sourceId, time);
+    this.show();
+  }
+
+  destroy(): void {
+    cancelAnimationFrame(this.frame);
+    for (const video of this.videos) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
+
+  private readonly tick = (): void => {
+    if (!this.playing) {
+      return;
+    }
+    const span = this.placed[this.position];
+    const video = this.videos[this.active];
+    if (!span) {
+      this.pause();
+      return;
+    }
+    const halfFrame = 0.5 / (this.fps.get(span.sourceId) ?? 30);
+    const waiting = this.pending.has(video);
+    const now = video.currentTime;
+    if (!waiting && (now >= span.end - halfFrame || video.ended)) {
+      this.advance();
+    } else {
+      const into = waiting ? 0 : Math.min(Math.max(now - span.start, 0), span.end - span.start);
+      this.time = span.outputStart + into;
+      this.onTime(this.time, true);
+    }
+    if (this.playing) {
+      this.frame = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private advance(): void {
+    const index = this.position + 1;
+    const next = this.placed[index];
+    if (!next) {
+      this.time = this.duration();
+      this.pause();
+      return;
+    }
+    const current = this.videos[this.active];
+    const standby = this.videos[this.active === 0 ? 1 : 0];
+    const parked =
+      this.standbyFor === index &&
+      standby.dataset["source"] === next.sourceId &&
+      !this.pending.has(standby) &&
+      Math.abs(standby.currentTime - next.start) < 0.05 &&
+      standby.readyState >= 2;
+    if (parked) {
+      standby.muted = this.muted;
+      void standby.play().catch(() => this.pause());
+      current.pause();
+      current.muted = true;
+      this.active = this.active === 0 ? 1 : 0;
+      this.show();
+    } else {
+      this.load(current, next.sourceId, next.start);
+      void current.play().catch(() => this.pause());
+    }
+    this.position = index;
+    this.time = next.outputStart;
+    this.onTime(this.time, true);
+    this.prepareStandby();
+  }
+
+  private prepareStandby(): void {
+    const index = this.position + 1;
+    const next = this.placed[index];
+    const standby = this.videos[this.active === 0 ? 1 : 0];
+    standby.pause();
+    standby.muted = true;
+    if (!next) {
+      this.standbyFor = -1;
+      return;
+    }
+    this.load(standby, next.sourceId, next.start);
+    this.standbyFor = index;
+  }
+
+  /** Point an element at a source and a time, waiting for the file's metadata when it is new. */
+  private load(video: HTMLVideoElement, sourceId: string, time: number): void {
+    const url = this.urls.get(sourceId);
+    if (!url) {
+      return;
+    }
+    if (video.dataset["source"] !== sourceId) {
+      video.dataset["source"] = sourceId;
+      this.pending.set(video, time);
+      video.src = url;
+      video.addEventListener(
+        "loadedmetadata",
+        () => {
+          const target = this.pending.get(video);
+          this.pending.delete(video);
+          if (target !== undefined) {
+            video.currentTime = target;
+          }
+        },
+        { once: true },
+      );
+      return;
+    }
+    if (this.pending.has(video)) {
+      this.pending.set(video, time);
+      return;
+    }
+    video.currentTime = time;
+  }
+
+  private show(): void {
+    this.videos.forEach((video, index) => {
+      video.style.opacity = index === this.active ? "1" : "0";
+    });
+  }
+}

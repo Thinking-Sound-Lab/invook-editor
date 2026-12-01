@@ -16,3 +16,5 @@ DCO
 CODE_OF_CONDUCT.md
 docs/design/platform-plan.md
 apps/site/next-env.d.ts
+apps/web/next-env.d.ts
+.paradev

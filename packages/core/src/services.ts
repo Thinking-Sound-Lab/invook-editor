@@ -120,6 +120,25 @@ export async function issueDevKey(
   return { token: minted.token, userId };
 }
 
+/**
+ * A new API key for the signed-in person, with the permissions they hold now.
+ * The token is shown once; only its hash is stored.
+ */
+export async function createApiKey(platform: Platform, principal: Principal) {
+  const minted = mintApiKey();
+  await platform.apiKeys.insert({
+    id: platform.newId("key"),
+    userId: principal.userId,
+    hash: minted.hash,
+    prefix: minted.prefix,
+    permissions: principal.permissions,
+    createdAt: platform.now(),
+    expiresAt: null,
+    revokedAt: null,
+  });
+  return { token: minted.token, prefix: minted.prefix };
+}
+
 export async function startPairing(platform: Platform, permissionsAsked?: readonly Permission[]) {
   const code = randomBytes(4).toString("hex");
   const now = platform.now();

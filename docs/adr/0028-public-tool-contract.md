@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0028: One registry for MCP, REST and the CLI
 
-- Status: accepted
+- Status: accepted. The cut tools are removed, and the editing tools come from `@invook/editor`, in [ADR 0039](0039-agent-first-mcp-and-cli.md). Sign-in is in [ADR 0040](0040-mcp-sign-in.md).
 - Date: 2026-11-23
 - Source: design document, section 5
 

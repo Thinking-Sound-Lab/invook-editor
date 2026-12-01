@@ -2,14 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Principal } from "@invook/ports";
-import {
-  createProcessFfmpegRunner,
-  dropSpanMedia,
-  keepSpansMedia,
-  readMediaInfo,
-  trimMedia,
-  type MediaInfo,
-} from "@invook/renderer";
+import { createProcessFfmpegRunner, readMediaInfo, type MediaInfo } from "@invook/renderer";
 import { frameRate, framesPerSecond, type AssetRecord, type FrameRate } from "@invook/schema";
 import { phoneVideoLimitMessage } from "@invook/schema/limits";
 import { ownedAsset } from "./assets.js";
@@ -18,80 +11,21 @@ import type { Platform } from "./platform.js";
 
 const runner = createProcessFfmpegRunner();
 
-export async function trimCut(
-  platform: Platform,
-  principal: Principal,
-  input: { readonly assetId: string; readonly start: number; readonly end: number },
-) {
-  const loaded = await loadVideo(platform, principal, input.assetId);
-  assertRange(input.start, input.end, loaded.info.durationSeconds);
-  const cut = await trimMedia(runner, {
-    bytes: loaded.bytes,
-    start: input.start,
-    end: Math.min(input.end, loaded.info.durationSeconds),
-  }).catch(asValidation);
-  return storeCut(platform, principal, loaded.asset, cut, "trim");
-}
-
-export async function dropCutSpan(
-  platform: Platform,
-  principal: Principal,
-  input: { readonly assetId: string; readonly start: number; readonly end: number },
-) {
-  const loaded = await loadVideo(platform, principal, input.assetId);
-  assertRange(input.start, input.end, loaded.info.durationSeconds);
-  const end = Math.min(input.end, loaded.info.durationSeconds);
-  const head = input.start;
-  const tail = loaded.info.durationSeconds - end;
-  if (head < 0.05 && tail < 0.05) {
-    throw new InvookError(
-      "E_VALIDATION",
-      "That span covers the whole video, so there is nothing to keep.",
-    );
-  }
-  const cut = await dropSpanMedia(runner, { bytes: loaded.bytes, start: input.start, end }).catch(
-    asValidation,
-  );
-  return storeCut(platform, principal, loaded.asset, cut, "join");
-}
-
-export async function keepCutSpans(
+/**
+ * Store a video rendered elsewhere (such as the editing agent's timeline render)
+ * as a cut in the library, next to the upload it was made from.
+ */
+export async function saveRenderedCut(
   platform: Platform,
   principal: Principal,
   input: {
-    readonly assetId: string;
-    readonly spans: readonly { readonly start: number; readonly end: number }[];
+    readonly sourceAssetId: string;
+    readonly bytes: Uint8Array;
+    readonly info: MediaInfo;
   },
 ) {
-  const loaded = await loadVideo(platform, principal, input.assetId);
-  if (input.spans.length === 0) {
-    throw new InvookError("E_VALIDATION", "The first draft found no speech to keep.");
-  }
-  for (const span of input.spans) {
-    assertRange(span.start, span.end, loaded.info.durationSeconds);
-  }
-  const cut = await keepSpansMedia(runner, { bytes: loaded.bytes, spans: input.spans }).catch(
-    asValidation,
-  );
-  return storeCut(platform, principal, loaded.asset, cut, "join");
-}
-
-export async function exportCut(
-  platform: Platform,
-  principal: Principal,
-  input: { readonly assetId: string },
-) {
-  const loaded = await loadVideo(platform, principal, input.assetId);
-  const stored = await storeCut(
-    platform,
-    principal,
-    loaded.asset,
-    {
-      ...loaded.info,
-      bytes: loaded.bytes,
-    },
-    "cut",
-  );
+  const source = await ownedAsset(platform, principal, input.sourceAssetId);
+  const stored = await storeCut(platform, principal, source, { ...input.info, bytes: input.bytes });
   return { ...stored, mediaPath: mediaPath(stored.assetId) };
 }
 
@@ -153,30 +87,17 @@ async function loadVideo(platform: Platform, principal: Principal, assetId: stri
   return { asset, bytes: stored.body, info };
 }
 
-function assertRange(start: number, end: number, duration: number): void {
-  if (!(start >= 0) || !(end > start)) {
-    throw new InvookError("E_VALIDATION", "The end time has to be after the start time.");
-  }
-  if (start >= duration) {
-    throw new InvookError("E_VALIDATION", "That start time is past the end of the video.");
-  }
-  if (end > duration + 0.05) {
-    throw new InvookError("E_VALIDATION", "That end time is past the end of the video.");
-  }
-}
-
 async function storeCut(
   platform: Platform,
   principal: Principal,
   source: AssetRecord,
   cut: MediaInfo & { readonly bytes: Uint8Array },
-  role: "trim" | "join" | "cut",
 ) {
   if (cut.bytes.byteLength === 0 || !(cut.durationSeconds > 0)) {
     throw new InvookError("E_VALIDATION", "The cut did not produce a video.");
   }
   const assetId = platform.newId("ast");
-  const filename = `${role}-${assetId}.mp4`;
+  const filename = `cut-${assetId}.mp4`;
   const key = `assets/${source.projectId}/${assetId}/original`;
   await platform.blobs.put(key, cut.bytes, "video/mp4");
   const fps = snapFps(cut.fps);
@@ -201,7 +122,7 @@ async function storeCut(
     proxyKey: null,
     thumbnailKeys: [],
     sourceUrl: null,
-    attribution: role === "cut" ? "cut" : null,
+    attribution: "cut",
     error: null,
     createdAt: now,
     updatedAt: now,

@@ -10,3 +10,7 @@ node_modules
 third_party/ffmpeg/.cache
 coverage
 *.mp4
+.env
+.invook
+**/*.tsbuildinfo
+**/.DS_Store
