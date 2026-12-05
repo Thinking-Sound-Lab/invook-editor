@@ -21,6 +21,16 @@
       "development": "./src/layer-math.ts",
       "types": "./dist/layer-math.d.ts",
       "import": "./dist/layer-math.js"
+    },
+    "./motion-library": {
+      "development": "./src/motion-library.ts",
+      "types": "./dist/motion-library.d.ts",
+      "import": "./dist/motion-library.js"
+    },
+    "./templates": {
+      "development": "./src/templates.ts",
+      "types": "./dist/templates.d.ts",
+      "import": "./dist/templates.js"
     }
   },
   "main": "./dist/index.js",

@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0046: Generic tracks and items, with presets as data
 
-- Status: accepted
+- Status: accepted. Text, the motion sandbox and templates are built as [ADR 0047](0047-text-motion-and-templates.md) describes.
 - Date: 2026-12-05
 
 ## Context

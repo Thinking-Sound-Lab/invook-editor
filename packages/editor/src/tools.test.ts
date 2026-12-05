@@ -196,7 +196,9 @@ describe("editing tools", () => {
       't1 "Captions": c1 captions, clean preset, centred 20% down the picture, 2 words.',
     );
     const rendered = await editingTool("render")!.run(ws, {});
-    expect(rendered.text).toContain("Captions and zooms are not drawn in server renders yet.");
+    expect(rendered.text).toContain(
+      "Layers (captions, zooms, text and motion) are not drawn in server renders yet.",
+    );
   });
 
   it("refuse captions without word times", async () => {
@@ -235,6 +237,26 @@ describe("editing tools", () => {
     ]);
     await editingTool("auto_zoom")!.run(ws, { remove: true });
     expect(layerTracks(current())).toEqual([]);
+  });
+
+  it("apply a template as ordinary items", async () => {
+    const { workspace: ws, current } = workspace({
+      words: [
+        { text: "Three", start: 0.5, end: 0.9 },
+        { text: "tips.", start: 1, end: 1.4 },
+      ],
+    });
+    const result = await editingTool("apply_template")!.run(ws, { template: "bold" });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toContain("Applied Bold.");
+    expect(layerTracks(current()).map((track) => track.name)).toEqual([
+      "Captions",
+      "Text",
+      "Motion",
+    ]);
+    const again = await editingTool("apply_template")!.run(ws, { template: "clean", name: "Ada" });
+    expect(again.text).toContain("Applied Clean.");
+    expect(layerTracks(current()).map((track) => track.name)).toEqual(["Captions", "Text"]);
   });
 
   it("have unique names that agents can call", () => {

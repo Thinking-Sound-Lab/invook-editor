@@ -18,8 +18,38 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
         ],
       },
+      // The editor runs motion code in workers (ADR 0046). Workers take the page's
+      // policy, so this keeps that code, and the page, to Invook's own origins.
+      // Development builds use eval and live reload, so the policy is for production.
+      ...(process.env.NODE_ENV === "production"
+        ? [
+            {
+              source: "/edit",
+              headers: [{ key: "Content-Security-Policy", value: editorPolicy() }],
+            },
+          ]
+        : []),
     ];
   },
 };
+
+/** Same-origin and the API only: no other site can be reached from the editor or its workers. */
+function editorPolicy(): string {
+  const api = new URL(process.env.NEXT_PUBLIC_INVOOK_ORIGIN || "http://127.0.0.1:3000").origin;
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' blob:",
+    "worker-src 'self' blob:",
+    `connect-src 'self' ${api} blob: data:`,
+    `img-src 'self' ${api} blob: data:`,
+    `media-src 'self' ${api} blob: data:`,
+    "font-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 export default nextConfig;

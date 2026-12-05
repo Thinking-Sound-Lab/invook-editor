@@ -9,8 +9,15 @@ import {
   DEFAULT_ZOOM_FOCUS,
   DEFAULT_ZOOM_SCALE,
   ID_PREFIX,
+  MAX_MOTION_CODE,
+  MAX_MOTION_PARAMS,
+  MAX_TEXT_LENGTH,
+  MAX_TEXT_SCALE,
   MAX_ZOOM_SCALE,
+  MIN_TEXT_SCALE,
   MIN_ZOOM_SCALE,
+  TEXT_PRESETS,
+  TEXT_STYLES,
   TRACK_NAMES,
   addItems,
   allItems,
@@ -22,6 +29,8 @@ import {
   type CaptionStyle,
   type LayerItem,
   type LayerTrack,
+  type MotionParam,
+  type TextStyle,
 } from "./layer-math.js";
 
 /**
@@ -75,7 +84,93 @@ export const zoomItemSchema = z.object({
   motion: motionSchema,
 });
 
-export const layerItemSchema = z.discriminatedUnion("kind", [captionsItemSchema, zoomItemSchema]);
+export const textStyleSchema = z.enum(TEXT_STYLES as [TextStyle, ...TextStyle[]]);
+const textSchema = z.string().trim().min(1).max(MAX_TEXT_LENGTH);
+const textScaleSchema = z.number().min(MIN_TEXT_SCALE).max(MAX_TEXT_SCALE);
+
+export const textItemSchema = z.object({
+  id: idSchema,
+  kind: z.literal("text"),
+  text: textSchema,
+  preset: textStyleSchema,
+  sourceId: idSchema,
+  start: secondsSchema,
+  end: secondsSchema,
+  x: focusSchema,
+  y: focusSchema,
+  scale: textScaleSchema,
+});
+
+const paramKeySchema = z
+  .string()
+  .regex(
+    /^[A-Za-z][A-Za-z0-9_]{0,31}$/,
+    "A setting's key is a short name of letters, digits and _.",
+  );
+const paramLabelSchema = z.string().trim().min(1).max(40);
+const colorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "A colour is written like #dd41c6.");
+
+export const motionParamSchema = z.discriminatedUnion("type", [
+  z.object({
+    key: paramKeySchema,
+    label: paramLabelSchema,
+    type: z.literal("text"),
+    value: z.string().max(MAX_TEXT_LENGTH),
+  }),
+  z
+    .object({
+      key: paramKeySchema,
+      label: paramLabelSchema,
+      type: z.literal("number"),
+      value: z.number().finite(),
+      min: z.number().finite(),
+      max: z.number().finite(),
+      step: z.number().positive().finite().default(1),
+    })
+    .refine((param) => param.min <= param.value && param.value <= param.max, {
+      message: "A number's value has to be between its min and max.",
+    }),
+  z.object({
+    key: paramKeySchema,
+    label: paramLabelSchema,
+    type: z.literal("color"),
+    value: colorSchema,
+  }),
+]);
+
+const motionParamsSchema = z
+  .array(motionParamSchema)
+  .max(MAX_MOTION_PARAMS)
+  .refine((params) => new Set(params.map((param) => param.key)).size === params.length, {
+    message: "Each setting needs its own key.",
+  })
+  .readonly();
+
+const motionCodeSchema = z
+  .string()
+  .min(1)
+  .max(MAX_MOTION_CODE)
+  .refine((code) => /function\s+draw\s*\(/.test(code), {
+    message: "The code has to define function draw(ctx, frame).",
+  });
+
+export const motionItemSchema = z.object({
+  id: idSchema,
+  kind: z.literal("motion"),
+  name: z.string().trim().min(1).max(60),
+  code: motionCodeSchema,
+  params: motionParamsSchema,
+  sourceId: idSchema,
+  start: secondsSchema,
+  end: secondsSchema,
+});
+
+export const layerItemSchema = z.discriminatedUnion("kind", [
+  captionsItemSchema,
+  zoomItemSchema,
+  textItemSchema,
+  motionItemSchema,
+]);
 
 export const layerTrackSchema = z.object({
   id: idSchema,
@@ -104,17 +199,45 @@ const newItemSchema = z.discriminatedUnion("kind", [
     y: focusSchema.default(DEFAULT_ZOOM_FOCUS.y),
     motion: motionSchema.default("punch"),
   }),
+  z.object({
+    id: idSchema.optional(),
+    kind: z.literal("text"),
+    text: textSchema,
+    preset: textStyleSchema.default("headline"),
+    sourceId: idSchema,
+    start: secondsSchema,
+    end: secondsSchema,
+    // The preset's place when left out.
+    x: focusSchema.optional(),
+    y: focusSchema.optional(),
+    scale: textScaleSchema.default(1),
+  }),
+  z.object({
+    id: idSchema.optional(),
+    kind: z.literal("motion"),
+    name: z.string().trim().min(1).max(60),
+    code: motionCodeSchema,
+    params: motionParamsSchema.default([]),
+    sourceId: idSchema,
+    start: secondsSchema,
+    end: secondsSchema,
+  }),
 ]);
 
 /** The settings `update_item` can change. Each applies only to the kinds that have it. */
 const itemChangesSchema = z.object({
-  preset: captionStyleSchema.optional(),
+  name: z.string().trim().min(1).max(60).optional(),
+  code: motionCodeSchema.optional(),
+  /** New values for a motion item's settings, by key. */
+  values: z.record(paramKeySchema, z.union([z.string(), z.number()])).optional(),
+  text: textSchema.optional(),
+  preset: z.union([captionStyleSchema, textStyleSchema]).optional(),
   position: positionSchema.optional(),
   words: captionWordsSchema.optional(),
   sourceId: idSchema.optional(),
   start: secondsSchema.optional(),
   end: secondsSchema.optional(),
-  scale: scaleSchema.optional(),
+  scale: z.number().min(MIN_TEXT_SCALE).max(MAX_ZOOM_SCALE).optional(),
   x: focusSchema.optional(),
   y: focusSchema.optional(),
   motion: motionSchema.optional(),
@@ -170,7 +293,17 @@ export function applyLayerEdit(
       if (taken.includes(id)) {
         throw new TimelineEditError(`An item called ${id} is already on the timeline.`);
       }
-      const item = checkItem(durations, { ...edit.item, id });
+      const item = checkItem(
+        durations,
+        edit.item.kind === "text"
+          ? {
+              ...edit.item,
+              id,
+              x: edit.item.x ?? TEXT_PRESETS[edit.item.preset].position.x,
+              y: edit.item.y ?? TEXT_PRESETS[edit.item.preset].position.y,
+            }
+          : { ...edit.item, id },
+      );
       return addItems(tracks, [item], {
         trackId: edit.trackId,
         trackName: edit.trackName ?? TRACK_NAMES[item.kind],
@@ -178,9 +311,18 @@ export function applyLayerEdit(
     }
     case "update_item": {
       const current = requireItem(tracks, edit.id);
+      const { values, ...changes } = edit.changes;
+      if (values && current.kind !== "motion") {
+        throw new TimelineEditError(`${edit.id} has no settings to set values for.`);
+      }
+      const params =
+        values && current.kind === "motion"
+          ? withValues(current.params, values, edit.id)
+          : undefined;
       const merged = layerItemSchema.safeParse({
         ...current,
-        ...edit.changes,
+        ...changes,
+        ...(params ? { params } : {}),
         id: current.id,
         kind: current.kind,
       });
@@ -254,6 +396,39 @@ export function applyLayerEdit(
   }
 }
 
+/** A motion item's settings with new values, each checked against its type. */
+function withValues(
+  params: readonly MotionParam[],
+  values: Readonly<Record<string, string | number>>,
+  id: string,
+): MotionParam[] {
+  for (const key of Object.keys(values)) {
+    if (!params.some((param) => param.key === key)) {
+      throw new TimelineEditError(
+        `${id} has no setting called ${key}. Its settings: ${params.map((param) => param.key).join(", ") || "none"}.`,
+      );
+    }
+  }
+  return params.map((param) => {
+    const value = values[param.key];
+    if (value === undefined) {
+      return param;
+    }
+    if (param.type === "number") {
+      if (typeof value !== "number") {
+        throw new TimelineEditError(`${param.key} takes a number.`);
+      }
+      return { ...param, value: Math.min(param.max, Math.max(param.min, value)) };
+    }
+    if (typeof value !== "string") {
+      throw new TimelineEditError(
+        `${param.key} takes ${param.type === "color" ? "a colour like #dd41c6" : "text"}.`,
+      );
+    }
+    return { ...param, value };
+  });
+}
+
 /** Check an item's sources and spans, and keep a zoom inside its source. */
 function checkItem(durations: ReadonlyMap<string, number>, item: LayerItem): LayerItem {
   if (item.kind === "captions") {
@@ -264,7 +439,7 @@ function checkItem(durations: ReadonlyMap<string, number>, item: LayerItem): Lay
   checkRange(item.start, item.end);
   if (item.start >= duration) {
     throw new TimelineEditError(
-      `${item.sourceId} is ${duration.toFixed(2)} seconds long, so a zoom at ${item.start.toFixed(2)} is past its end.`,
+      `${item.sourceId} is ${duration.toFixed(2)} seconds long, so ${item.kind === "zoom" ? "a zoom" : item.kind} at ${item.start.toFixed(2)} is past its end.`,
     );
   }
   return { ...item, end: Math.min(item.end, duration) };

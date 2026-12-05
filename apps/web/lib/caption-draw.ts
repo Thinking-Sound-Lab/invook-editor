@@ -3,17 +3,21 @@
 
 import {
   CAPTION_PRESETS,
+  TEXT_PRESETS,
+  momentIn,
   pageAt,
   type CaptionPage,
   type CaptionPreset,
   type Overlay,
+  type ShownPiece,
   type ShownWord,
+  type TextItem,
 } from "@invook/schema/layer-math";
 
 /**
  * Draws the layers over the picture on a 2D canvas. The preview and the export
  * both call drawOverlays, so what plays in the editor is what exports (ADR
- * 0045). Captions are drawn from their preset's settings (ADR 0046), and sizes
+ * 0045). Captions and text are drawn from their preset's settings (ADR 0046), and sizes
  * are shares of the picture, so they look the same at any size or shape.
  */
 
@@ -41,8 +45,8 @@ export async function loadCaptionFonts(fonts: CaptionFonts): Promise<void> {
     return;
   }
   const wanted = new Set(
-    Object.values(CAPTION_PRESETS).map(
-      (preset) => `${preset.weight} 64px ${fonts[preset.face === "title" ? "title" : "sans"]}`,
+    [...Object.values(CAPTION_PRESETS), ...Object.values(TEXT_PRESETS)].map(
+      (preset) => `${preset.weight} 64px ${fonts[preset.face]}`,
     ),
   );
   await Promise.all([...wanted].map((font) => document.fonts.load(font))).catch(() => undefined);
@@ -61,16 +65,215 @@ export function drawOverlays(
   context: Context,
   frame: OverlayFrame,
   overlays: readonly Overlay[],
+  /** Motion items' frames for this moment, drawn by their code in a worker (motion-runner). */
+  motion: ReadonlyMap<string, CanvasImageSource> = new Map(),
 ): void {
   for (const overlay of overlays) {
-    drawCaptions(
-      context,
-      frame,
-      overlay.pages,
-      CAPTION_PRESETS[overlay.item.preset],
-      overlay.item.position,
-    );
+    switch (overlay.kind) {
+      case "captions":
+        drawCaptions(
+          context,
+          frame,
+          overlay.pages,
+          CAPTION_PRESETS[overlay.item.preset],
+          overlay.item.position,
+        );
+        break;
+      case "text":
+        drawText(context, frame, overlay.item, overlay.pieces);
+        break;
+      case "motion": {
+        const image = motion.get(overlay.item.id);
+        if (image && momentIn(overlay.pieces, frame.time)) {
+          context.drawImage(image, 0, 0, frame.width, frame.height);
+        }
+        break;
+      }
+    }
   }
+}
+
+/** Seconds between letters when text types itself in, at most. */
+const TYPE_PACE = 0.06;
+
+/**
+ * Draw a text item when the cut plays it: in its preset's look, coming in at
+ * the start of its first part and going at the end of its last.
+ */
+function drawText(
+  context: Context,
+  frame: OverlayFrame,
+  item: TextItem,
+  pieces: readonly ShownPiece[],
+): void {
+  const moment = momentIn(pieces, frame.time);
+  if (!moment) {
+    return;
+  }
+  const preset = TEXT_PRESETS[item.preset];
+  // Time on screen, so a cut inside the text does not skip its animation.
+  const since = moment.t;
+  const until = moment.duration - moment.t;
+  const size = Math.max(8, preset.size * Math.min(frame.width, frame.height) * item.scale);
+  context.save();
+  context.font = `${preset.weight} ${size}px ${frame.fonts[preset.face]}`;
+  context.textBaseline = "middle";
+  context.textAlign = "left";
+  const text = preset.uppercase ? item.text.toLocaleUpperCase() : item.text;
+
+  // The whole text is laid out first, so a box keeps its size while letters type in.
+  const lines = wrap(context, text, preset.maxWidth * frame.width);
+  const widths = lines.map((line) => context.measureText(line).width);
+  const lineHeight = size * preset.lineHeight;
+  const padX = preset.box ? preset.box.padX * size : 0;
+  const padY = preset.box ? preset.box.padY * size : 0;
+  const accent = preset.accent ? size * 0.22 : 0;
+  const boxWidth = Math.max(...widths, 1) + padX * 2 + accent;
+  const boxHeight = lines.length * lineHeight + padY * 2;
+  const margin = Math.min(frame.width, frame.height) * 0.03;
+  const left = clamp(
+    preset.align === "center" ? item.x * frame.width - boxWidth / 2 : item.x * frame.width,
+    margin,
+    frame.width - margin - boxWidth,
+  );
+  const top = clamp(
+    item.y * frame.height - boxHeight / 2,
+    margin,
+    frame.height - margin - boxHeight,
+  );
+
+  const enter = clamp(since / preset.enter.seconds, 0, 1);
+  const exit = preset.exit.kind === "cut" ? 0 : clamp(1 - until / preset.exit.seconds, 0, 1);
+  let alpha = 1;
+  let scale = 1;
+  let shift = 0;
+  let reveal = 1;
+  let letters = text.length;
+  switch (preset.enter.kind) {
+    case "pop":
+      scale = 0.6 + 0.4 * easeOutBack(enter);
+      alpha = clamp(enter * 3, 0, 1);
+      break;
+    case "rise":
+      shift = (1 - easeOut(enter)) * size * 0.9;
+      alpha = easeOut(enter);
+      break;
+    case "wipe":
+      reveal = easeOut(enter);
+      break;
+    case "type": {
+      const pace = Math.min(TYPE_PACE, preset.enter.seconds / Math.max(1, text.length));
+      letters = Math.min(text.length, Math.floor(since / pace) + 1);
+      break;
+    }
+    case "fade":
+      alpha = enter;
+      break;
+  }
+  switch (preset.exit.kind) {
+    case "fade":
+      alpha *= 1 - exit;
+      break;
+    case "sink":
+      shift += easeIn(exit) * size * 0.9;
+      alpha *= 1 - exit;
+      break;
+    case "wipe":
+      reveal *= 1 - easeIn(exit);
+      break;
+    case "cut":
+      break;
+  }
+  if (alpha <= 0.001 || reveal <= 0.001) {
+    context.restore();
+    return;
+  }
+
+  context.globalAlpha = alpha;
+  const centerX = left + boxWidth / 2;
+  const centerY = top + boxHeight / 2;
+  context.translate(centerX, centerY + shift);
+  context.scale(scale, scale);
+  context.translate(-centerX, -centerY);
+  if (reveal < 1) {
+    context.beginPath();
+    context.rect(left - size, top - size, size + boxWidth * reveal, boxHeight + size * 2);
+    context.clip();
+  }
+  if (preset.box) {
+    if (preset.shadow) {
+      context.shadowColor = "rgba(0,0,0,0.3)";
+      context.shadowBlur = size * 0.5;
+      context.shadowOffsetY = size * 0.12;
+    }
+    context.fillStyle = preset.box.color;
+    context.beginPath();
+    context.roundRect(left, top, boxWidth, boxHeight, preset.box.radius * size);
+    context.fill();
+    context.shadowColor = "transparent";
+  }
+  if (preset.accent) {
+    const radius = (preset.box?.radius ?? 0) * size;
+    context.fillStyle = preset.accent;
+    context.beginPath();
+    context.roundRect(left, top, accent, boxHeight, [radius, 0, 0, radius]);
+    context.fill();
+  }
+
+  context.lineJoin = "round";
+  context.miterLimit = 2;
+  let remaining = letters;
+  lines.forEach((line, index) => {
+    if (remaining <= 0) {
+      return;
+    }
+    const shown = line.slice(0, remaining);
+    remaining -= line.length + 1;
+    const x = preset.align === "center" ? centerX - widths[index]! / 2 : left + accent + padX;
+    const y = top + padY + lineHeight * (index + 0.5);
+    if (preset.shadow && !preset.box) {
+      context.shadowColor = "rgba(0,0,0,0.5)";
+      context.shadowBlur = size * 0.14;
+      context.shadowOffsetY = size * 0.05;
+    }
+    if (preset.outline) {
+      context.lineWidth = size * preset.outline.width;
+      context.strokeStyle = preset.outline.color;
+      context.strokeText(shown, x, y);
+    }
+    context.shadowColor = "transparent";
+    context.fillStyle = preset.color;
+    context.fillText(shown, x, y);
+    // A cursor at the end of the typing line.
+    if (letters < text.length && remaining <= 0) {
+      context.fillRect(
+        x + context.measureText(shown).width + size * 0.06,
+        y - size * 0.45,
+        size * 0.07,
+        size * 0.9,
+      );
+    }
+  });
+  context.restore();
+}
+
+/** Lines no wider than `width`, broken between words and at line breaks. */
+function wrap(context: Context, text: string, width: number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split(/\n/)) {
+    let line = "";
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && context.measureText(next).width > width) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 
 type Placed = {
@@ -256,6 +459,16 @@ function layout(
 
 function easeOut(value: number): number {
   return 1 - (1 - value) ** 3;
+}
+
+function easeIn(value: number): number {
+  return value ** 3;
+}
+
+/** Goes a little past 1 and settles back, for a pop. */
+function easeOutBack(value: number): number {
+  const overshoot = 1.70158;
+  return 1 + (overshoot + 1) * (value - 1) ** 3 + overshoot * (value - 1) ** 2;
 }
 
 function lerp(from: number, to: number, amount: number): number {

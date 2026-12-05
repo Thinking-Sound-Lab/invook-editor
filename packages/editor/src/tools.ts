@@ -5,7 +5,10 @@ import { labelSpeech, planFirstDraft, type RetakeCut, type SpeechToken } from "@
 import {
   CAPTION_POSITIONS,
   DEFAULT_ZOOM_SCALE,
+  TEMPLATES,
+  TEMPLATE_NAMES,
   TimelineEditError,
+  applyTemplate,
   applyTimelineEdits,
   captionStyleSchema,
   captionWordsFrom,
@@ -19,6 +22,7 @@ import {
   zoomItems,
   type LayerItem,
   type PlayedSpan,
+  type TemplateName,
   type Timeline,
 } from "@invook/schema";
 import { z } from "zod";
@@ -165,13 +169,22 @@ function layerLines(timeline: Timeline): string[] {
 }
 
 function describeItem(item: LayerItem): string {
-  return item.kind === "captions"
-    ? `${item.id} captions, ${item.preset} preset, centred ${Math.round(item.position * 100)}% down the picture, ${item.words.length} words`
-    : `${item.id} zoom ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)} ${item.scale}x ${item.motion}`;
+  switch (item.kind) {
+    case "captions":
+      return `${item.id} captions, ${item.preset} preset, centred ${Math.round(item.position * 100)}% down the picture, ${item.words.length} words`;
+    case "zoom":
+      return `${item.id} zoom ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)} ${item.scale}x ${item.motion}`;
+    case "text":
+      return `${item.id} text "${item.text}" ${item.preset} ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)} at ${fixed(item.x)},${fixed(item.y)} size ${item.scale}`;
+    case "motion": {
+      const values = item.params.map((param) => `${param.key}=${JSON.stringify(param.value)}`);
+      return `${item.id} motion "${item.name}" ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)}${values.length > 0 ? ` settings ${values.join(" ")}` : ""}`;
+    }
+  }
 }
 
 const LAYERS_NOT_RENDERED =
-  "Captions and zooms are not drawn in server renders yet. The person exports them from the editor, which draws them on their device.";
+  "Layers (captions, zooms, text and motion) are not drawn in server renders yet. The person exports them from the editor, which draws them on their device.";
 
 type Draft = {
   readonly video: SourceVideo;
@@ -453,8 +466,15 @@ export const editingTools: readonly EditingTool[] = [
       "remove_output_range cuts a span of the current cut, in output time (what the user sees in the player). " +
       "set_clips replaces the whole cut with clips in the given order (use it to reorder or combine sources). " +
       "Layer tracks sit over the cut in layer order and hold items, pinned to source time so they follow their words through every cut (get_timeline lists them by id). " +
-      "add_item adds an item: kind=captions (preset pop, clean or highlight; position 0.1 top to 0.9 bottom; words) or kind=zoom (a punch-in, or motion=push to ease in, over a source span; scale 1.02-2 around focus x,y from 0 to 1, default 0.5,0.4). It goes on trackId, or a track named trackName, or the kind's own track. " +
-      "update_item changes an item's settings by id; remove_items removes items by id; move_track sets a track's place in the layer order (0 is the bottom); remove_track removes a track and its items; set_track replaces a whole track. " +
+      "add_item adds an item: kind=captions (preset pop, clean or highlight; position 0.1 top to 0.9 bottom; words) or kind=zoom (a punch-in, or motion=push to ease in, over a source span; scale 1.02-2 around focus x,y from 0 to 1, default 0.5,0.4) " +
+      "or kind=text (text over a source span, so it follows the words it belongs to; preset headline = big word pop, label = a pill that slides up, lower-third = a name bar wiped in from the left, typewriter = typed a letter at a time; x,y place it from 0 to 1, the centre or for lower-third the left edge, defaulting to the preset's place; scale 0.5-2). " +
+      "or kind=motion (motion graphics written as code over a source span: name, code, params). " +
+      "Motion code is a plain script that defines function draw(ctx, frame) and draws one frame on a 2D canvas (ctx), transparent where nothing is drawn. " +
+      "frame has t (seconds on screen so far), duration, progress (t/duration, 0-1), width and height in pixels, and params (the settings' values by key). " +
+      "Draw from frame alone so the same t always draws the same frame: no timers, no network, no DOM; Math.random is seeded per frame. Size everything from width and height. " +
+      "params lists the settings a person can change in the editor: {key, label, type: text|number|color, value}, numbers also with min, max and step. Only declared settings can be edited, so declare each element's text, colour and timing you want editable. " +
+      "It goes on trackId, or a track named trackName, or the kind's own track. " +
+      "update_item changes an item's settings by id (for motion, changes.values sets params by key); remove_items removes items by id; move_track sets a track's place in the layer order (0 is the bottom); remove_track removes a track and its items; set_track replaces a whole track. " +
       "set_caption_text replaces the caption words said in a source span (fix a misheard word; empty text hides them). Zooms move the picture under every layer; when zooms overlap, the one that starts last applies. " +
       "Times are seconds. Do not cut inside a word: use word times from get_transcript and leave about 0.06s around words.",
     input: z.object({
@@ -669,6 +689,62 @@ export const editingTools: readonly EditingTool[] = [
       );
       return text(
         `Added ${zooms.length} zooms at ${input.scale}x. ${await save(workspace, next, before)}`,
+      );
+    },
+  }),
+
+  defineTool({
+    name: "apply_template",
+    title: "Apply a template",
+    description:
+      "Lay out a finished look in one go, replacing every layer there was: " +
+      TEMPLATE_NAMES.map((name) => `${name} (${TEMPLATES[name].description})`).join("; ") +
+      ". name is the speaker's name for templates with a lower third. " +
+      "Everything it makes is ordinary items, so change any of them afterwards with edit_timeline. Make the rough cut first. " +
+      LAYERS_NOT_RENDERED,
+    input: z.object({
+      template: z.enum(TEMPLATE_NAMES as [TemplateName, ...TemplateName[]]),
+      name: z.string().trim().max(80).optional(),
+    }),
+    readOnly: false,
+    run: async (workspace, input) => {
+      const before = workspace.timeline();
+      const spans = playedSpans(before);
+      if (spans.length === 0) {
+        return text(`There is nothing on the timeline yet. ${workspace.noSourcesHint()}`);
+      }
+      let words = null;
+      if (workspace.canTranscribe()) {
+        const videos = sourcesOnTimeline(workspace).filter((video) => video.hasAudio);
+        const transcripts = await Promise.all(
+          videos.map(async (video) => ({
+            id: video.id,
+            words: await tokensFor(workspace, video.id).catch(() => []),
+          })),
+        );
+        words = captionWordsFrom(transcripts);
+      }
+      const tracks = applyTemplate({ template: input.template, spans, words, name: input.name });
+      const next = applyTimelineEdits(
+        before,
+        [
+          ...layerTracks(before).map((track) => ({
+            op: "remove_track" as const,
+            trackId: track.id,
+          })),
+          ...tracks.map((track) => ({
+            op: "set_track" as const,
+            track: { id: track.id, name: track.name, items: track.items },
+          })),
+        ],
+        workspace.sources(),
+      );
+      return text(
+        [
+          `Applied ${TEMPLATES[input.template].label}${words && words.length > 0 ? "" : " without captions or a hook (no word times)"}.`,
+          ...layerLines(next),
+          await save(workspace, next, before),
+        ].join("\n"),
       );
     },
   }),

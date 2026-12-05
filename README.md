@@ -16,6 +16,8 @@ The editor then shows the cut on a timeline with thumbnails and the waveform, la
 
 Captions and zooms sit on the timeline as layers. Captions come word by word from the transcript in three styles (Pop, Clean and Highlight), at the top, middle or bottom of the picture; tap one to fix its words or hide it. Auto zoom punches in from one clip to the next so the jump cuts read as deliberate, and any piece can get its own zoom, stronger, softer, punched or pushed. Layers follow their words through every trim, and export draws them on your device. They are items on layer tracks that agents can add to and change by id ([ADR 0045](docs/adr/0045-editable-layers.md), [ADR 0046](docs/adr/0046-tracks-and-items.md)).
 
+Text comes in four presets (Headline, Label, Lower third and Typewriter), each with its own entrance and exit. Motion graphics are written as code, by an agent or from the three that come with the editor, and run in a sandboxed worker; their settings show as fields. Templates (Bold, Clean and Story) lay out captions, zooms, a hook or your name, and a closing call to action in one tap, and every part stays editable ([ADR 0047](docs/adr/0047-text-motion-and-templates.md)).
+
 The same editing tools reach AI agents. Claude, ChatGPT, Cursor or any MCP client can edit a project through the API's `/mcp`, or files on the user's own computer through `invook mcp --local`. Connect makes an API key and shows each client's setup.
 
 Nothing in Invook collects telemetry. The build scripts set `TURBO_TELEMETRY_DISABLED` and `NEXT_TELEMETRY_DISABLED` so the toolchain does not phone home either.

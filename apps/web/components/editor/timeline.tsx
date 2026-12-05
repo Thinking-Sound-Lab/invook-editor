@@ -3,7 +3,7 @@
 
 "use client";
 
-import { Captions, Film, Focus, Layers, Plus, Volume2, VolumeX } from "lucide-react";
+import { Captions, Film, Focus, Layers, Plus, Shapes, Type, Volume2, VolumeX } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CaptionPage, Overlay, ShownZoom } from "@invook/schema/layer-math";
@@ -68,6 +68,8 @@ const LANE_GAP = 6;
 const CAPTION_HEIGHT = 22;
 const ZOOM_HEIGHT = 18;
 const ZOOM_COLOR = "oklch(0.78 0.14 75)";
+const TEXT_COLOR = "oklch(0.72 0.12 265)";
+const MOTION_COLOR = "oklch(0.74 0.12 175)";
 
 /** One layer track as a row under the audio, with its items placed through the cut. */
 export type LayerRow = {
@@ -455,8 +457,15 @@ export function Timeline(props: TimelineProps) {
           {props.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
         </button>
         {lanes.rows.map((lane) => {
-          const Icon =
-            lane.row.overlays.length > 0 ? Captions : lane.row.zooms.length > 0 ? Focus : Layers;
+          const Icon = lane.row.overlays.some((overlay) => overlay.kind === "captions")
+            ? Captions
+            : lane.row.overlays.some((overlay) => overlay.kind === "text")
+              ? Type
+              : lane.row.overlays.length > 0
+                ? Shapes
+                : lane.row.zooms.length > 0
+                  ? Focus
+                  : Layers;
           return (
             <span
               key={lane.row.trackId}
@@ -502,6 +511,17 @@ type State = {
 /** The caption or item under a strip position on a layer row. */
 function layerAt(layout: Layout, row: LayerRow, x: number): Selection | null {
   for (const overlay of row.overlays) {
+    if (overlay.kind === "text" || overlay.kind === "motion") {
+      const hit = overlay.pieces.some(
+        (piece) =>
+          x >= outputToX(layout, piece.outputStart) - 3 &&
+          x <= endX(layout, piece.outputStart, piece.outputEnd) + 3,
+      );
+      if (hit) {
+        return { kind: "item", id: overlay.item.id };
+      }
+      continue;
+    }
     const page = overlay.pages.find((item) => {
       const [left, right] = pageExtent(layout, item);
       return x >= left - 3 && x <= right + 3;
@@ -747,6 +767,26 @@ function drawLayers(
   const selection = props.selection;
   for (const { row, top, height } of lanes.rows) {
     for (const overlay of row.overlays) {
+      if (overlay.kind === "text" || overlay.kind === "motion") {
+        const text = overlay.kind === "text";
+        overlay.pieces.forEach((piece, index) => {
+          drawBlock(context, {
+            left: toScreen(outputToX(layout, piece.outputStart)),
+            size:
+              endX(layout, piece.outputStart, piece.outputEnd) -
+              outputToX(layout, piece.outputStart),
+            top,
+            height,
+            width,
+            color: text ? TEXT_COLOR : MOTION_COLOR,
+            selected: selection?.kind === "item" && selection.id === overlay.item.id,
+            label:
+              index === 0 ? (overlay.kind === "text" ? overlay.item.text : overlay.item.name) : "",
+            ink: text ? "rgba(255,255,255,0.95)" : "rgba(0,0,0,0.85)",
+          });
+        });
+        continue;
+      }
       for (const page of overlay.pages) {
         const [from, to] = pageExtent(layout, page);
         const left = toScreen(from);
@@ -782,28 +822,57 @@ function drawLayers(
     }
     for (const zoom of row.zooms) {
       const from = outputToX(layout, zoom.outputStart);
-      const left = toScreen(from);
-      const size = Math.max(3, endX(layout, zoom.outputStart, zoom.outputEnd) - from - 2);
-      if (left > width || left + size < 0) {
-        continue;
-      }
-      const selected = selection?.kind === "item" && selection.id === zoom.id;
-      context.globalAlpha = selected ? 1 : 0.78;
-      context.fillStyle = ZOOM_COLOR;
-      roundRect(context, left + 1, top, size, height, 5);
-      context.fill();
-      context.globalAlpha = 1;
-      if (selected) {
-        context.strokeStyle = "#fff";
-        context.lineWidth = 1.5;
-        context.stroke();
-      }
-      const label = `${zoom.scale.toFixed(2)}×${zoom.motion === "push" ? " push" : ""}`;
-      if (context.measureText(label).width + 10 < size) {
-        context.fillStyle = "rgba(0,0,0,0.85)";
-        context.fillText(label, left + 6, top + height / 2 + 0.5);
-      }
+      drawBlock(context, {
+        left: toScreen(from),
+        size: endX(layout, zoom.outputStart, zoom.outputEnd) - from,
+        top,
+        height,
+        width,
+        color: ZOOM_COLOR,
+        selected: selection?.kind === "item" && selection.id === zoom.id,
+        label: `${zoom.scale.toFixed(2)}×${zoom.motion === "push" ? " push" : ""}`,
+        ink: "rgba(0,0,0,0.85)",
+      });
     }
+  }
+}
+
+/** A layer item's block on its row, with a label when it fits. */
+function drawBlock(
+  context: CanvasRenderingContext2D,
+  block: {
+    readonly left: number;
+    readonly size: number;
+    readonly top: number;
+    readonly height: number;
+    readonly width: number;
+    readonly color: string;
+    readonly selected: boolean;
+    readonly label: string;
+    readonly ink: string;
+  },
+): void {
+  const size = Math.max(3, block.size - 2);
+  if (block.left > block.width || block.left + size < 0) {
+    return;
+  }
+  context.globalAlpha = block.selected ? 1 : 0.78;
+  context.fillStyle = block.color;
+  roundRect(context, block.left + 1, block.top, size, block.height, 5);
+  context.fill();
+  context.globalAlpha = 1;
+  if (block.selected) {
+    context.strokeStyle = "#fff";
+    context.lineWidth = 1.5;
+    context.stroke();
+  }
+  if (block.label && size > 22) {
+    context.save();
+    roundRect(context, block.left + 1, block.top, size, block.height, 5);
+    context.clip();
+    context.fillStyle = block.ink;
+    context.fillText(block.label, block.left + 6, block.top + block.height / 2 + 0.5);
+    context.restore();
   }
 }
 

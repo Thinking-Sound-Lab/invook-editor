@@ -11,6 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Flag,
+  FlagOff,
   EyeOff,
   Focus,
   LoaderCircle,
@@ -26,8 +28,12 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  Shapes,
+  SlidersHorizontal,
+  Type,
   Undo2,
   Upload,
+  WandSparkles,
   X,
   Zap,
   ZoomIn,
@@ -52,6 +58,7 @@ import {
   DEFAULT_CAPTION_POSITION,
   DEFAULT_ZOOM_FOCUS,
   DEFAULT_ZOOM_SCALE,
+  ID_PREFIX,
   TRACK_NAMES,
   addItems,
   captionWordsFrom,
@@ -63,15 +70,32 @@ import {
   replaceItem,
   setCaptions,
   setZooms,
+  TEXT_PRESETS,
+  TEXT_STYLES,
+  allItems,
+  freshIds,
+  textDraft,
   zoomItems,
   zoomsWithIds,
   type CaptionStyle,
   type CaptionsItem,
+  type LayerItem,
   type LayerTrack,
   type PlayedSpan,
   type RenderPlan,
+  type MotionItem,
+  type MotionParam,
+  type TextItem,
+  type TextStyle,
   type ZoomItem,
 } from "@invook/schema/layer-math";
+import { MOTION_LIBRARY, type LibraryMotion } from "@invook/schema/motion-library";
+import {
+  TEMPLATES,
+  TEMPLATE_NAMES,
+  applyTemplate,
+  type TemplateName,
+} from "@invook/schema/templates";
 import { Button } from "@invook/ui/components/button";
 import { cn } from "@invook/ui/lib/utils";
 import { LayerOverlay } from "@/components/editor/layer-overlay";
@@ -184,11 +208,15 @@ export function EditorPage() {
   const [muted, setMuted] = useState(false);
   const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
   const [captionSheet, setCaptionSheet] = useState(false);
-  const [editingText, setEditingText] = useState<{
-    itemId: string;
-    start: number;
-    text: string;
-  } | null>(null);
+  const [editingText, setEditingText] = useState<
+    | { kind: "caption"; itemId: string; start: number; text: string }
+    | { kind: "text"; itemId: string; text: string }
+    | null
+  >(null);
+  const [textStyleSheet, setTextStyleSheet] = useState<string | null>(null);
+  const [motionSheet, setMotionSheet] = useState(false);
+  const [templateSheet, setTemplateSheet] = useState(false);
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const clock = useMemo(() => createTimeStore(), []);
   const engine = useRef<PreviewEngine | null>(null);
@@ -558,8 +586,11 @@ export function EditorPage() {
   const rewordCaption = useCallback(
     (itemId: string, start: number, text: string) => {
       const overlay = plan.overlays.find((item) => item.item.id === itemId);
-      const page = overlay?.pages.find((item) => Math.abs(item.start - start) < 0.001);
-      if (!overlay || !page) {
+      if (overlay?.kind !== "captions") {
+        return;
+      }
+      const page = overlay.pages.find((item) => Math.abs(item.start - start) < 0.001);
+      if (!page) {
         return;
       }
       // A caption's words are all from one take (captions break at a new take).
@@ -635,10 +666,10 @@ export function EditorPage() {
     [commitLayers],
   );
 
-  /** Change or delete (null) one zoom, keeping it selected. */
-  const updateZoom = useCallback(
-    (id: string, change: (zoom: ZoomItem) => ZoomItem | null) => {
-      const target = zoomItems(layersRef.current).find((zoom) => zoom.id === id);
+  /** Change or delete (null) one item, keeping it selected. */
+  const updateItem = useCallback(
+    <T extends LayerItem>(id: string, change: (item: T) => T | null) => {
+      const target = allItems(layersRef.current).find((item) => item.id === id) as T | undefined;
       if (!target) {
         return;
       }
@@ -646,6 +677,127 @@ export function EditorPage() {
       commitLayers(replaceItem(layersRef.current, id, changed), changed ? undefined : null);
     },
     [commitLayers],
+  );
+
+  /**
+   * Put new text at the playhead, over the next three seconds of its take, and
+   * ask for its words. It runs on across the rough cut's joins; cut parts hide it.
+   */
+  const addText = useCallback(() => {
+    const placed = placeCut(committedRef.current);
+    const found = outputToSource(placed, engine.current?.currentTime() ?? 0);
+    const source = found ? sourceById.get(found.span.sourceId) : undefined;
+    if (!found || !source) {
+      return;
+    }
+    engine.current?.pause();
+    const span = found.span;
+    const start = Math.max(0, Math.min(found.time, source.durationSeconds - 1));
+    const end = Math.min(source.durationSeconds, start + 3);
+    const [id] = freshIds(
+      allItems(layersRef.current).map((item) => item.id),
+      ID_PREFIX.text,
+    );
+    const item: TextItem = {
+      ...textDraft("Your title", "headline", { sourceId: span.sourceId, start, end }),
+      id: id!,
+    };
+    commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.text }), {
+      kind: "item",
+      id: item.id,
+    });
+    setEditingText({ kind: "text", itemId: item.id, text: item.text });
+  }, [commitLayers, sourceById]);
+
+  /** Start or end a text or motion item where the playhead is, if it is in the same take. */
+  const itemEdge = useCallback(
+    (id: string, side: "start" | "end") => {
+      const item = allItems(layersRef.current).find((candidate) => candidate.id === id);
+      const found = outputToSource(
+        placeCut(committedRef.current),
+        engine.current?.currentTime() ?? 0,
+      );
+      if ((item?.kind !== "text" && item?.kind !== "motion") || !found) {
+        return;
+      }
+      const what = item.kind === "text" ? "text" : "motion";
+      if (found.span.sourceId !== item.sourceId) {
+        setNotice(`Move the playhead into the take the ${what} is on first.`);
+        return;
+      }
+      const time = Math.round(found.time * 1000) / 1000;
+      if (side === "start" ? time >= item.end - 0.2 : time <= item.start + 0.2) {
+        setNotice(
+          side === "start"
+            ? `The ${what} has to start before it ends: move the playhead earlier.`
+            : `The ${what} has to end after it starts: move the playhead later.`,
+        );
+        return;
+      }
+      updateItem<TextItem | MotionItem>(id, (span) => ({ ...span, [side]: time }));
+    },
+    [updateItem],
+  );
+
+  /** Lay out a template's look over the cut, in place of the layers there were. */
+  const pickTemplate = useCallback(
+    (template: TemplateName, name: string) => {
+      if (
+        layersRef.current.length > 0 &&
+        !window.confirm("Replace your captions, zooms, text and motion with this template?")
+      ) {
+        return;
+      }
+      const tracks = applyTemplate({
+        template,
+        spans: playedSpans(committedRef.current),
+        words: transcriptWords.length > 0 ? transcriptWords : null,
+        name,
+      });
+      if (tracks.length === 0) {
+        setNotice("There is nothing in the cut for this template to work with yet.");
+        return;
+      }
+      commitLayers(tracks, null);
+      setTemplateSheet(false);
+    },
+    [commitLayers, transcriptWords],
+  );
+
+  /** Add a motion graphic from the library at the playhead. */
+  const addMotion = useCallback(
+    (motion: LibraryMotion) => {
+      const found = outputToSource(
+        placeCut(committedRef.current),
+        engine.current?.currentTime() ?? 0,
+      );
+      const source = found ? sourceById.get(found.span.sourceId) : undefined;
+      if (!found || !source) {
+        return;
+      }
+      engine.current?.pause();
+      const start = Math.round(Math.min(found.time, source.durationSeconds - 0.5) * 1000) / 1000;
+      const [id] = freshIds(
+        allItems(layersRef.current).map((item) => item.id),
+        ID_PREFIX.motion,
+      );
+      const item: MotionItem = {
+        id: id!,
+        kind: "motion",
+        name: motion.name,
+        code: motion.code,
+        params: motion.params,
+        sourceId: source.id,
+        start,
+        end: Math.round(Math.min(source.durationSeconds, start + motion.seconds) * 1000) / 1000,
+      };
+      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.motion }), {
+        kind: "item",
+        id: item.id,
+      });
+      setMotionSheet(false);
+    },
+    [commitLayers, sourceById],
   );
 
   const removePiece = useCallback(
@@ -873,7 +1025,7 @@ export function EditorPage() {
         case "Backspace":
           if (selection?.kind === "item") {
             event.preventDefault();
-            updateZoom(selection.id, () => null);
+            updateItem(selection.id, () => null);
           } else if (selection?.kind === "caption") {
             event.preventDefault();
             rewordCaption(selection.itemId, selection.start, "");
@@ -920,7 +1072,7 @@ export function EditorPage() {
     restore,
     changeZoom,
     zoom,
-    updateZoom,
+    updateItem,
     rewordCaption,
   ]);
 
@@ -1030,7 +1182,18 @@ export function EditorPage() {
         >
           <video ref={videoA} className="absolute inset-0 size-full object-contain" />
           <video ref={videoB} className="absolute inset-0 size-full object-contain" />
-          <LayerOverlay clock={clock} overlays={plan.overlays} zooms={plan.zooms} videos={videos} />
+          <LayerOverlay
+            clock={clock}
+            overlays={plan.overlays}
+            zooms={plan.zooms}
+            videos={videos}
+            onMotionFailure={(id, reason) => {
+              const failed = allItems(layersRef.current).find((item) => item.id === id);
+              setNotice(
+                `${failed?.kind === "motion" ? failed.name : id} stopped and is hidden: ${reason}`,
+              );
+            }}
+          />
           {load.state === "loading" ? (
             <span className="absolute inset-0 grid place-items-center text-white/70">
               <LoaderCircle className="size-6 animate-spin" />
@@ -1132,7 +1295,7 @@ export function EditorPage() {
 
       <footer className="shrink-0 border-t border-border pb-[env(safe-area-inset-bottom)]">
         <p className="truncate px-4 pt-2 text-center text-[11px] text-muted-foreground">
-          {describe(selection, committed, sourceById, zooms)}
+          {describe(selection, committed, sourceById, allItems(layers))}
         </p>
         <nav
           aria-label="Edit"
@@ -1153,11 +1316,14 @@ export function EditorPage() {
                 icon={Pencil}
                 label="Edit text"
                 onClick={() => {
-                  const page = plan.overlays
-                    .find((item) => item.item.id === selection.itemId)
-                    ?.pages.find((item) => Math.abs(item.start - selection.start) < 0.001);
+                  const overlay = plan.overlays.find((item) => item.item.id === selection.itemId);
+                  const page =
+                    overlay?.kind === "captions"
+                      ? overlay.pages.find((item) => Math.abs(item.start - selection.start) < 0.001)
+                      : undefined;
                   if (page) {
                     setEditingText({
+                      kind: "caption",
                       itemId: selection.itemId,
                       start: page.start,
                       text: page.words.map((word) => word.text).join(" "),
@@ -1174,9 +1340,15 @@ export function EditorPage() {
               <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
             </>
           ) : selection?.kind === "item" ? (
-            <ZoomTools
-              zoom={zooms.find((item) => item.id === selection.id)}
-              onChange={(change) => updateZoom(selection.id, change)}
+            <ItemTools
+              item={allItems(layers).find((item) => item.id === selection.id)}
+              onChange={(change) => updateItem(selection.id, change)}
+              onEditText={(item) =>
+                setEditingText({ kind: "text", itemId: item.id, text: item.text })
+              }
+              onStyle={(item) => setTextStyleSheet(item.id)}
+              onEdge={(side) => itemEdge(selection.id, side)}
+              onSettings={(item) => setSettingsFor(item.id)}
               onDone={() => setSelection(null)}
             />
           ) : selection ? (
@@ -1247,6 +1419,12 @@ export function EditorPage() {
                 onClick={redoRoughCut}
               />
               <Tool
+                icon={WandSparkles}
+                label="Templates"
+                disabled={!editor || busy || finished <= 0}
+                onClick={() => setTemplateSheet(true)}
+              />
+              <Tool
                 icon={Captions}
                 label="Captions"
                 active={captions !== null}
@@ -1259,6 +1437,18 @@ export function EditorPage() {
                 active={zooms.length > 0}
                 disabled={!editor || busy || finished <= 0}
                 onClick={toggleAutoZoom}
+              />
+              <Tool
+                icon={Type}
+                label="Text"
+                disabled={!editor || busy || finished <= 0}
+                onClick={addText}
+              />
+              <Tool
+                icon={Shapes}
+                label="Motion"
+                disabled={!editor || busy || finished <= 0}
+                onClick={() => setMotionSheet(true)}
               />
               <Tool
                 icon={Scissors}
@@ -1302,14 +1492,76 @@ export function EditorPage() {
 
       {editingText ? (
         <TextSheet
+          title={editingText.kind === "caption" ? "Edit caption" : "Edit text"}
+          hint={
+            editingText.kind === "caption"
+              ? "The words keep their time in the video. Leave it empty to hide this caption."
+              : "Leave it empty to delete this text."
+          }
           text={editingText.text}
           onSave={(text) => {
-            rewordCaption(editingText.itemId, editingText.start, text);
+            if (editingText.kind === "caption") {
+              rewordCaption(editingText.itemId, editingText.start, text);
+            } else {
+              const words = text.trim().slice(0, 200);
+              updateItem<TextItem>(editingText.itemId, (item) =>
+                words ? { ...item, text: words } : null,
+              );
+            }
             setEditingText(null);
           }}
           onClose={() => setEditingText(null)}
         />
       ) : null}
+
+      {templateSheet ? (
+        <TemplateSheet
+          name={session?.displayName ?? ""}
+          withWords={transcriptWords.length > 0}
+          onPick={pickTemplate}
+          onClose={() => setTemplateSheet(false)}
+        />
+      ) : null}
+
+      {motionSheet ? (
+        <MotionSheet onPick={addMotion} onClose={() => setMotionSheet(false)} />
+      ) : null}
+
+      {settingsFor
+        ? (() => {
+            const item = allItems(layers).find((candidate) => candidate.id === settingsFor);
+            return item?.kind === "motion" ? (
+              <MotionSettingsSheet
+                item={item}
+                onChange={(params) =>
+                  updateItem<MotionItem>(item.id, (motion) => ({ ...motion, params }))
+                }
+                onClose={() => setSettingsFor(null)}
+              />
+            ) : null;
+          })()
+        : null}
+
+      {textStyleSheet
+        ? (() => {
+            const item = allItems(layers).find((candidate) => candidate.id === textStyleSheet);
+            return item?.kind === "text" ? (
+              <TextStyleSheet
+                item={item}
+                onPreset={(preset) =>
+                  updateItem<TextItem>(item.id, (text) => ({
+                    ...text,
+                    preset,
+                    x: TEXT_PRESETS[preset].position.x,
+                    y: TEXT_PRESETS[preset].position.y,
+                  }))
+                }
+                onPlace={(y) => updateItem<TextItem>(item.id, (text) => ({ ...text, y }))}
+                onClose={() => setTextStyleSheet(null)}
+              />
+            ) : null;
+          })()
+        : null}
 
       {exporting.state !== "idle" ? (
         <ExportSheet
@@ -1333,16 +1585,23 @@ function describe(
   selection: Selection | null,
   cut: Cut,
   sources: ReadonlyMap<string, TimelineSource>,
-  zooms: readonly ZoomItem[],
+  items: readonly LayerItem[],
 ): string {
   if (selection?.kind === "caption") {
     return "Caption · edit its words or hide it · it follows its words when you trim";
   }
   if (selection?.kind === "item") {
-    const zoom = zooms.find((item) => item.id === selection.id);
-    return zoom
-      ? `Zoom ${zoom.scale.toFixed(2)}× · ${zoom.motion === "push" ? "pushes in" : "punches in"} for ${(zoom.end - zoom.start).toFixed(1)}s`
-      : "";
+    const item = items.find((candidate) => candidate.id === selection.id);
+    if (item?.kind === "zoom") {
+      return `Zoom ${item.scale.toFixed(2)}× · ${item.motion === "push" ? "pushes in" : "punches in"} for ${(item.end - item.start).toFixed(1)}s`;
+    }
+    if (item?.kind === "text") {
+      return `${TEXT_PRESETS[item.preset].label} · ${(item.end - item.start).toFixed(1)}s · move the playhead and tap Start here or End here`;
+    }
+    if (item?.kind === "motion") {
+      return `${item.name} · motion · ${(item.end - item.start).toFixed(1)}s · its settings are under Settings`;
+    }
+    return "";
   }
   const source = selection ? sources.get(selection.sourceId) : undefined;
   if (!selection || !source) {
@@ -1533,6 +1792,436 @@ function rowsOf(plan: RenderPlan): LayerRow[] {
   }));
 }
 
+const SMALLEST_TEXT = 0.5;
+const LARGEST_TEXT = 2;
+
+/** What a selected layer item offers, by its kind. */
+function ItemTools(props: {
+  readonly item: LayerItem | undefined;
+  readonly onChange: <T extends LayerItem>(change: (item: T) => T | null) => void;
+  readonly onEditText: (item: TextItem) => void;
+  readonly onStyle: (item: TextItem) => void;
+  readonly onEdge: (side: "start" | "end") => void;
+  readonly onSettings: (item: MotionItem) => void;
+  readonly onDone: () => void;
+}) {
+  const { item } = props;
+  if (item?.kind === "zoom") {
+    return <ZoomTools zoom={item} onChange={props.onChange} onDone={props.onDone} />;
+  }
+  if (item?.kind === "motion") {
+    return (
+      <>
+        <Tool
+          icon={SlidersHorizontal}
+          label="Settings"
+          disabled={item.params.length === 0}
+          onClick={() => props.onSettings(item)}
+        />
+        <Tool icon={Flag} label="Start here" onClick={() => props.onEdge("start")} />
+        <Tool icon={FlagOff} label="End here" onClick={() => props.onEdge("end")} />
+        <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
+        <Tool icon={Check} label="Done" onClick={props.onDone} />
+      </>
+    );
+  }
+  if (item?.kind !== "text") {
+    return <Tool icon={Check} label="Done" onClick={props.onDone} />;
+  }
+  const sized = (step: number) =>
+    props.onChange<TextItem>((text) => ({
+      ...text,
+      scale:
+        Math.round(Math.min(LARGEST_TEXT, Math.max(SMALLEST_TEXT, text.scale + step)) * 10) / 10,
+    }));
+  return (
+    <>
+      <Tool icon={Pencil} label="Edit text" onClick={() => props.onEditText(item)} />
+      <Tool icon={Type} label="Style" onClick={() => props.onStyle(item)} />
+      <Tool icon={Flag} label="Start here" onClick={() => props.onEdge("start")} />
+      <Tool icon={FlagOff} label="End here" onClick={() => props.onEdge("end")} />
+      <Tool
+        icon={Plus}
+        label="Bigger"
+        disabled={item.scale >= LARGEST_TEXT}
+        onClick={() => sized(0.1)}
+      />
+      <Tool
+        icon={Minus}
+        label="Smaller"
+        disabled={item.scale <= SMALLEST_TEXT}
+        onClick={() => sized(-0.1)}
+      />
+      <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
+      <Tool icon={Check} label="Done" onClick={props.onDone} />
+    </>
+  );
+}
+
+/** Pick a template: a whole look laid out at once, every part editable after. */
+function TemplateSheet(props: {
+  readonly name: string;
+  /** Whether word times exist, which captions and hooks need. */
+  readonly withWords: boolean;
+  readonly onPick: (template: TemplateName, name: string) => void;
+  readonly onClose: () => void;
+}) {
+  const [name, setName] = useState(props.name);
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Templates"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex max-h-[90svh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Templates</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {props.withWords
+            ? "Captions, zooms, text and motion in one tap. Change any part after; undo takes it all back."
+            : "No word times yet, so a template adds zooms and motion but no captions or hook."}
+        </p>
+        <ul className="flex flex-col gap-2">
+          {TEMPLATE_NAMES.map((template) => (
+            <li key={template}>
+              <button
+                type="button"
+                onClick={() => props.onPick(template, name)}
+                className="flex w-full items-center gap-3 rounded-xl border border-border p-2.5 text-left transition-colors hover:border-foreground/40"
+              >
+                <TemplatePreview template={template} />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-sm font-medium">{TEMPLATES[template].label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {TEMPLATES[template].description}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+          Your name, for templates with a lower third
+          <input
+            value={name}
+            maxLength={80}
+            onChange={(event) => setName(event.target.value)}
+            className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** A small phone-shaped picture of each template, drawn in CSS. */
+function TemplatePreview(props: { readonly template: TemplateName }) {
+  return (
+    <span className="relative flex aspect-[9/16] w-14 shrink-0 flex-col items-center overflow-hidden rounded-lg bg-[linear-gradient(160deg,#3a3f4a,#15171c)] px-1 py-2">
+      {props.template === "bold" ? (
+        <>
+          <span className="mt-2 font-title text-[9px] leading-none font-extrabold text-white uppercase [text-shadow:0_0_1px_#000,0_0_1px_#000]">
+            3 tips
+          </span>
+          <span className="mt-auto mb-3 font-title text-[7px] font-extrabold text-white uppercase [text-shadow:0_0_1px_#000]">
+            Film <span className="text-[#ffd84d]">it</span>
+          </span>
+          <span className="absolute bottom-1 rounded-full bg-[#dd41c6] px-1 text-[5px] text-white">
+            Follow
+          </span>
+        </>
+      ) : props.template === "clean" ? (
+        <>
+          <span className="mt-auto rounded-[2px] bg-black/60 px-1 text-[5.5px] font-semibold text-white">
+            Talk to camera
+          </span>
+          <span className="absolute bottom-6 left-1 flex overflow-hidden rounded-[1px] bg-white text-[5px] font-semibold text-[#171717]">
+            <span className="w-0.5 bg-[#dd41c6]" />
+            <span className="px-0.5">Your name</span>
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="font-title text-[6.5px] font-bold text-white">
+            the <span className="rounded-[1px] bg-[#dd41c6] px-0.5">story</span>
+          </span>
+          <span className="mt-auto mb-auto rounded-[2px] bg-black/60 px-1 font-title text-[6px] text-white">
+            Typed in|
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The motion graphics that come with the editor, to add at the playhead. */
+function MotionSheet(props: {
+  readonly onPick: (motion: LibraryMotion) => void;
+  readonly onClose: () => void;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Motion"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-3 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Motion</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Added at the playhead. An agent connected to Invook can write new ones.
+        </p>
+        <ul className="flex flex-col gap-1.5">
+          {MOTION_LIBRARY.map((motion) => (
+            <li key={motion.name}>
+              <button
+                type="button"
+                onClick={() => props.onPick(motion)}
+                className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left transition-colors hover:border-foreground/40"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
+                  <Shapes className="size-4" />
+                </span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm font-medium">{motion.name}</span>
+                  <span className="text-xs text-muted-foreground">{motion.description}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** Fields for a motion item's settings, made from what its code declares. */
+function MotionSettingsSheet(props: {
+  readonly item: MotionItem;
+  readonly onChange: (params: readonly MotionParam[]) => void;
+  readonly onClose: () => void;
+}) {
+  // Fields keep their own value while typing or dragging; a change is saved when it is done.
+  const [draft, setDraft] = useState(props.item.params);
+  const set = (key: string, value: string | number, done: boolean) => {
+    const next = draft.map((param) =>
+      param.key === key ? ({ ...param, value } as MotionParam) : param,
+    );
+    setDraft(next);
+    if (done) {
+      props.onChange(next);
+    }
+  };
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${props.item.name} settings`}
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">{props.item.name}</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        {draft.map((param) => (
+          <label key={param.key} className="flex flex-col gap-1.5 text-sm">
+            <span className="flex justify-between text-xs text-muted-foreground">
+              {param.label}
+              {param.type === "number" ? <span className="tabular-nums">{param.value}</span> : null}
+            </span>
+            {param.type === "text" ? (
+              <input
+                value={param.value}
+                maxLength={200}
+                onChange={(event) => set(param.key, event.target.value, false)}
+                onBlur={(event) => set(param.key, event.target.value, true)}
+                className="h-10 rounded-lg border border-border bg-background px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            ) : param.type === "number" && (param.max - param.min) / param.step > 200 ? (
+              // A wide range is easier to type than to drag.
+              <input
+                type="number"
+                min={param.min}
+                max={param.max}
+                step={param.step}
+                value={param.value}
+                onChange={(event) => set(param.key, Number(event.target.value), false)}
+                onBlur={(event) =>
+                  set(
+                    param.key,
+                    Math.min(param.max, Math.max(param.min, Number(event.target.value) || 0)),
+                    true,
+                  )
+                }
+                className="h-10 rounded-lg border border-border bg-background px-3 tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            ) : param.type === "number" ? (
+              <input
+                type="range"
+                min={param.min}
+                max={param.max}
+                step={param.step}
+                value={param.value}
+                onChange={(event) => set(param.key, Number(event.target.value), false)}
+                onPointerUp={(event) => set(param.key, Number(event.currentTarget.value), true)}
+                onKeyUp={(event) => set(param.key, Number(event.currentTarget.value), true)}
+                className="accent-foreground"
+              />
+            ) : (
+              <input
+                type="color"
+                value={param.value}
+                onChange={(event) => set(param.key, event.target.value, true)}
+                className="h-10 w-full cursor-pointer rounded-lg border border-border bg-background p-1"
+              />
+            )}
+          </label>
+        ))}
+        <Button
+          onClick={() => {
+            if (JSON.stringify(draft) !== JSON.stringify(props.item.params)) {
+              props.onChange(draft);
+            }
+            props.onClose();
+          }}
+        >
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Text heights the style sheet offers. */
+const TEXT_PLACES = { top: 0.2, middle: 0.5, bottom: 0.8 } as const;
+
+/** Pick a text preset (its look and animation) and how high the text sits. */
+function TextStyleSheet(props: {
+  readonly item: TextItem;
+  readonly onPreset: (preset: TextStyle) => void;
+  readonly onPlace: (y: number) => void;
+  readonly onClose: () => void;
+}) {
+  const { item } = props;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Text style"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Text style</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Text style">
+          {TEXT_STYLES.map((preset) => (
+            <StyleChoice
+              key={preset}
+              label={TEXT_PRESETS[preset].label}
+              checked={item.preset === preset}
+              onClick={() => props.onPreset(preset)}
+            >
+              <TextPreview preset={preset} />
+            </StyleChoice>
+          ))}
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="text-xs text-muted-foreground">Position</p>
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+            {(["top", "middle", "bottom"] as const).map((place) => (
+              <button
+                key={place}
+                type="button"
+                aria-pressed={Math.abs(item.y - TEXT_PLACES[place]) < 0.01}
+                onClick={() => props.onPlace(TEXT_PLACES[place])}
+                className={cn(
+                  "rounded-md py-1.5 text-xs font-medium capitalize text-muted-foreground transition-colors",
+                  Math.abs(item.y - TEXT_PLACES[place]) < 0.01 && "bg-background text-foreground",
+                )}
+              >
+                {place}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Button onClick={props.onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
+/** A small picture of each text preset, drawn in CSS. */
+function TextPreview(props: { readonly preset: TextStyle }) {
+  switch (props.preset) {
+    case "headline":
+      return (
+        <span className="font-title text-[17px] font-extrabold tracking-tight text-white uppercase [text-shadow:0_0_2px_#000,0_0_2px_#000,0_2px_4px_rgb(0_0_0/0.6)]">
+          3 tips
+        </span>
+      );
+    case "label":
+      return (
+        <span className="rounded-full bg-white px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[#171717] shadow">
+          New video
+        </span>
+      );
+    case "lower-third":
+      return (
+        <span className="flex items-stretch self-end justify-self-start overflow-hidden rounded-[3px] bg-white font-sans text-[11px] font-semibold text-[#171717] shadow">
+          <span className="w-1 bg-[#dd41c6]" />
+          <span className="px-2 py-1">Ada Lovelace</span>
+        </span>
+      );
+    case "typewriter":
+      return (
+        <span className="rounded-md bg-black/60 px-2 py-0.5 font-title text-[12px] font-semibold text-white">
+          Typing it ou<span className="animate-pulse">|</span>
+        </span>
+      );
+  }
+}
+
 /** What a selected zoom offers: stronger, softer, punch or push, delete. */
 function ZoomTools(props: {
   readonly zoom: ZoomItem | undefined;
@@ -1709,8 +2398,10 @@ function StylePreview(props: { readonly style: CaptionStyle }) {
   }
 }
 
-/** Change a caption's words. */
+/** Change a caption's or a text item's words. */
 function TextSheet(props: {
+  readonly title: string;
+  readonly hint: string;
   readonly text: string;
   readonly onSave: (text: string) => void;
   readonly onClose: () => void;
@@ -1720,7 +2411,7 @@ function TextSheet(props: {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Edit caption"
+      aria-label={props.title}
       className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
       onClick={(event) => event.target === event.currentTarget && props.onClose()}
     >
@@ -1732,19 +2423,18 @@ function TextSheet(props: {
         }}
       >
         <label htmlFor="caption-text" className="font-medium">
-          Edit caption
+          {props.title}
         </label>
         <input
           id="caption-text"
           autoFocus
+          onFocus={(event) => event.currentTarget.select()}
           value={value}
           maxLength={400}
           onChange={(event) => setValue(event.target.value)}
           className="h-10 rounded-lg border border-border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
-        <p className="text-xs text-muted-foreground">
-          The words keep their time in the video. Leave it empty to hide this caption.
-        </p>
+        <p className="text-xs text-muted-foreground">{props.hint}</p>
         <div className="flex gap-2">
           <Button type="submit" className="flex-1">
             Save

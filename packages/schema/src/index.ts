@@ -49,6 +49,10 @@ export {
   captionsItemSchema,
   layerItemSchema,
   layerTrackSchema,
+  motionItemSchema,
+  motionParamSchema,
+  textItemSchema,
+  textStyleSchema,
   zoomItemSchema,
 } from "./layers.js";
 export type { LayerEdit } from "./layers.js";
@@ -70,6 +74,12 @@ export {
   renderPlan,
   setCaptions,
   setZooms,
+  TEXT_PRESETS,
+  TEXT_STYLES,
+  momentIn,
+  motionValues,
+  textDraft,
+  textItems,
   zoomAt,
   zoomItems,
 } from "./layer-math.js";
@@ -82,11 +92,19 @@ export type {
   Framing,
   LayerItem,
   LayerTrack,
+  MotionDraft,
+  MotionItem,
+  MotionParam,
   Overlay,
   PlayedSpan,
   RenderPlan,
   ShownWord,
+  ShownPiece,
   ShownZoom,
+  TextDraft,
+  TextItem,
+  TextPreset,
+  TextStyle,
   ZoomDraft,
   ZoomItem,
   ZoomMotion,
@@ -99,3 +117,9 @@ export {
   permissions,
 } from "./records.js";
 export type { AssetKind, AssetRecord, AssetStatus, Permission } from "./records.js";
+
+export { MOTION_LIBRARY } from "./motion-library.js";
+export type { LibraryMotion } from "./motion-library.js";
+
+export { TEMPLATES, TEMPLATE_NAMES, applyTemplate } from "./templates.js";
+export type { Template, TemplateName } from "./templates.js";

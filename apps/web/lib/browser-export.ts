@@ -20,6 +20,7 @@ import {
   type AudioCodec,
 } from "mediabunny";
 import {
+  momentIn,
   renderPlan,
   zoomAt,
   type Framing,
@@ -27,6 +28,7 @@ import {
   type PlayedSpan,
 } from "@invook/schema/layer-math";
 import { captionFonts, drawOverlays, loadCaptionFonts } from "./caption-draw";
+import { MotionRunner } from "./motion-runner";
 import {
   exportDimensions,
   exportFps,
@@ -88,6 +90,8 @@ export async function exportInBrowser(options: {
   /** Layer tracks over the cut (ADR 0046), pinned to source time. */
   readonly tracks?: readonly LayerTrack[];
   readonly onProgress: (fraction: number) => void;
+  /** A motion item stopped (its code failed or hung); the export goes on without it. */
+  readonly onWarning?: (message: string) => void;
   readonly signal?: AbortSignal;
 }): Promise<ExportedFile> {
   if (typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
@@ -119,6 +123,8 @@ export async function exportInBrowser(options: {
   const opened = new Map<string, OpenSource>();
   let output: Output | null = null;
   let compositor: Compositor | null = null;
+  // Made on the first motion frame; a holder, because only a closure sets it.
+  const motionRunner: { current: MotionRunner | null } = { current: null };
   try {
     for (const id of new Set(pieces.map((piece) => piece.sourceId))) {
       const source = options.sources.find((item) => item.id === id);
@@ -163,12 +169,32 @@ export async function exportInBrowser(options: {
     await output.start();
     compositor = createCompositor(width, height);
     const overlay = overlays.length > 0 ? createOverlay(width, height) : null;
-    const frameAt = (time: number): OffscreenCanvas | HTMLCanvasElement => {
+    const frameAt = async (time: number): Promise<OffscreenCanvas | HTMLCanvasElement> => {
       if (!overlay) {
         return compositor!.canvas;
       }
       overlay.context.drawImage(compositor!.canvas, 0, 0);
-      drawOverlays(overlay.context, { width, height, time, fonts }, overlays);
+      // Motion code draws this exact moment in its worker before the frame is finished.
+      const motion = new Map<string, ImageBitmap>();
+      for (const item of overlays) {
+        const moment = item.kind === "motion" ? momentIn(item.pieces, time) : null;
+        if (item.kind === "motion" && moment) {
+          motionRunner.current ??= new MotionRunner((id, reason) => {
+            const failed = overlays.find((candidate) => candidate.item.id === id);
+            options.onWarning?.(
+              `${failed?.kind === "motion" ? failed.item.name : id} was left out: ${reason}`,
+            );
+          });
+          const bitmap = await motionRunner.current.frame(item.item, moment, width, height);
+          if (bitmap) {
+            motion.set(item.item.id, bitmap);
+          }
+        }
+      }
+      drawOverlays(overlay.context, { width, height, time, fonts }, overlays, motion);
+      for (const bitmap of motion.values()) {
+        bitmap.close();
+      }
       return overlay.canvas;
     };
 
@@ -202,7 +228,7 @@ export async function exportInBrowser(options: {
           compositor.draw(sample, zoomAt(zooms, time));
           sample.close();
         }
-        await addFrame(videoOut, frameAt(time), time, fps);
+        await addFrame(videoOut, await frameAt(time), time, fps);
         index += 1;
         done += 1;
         if (done % 6 === 0) {
@@ -213,7 +239,7 @@ export async function exportInBrowser(options: {
       // A source that ends early holds its last frame, as the server does.
       for (; index < piece.frames; index += 1) {
         const time = piece.outputStart + index / fps;
-        await addFrame(videoOut, frameAt(time), time, fps);
+        await addFrame(videoOut, await frameAt(time), time, fps);
         done += 1;
       }
     }
@@ -236,6 +262,7 @@ export async function exportInBrowser(options: {
     throw error;
   } finally {
     compositor?.dispose();
+    motionRunner.current?.dispose();
     for (const source of opened.values()) {
       source.input.dispose();
     }

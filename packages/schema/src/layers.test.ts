@@ -14,6 +14,10 @@ import {
   replaceCaptionText,
   setCaptions,
   setZooms,
+  momentIn,
+  motionValues,
+  textDraft,
+  textItems,
   zoomAt,
   zoomItems,
   type CaptionWord,
@@ -219,7 +223,8 @@ describe("tracks and items", () => {
     );
     const plan = renderPlan([{ sourceId: "a", in: 0, out: 20, outputStart: 0 }], tracks);
     expect(plan.overlays.map((overlay) => overlay.item.id)).toEqual(["c1"]);
-    expect(plan.overlays[0]?.pages).toHaveLength(3);
+    const first = plan.overlays[0];
+    expect(first?.kind === "captions" ? first.pages : []).toHaveLength(3);
     expect(plan.zooms.map((item) => item.id)).toEqual(["z1"]);
     expect(plan.tracks.map((row) => [row.overlays.length, row.zooms.length])).toEqual([
       [1, 0],
@@ -286,6 +291,131 @@ describe("layer edits", () => {
     );
     tracks = layerTracks(timeline);
     expect(tracks).toEqual([]);
+  });
+
+  it("add text with its preset's place, follow the cut and change it", () => {
+    let timeline = applyTimelineEdits(
+      createTimeline(sources),
+      [
+        // As an agent sends it: the schema fills in the preset and the size.
+        timelineEditSchema.parse({
+          op: "add_item",
+          item: { kind: "text", text: "3 tips", sourceId: "a", start: 2, end: 6 },
+        }),
+      ],
+      sources,
+    );
+    expect(textItems(layerTracks(timeline))).toEqual([
+      {
+        id: "x1",
+        kind: "text",
+        text: "3 tips",
+        preset: "headline",
+        sourceId: "a",
+        start: 2,
+        end: 6,
+        x: 0.5,
+        y: 0.3,
+        scale: 1,
+      },
+    ]);
+    timeline = applyTimelineEdits(
+      timeline,
+      [
+        { op: "remove_source_range", sourceId: "a", start: 3, end: 4 },
+        { op: "update_item", id: "x1", changes: { text: "Three tips", preset: "lower-third" } },
+      ],
+      sources,
+    );
+    const plan = renderPlan(played(timeline), layerTracks(timeline));
+    const text = plan.overlays[0];
+    expect(text?.kind).toBe("text");
+    // The cut takes 3-4 s out of the text's span: it plays in two parts.
+    expect(
+      text?.kind === "text" ? text.pieces.map((piece) => [piece.outputStart, piece.outputEnd]) : [],
+    ).toEqual([
+      [2, 3],
+      [3, 5],
+    ]);
+    expect(text?.item).toMatchObject({ text: "Three tips", preset: "lower-third" });
+    expect(() =>
+      applyTimelineEdits(
+        timeline,
+        [{ op: "update_item", id: "x1", changes: { scale: 3 } }],
+        sources,
+      ),
+    ).toThrow();
+  });
+
+  it("make a text draft at the preset's place", () => {
+    expect(textDraft("Hi", "lower-third", { sourceId: "a", start: 1, end: 3.5 })).toMatchObject({
+      x: 0.07,
+      y: 0.8,
+      scale: 1,
+    });
+  });
+
+  it("add motion code with its settings, and change their values", () => {
+    const code =
+      "function draw(ctx, frame) { ctx.fillRect(0, 0, frame.width * frame.progress, 8); }";
+    let timeline = applyTimelineEdits(
+      createTimeline(sources),
+      [
+        timelineEditSchema.parse({
+          op: "add_item",
+          item: {
+            kind: "motion",
+            name: "Progress bar",
+            code,
+            params: [
+              { key: "color", label: "Colour", type: "color", value: "#dd41c6" },
+              { key: "height", label: "Height", type: "number", value: 8, min: 2, max: 40 },
+            ],
+            sourceId: "a",
+            start: 1,
+            end: 9,
+          },
+        }),
+      ],
+      sources,
+    );
+    const tracks = layerTracks(timeline);
+    expect(tracks.map((track) => [track.name, track.items.map((item) => item.id)])).toEqual([
+      ["Motion", ["m1"]],
+    ]);
+    timeline = applyTimelineEdits(
+      timeline,
+      [{ op: "update_item", id: "m1", changes: { values: { color: "#00ff00", height: 99 } } }],
+      sources,
+    );
+    const motion = layerTracks(timeline)[0]?.items[0];
+    expect(motion?.kind === "motion" ? motionValues(motion.params) : null).toEqual({
+      color: "#00ff00",
+      height: 40,
+    });
+    expect(() =>
+      applyTimelineEdits(
+        timeline,
+        [{ op: "update_item", id: "m1", changes: { values: { size: 3 } } }],
+        sources,
+      ),
+    ).toThrow(/no setting called size/);
+    expect(() =>
+      timelineEditSchema.parse({
+        op: "add_item",
+        item: { kind: "motion", name: "x", code: "ctx.fill()", sourceId: "a", start: 0, end: 1 },
+      }),
+    ).toThrow(/function draw/);
+  });
+
+  it("time a piece-placed item by how long it has been on screen", () => {
+    const pieces = [
+      { outputStart: 0, outputEnd: 2, sourceAt: 0 },
+      { outputStart: 5, outputEnd: 6, sourceAt: 3 },
+    ];
+    expect(momentIn(pieces, 1)).toEqual({ t: 1, duration: 3 });
+    expect(momentIn(pieces, 5.5)).toEqual({ t: 2.5, duration: 3 });
+    expect(momentIn(pieces, 3)).toBeNull();
   });
 
   it("replace a whole track, as the editor saves it", () => {

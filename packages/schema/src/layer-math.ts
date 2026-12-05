@@ -150,7 +150,197 @@ export type ZoomItem = {
 /** A zoom before it has an id. */
 export type ZoomDraft = Omit<ZoomItem, "id">;
 
-export type LayerItem = CaptionsItem | ZoomItem;
+export type TextStyle = "headline" | "label" | "lower-third" | "typewriter";
+export const TEXT_STYLES: readonly TextStyle[] = ["headline", "label", "lower-third", "typewriter"];
+
+/**
+ * A text look and its animation, as data (ADR 0046). The browser draws any
+ * preset from these settings. Sizes are shares of the picture's short side;
+ * box padding and corners are shares of the font size.
+ */
+export type TextPreset = {
+  readonly label: string;
+  readonly face: "title" | "sans";
+  readonly weight: number;
+  readonly size: number;
+  readonly uppercase: boolean;
+  readonly color: string;
+  readonly outline: { readonly color: string; readonly width: number } | null;
+  readonly shadow: boolean;
+  /** A box behind the whole text. */
+  readonly box: {
+    readonly color: string;
+    readonly radius: number;
+    readonly padX: number;
+    readonly padY: number;
+  } | null;
+  /** A bar of colour down the box's left side. */
+  readonly accent: string | null;
+  /** Whether x is the text's centre or its left edge. */
+  readonly align: "center" | "left";
+  readonly lineHeight: number;
+  /** Widest line, as a share of the picture's width. */
+  readonly maxWidth: number;
+  /** Where the text sits when an item does not say. */
+  readonly position: { readonly x: number; readonly y: number };
+  /**
+   * How it comes in: pop (grows past full size and settles), rise (slides up),
+   * wipe (revealed from the left), type (a letter at a time) or fade.
+   */
+  readonly enter: {
+    readonly kind: "pop" | "rise" | "wipe" | "type" | "fade";
+    readonly seconds: number;
+  };
+  /** How it goes: fade, sink (slides down), wipe (hidden to the left) or cut. */
+  readonly exit: { readonly kind: "fade" | "sink" | "wipe" | "cut"; readonly seconds: number };
+};
+
+export const TEXT_PRESETS: Readonly<Record<TextStyle, TextPreset>> = {
+  headline: {
+    label: "Headline",
+    face: "title",
+    weight: 800,
+    size: 0.085,
+    uppercase: true,
+    color: "#ffffff",
+    outline: { color: "rgba(0,0,0,0.9)", width: 0.14 },
+    shadow: true,
+    box: null,
+    accent: null,
+    align: "center",
+    lineHeight: 1.02,
+    maxWidth: 0.86,
+    position: { x: 0.5, y: 0.3 },
+    enter: { kind: "pop", seconds: 0.35 },
+    exit: { kind: "fade", seconds: 0.2 },
+  },
+  label: {
+    label: "Label",
+    face: "sans",
+    weight: 600,
+    size: 0.04,
+    uppercase: false,
+    color: "#171717",
+    outline: null,
+    shadow: true,
+    box: { color: "#ffffff", radius: 0.5, padX: 0.75, padY: 0.42 },
+    accent: null,
+    align: "center",
+    lineHeight: 1.25,
+    maxWidth: 0.8,
+    position: { x: 0.5, y: 0.16 },
+    enter: { kind: "rise", seconds: 0.3 },
+    exit: { kind: "sink", seconds: 0.22 },
+  },
+  "lower-third": {
+    label: "Lower third",
+    face: "sans",
+    weight: 600,
+    size: 0.042,
+    uppercase: false,
+    color: "#171717",
+    outline: null,
+    shadow: true,
+    box: { color: "#ffffff", radius: 0.18, padX: 0.7, padY: 0.45 },
+    accent: "#dd41c6",
+    align: "left",
+    lineHeight: 1.25,
+    maxWidth: 0.7,
+    position: { x: 0.07, y: 0.8 },
+    enter: { kind: "wipe", seconds: 0.4 },
+    exit: { kind: "wipe", seconds: 0.3 },
+  },
+  typewriter: {
+    label: "Typewriter",
+    face: "title",
+    weight: 600,
+    size: 0.058,
+    uppercase: false,
+    color: "#ffffff",
+    outline: null,
+    shadow: false,
+    box: { color: "rgba(0,0,0,0.6)", radius: 0.22, padX: 0.55, padY: 0.32 },
+    accent: null,
+    align: "center",
+    lineHeight: 1.22,
+    maxWidth: 0.84,
+    position: { x: 0.5, y: 0.5 },
+    enter: { kind: "type", seconds: 1.4 },
+    exit: { kind: "fade", seconds: 0.2 },
+  },
+};
+
+/** Text over a span of one source: a title, a label, a lower third. */
+export type TextItem = {
+  readonly id: string;
+  readonly kind: "text";
+  readonly text: string;
+  readonly preset: TextStyle;
+  readonly sourceId: string;
+  readonly start: number;
+  readonly end: number;
+  /** Where the text sits, from 0 to 1: its centre, or its left edge when the preset aligns left. */
+  readonly x: number;
+  readonly y: number;
+  /** Size against the preset's: 1 is as designed. */
+  readonly scale: number;
+};
+
+/** A text item before it has an id. */
+export type TextDraft = Omit<TextItem, "id">;
+
+export const MIN_TEXT_SCALE = 0.5;
+export const MAX_TEXT_SCALE = 2;
+export const MAX_TEXT_LENGTH = 200;
+
+/** One editable setting of a motion item: what the editor shows a field for. */
+export type MotionParam =
+  | { readonly key: string; readonly label: string; readonly type: "text"; readonly value: string }
+  | {
+      readonly key: string;
+      readonly label: string;
+      readonly type: "number";
+      readonly value: number;
+      readonly min: number;
+      readonly max: number;
+      readonly step: number;
+    }
+  | {
+      readonly key: string;
+      readonly label: string;
+      readonly type: "color";
+      readonly value: string;
+    };
+
+/**
+ * Motion written as code (ADR 0046): a script that defines
+ * `function draw(ctx, frame)` and draws one frame on a 2D canvas, with
+ * `frame` holding t, duration, progress, width, height and the params'
+ * values by key. The browser runs it in a worker that cannot reach other
+ * sites; the settings it declares are the only parts a person edits.
+ */
+export type MotionItem = {
+  readonly id: string;
+  readonly kind: "motion";
+  readonly name: string;
+  readonly code: string;
+  readonly params: readonly MotionParam[];
+  readonly sourceId: string;
+  readonly start: number;
+  readonly end: number;
+};
+
+export type MotionDraft = Omit<MotionItem, "id">;
+
+export const MAX_MOTION_CODE = 64 * 1024;
+export const MAX_MOTION_PARAMS = 20;
+
+export type LayerItem = CaptionsItem | ZoomItem | TextItem | MotionItem;
+
+/** The settings' values by key, as the drawing code reads them. */
+export function motionValues(params: readonly MotionParam[]): Record<string, string | number> {
+  return Object.fromEntries(params.map((param) => [param.key, param.value]));
+}
 
 /** A layer track: items of any kind, drawn in the order of the tracks (ADR 0046). */
 export type LayerTrack = {
@@ -160,10 +350,15 @@ export type LayerTrack = {
   readonly items: readonly LayerItem[];
 };
 
-/** Id prefixes: c1 for captions, z1 for zooms, t1 for tracks. */
-export const ID_PREFIX = { captions: "c", zoom: "z", track: "t" } as const;
+/** Id prefixes: c1 for captions, z1 for zooms, x1 for text, m1 for motion, t1 for tracks. */
+export const ID_PREFIX = { captions: "c", zoom: "z", text: "x", motion: "m", track: "t" } as const;
 /** The track an item kind goes on when no track is named. */
-export const TRACK_NAMES = { captions: "Captions", zoom: "Zoom" } as const;
+export const TRACK_NAMES = {
+  captions: "Captions",
+  zoom: "Zoom",
+  text: "Text",
+  motion: "Motion",
+} as const;
 
 export const DEFAULT_CAPTION_POSITION = 0.72;
 export const CAPTION_POSITIONS = { top: 0.2, middle: 0.5, bottom: DEFAULT_CAPTION_POSITION };
@@ -304,36 +499,46 @@ export function pageAt(pages: readonly CaptionPage[], time: number): CaptionPage
   return null;
 }
 
-/** A zoom, or the part of one that a clip plays, in the finished video's time. */
-export type ShownZoom = ZoomItem & {
+/** The part of a source span that one clip plays, in the finished video's time. */
+export type ShownPiece = {
   readonly outputStart: number;
   readonly outputEnd: number;
-  /** Source time at outputStart, so a push keeps easing across a cut. */
+  /** Source time at outputStart, so an animation keeps going across a cut. */
   readonly sourceAt: number;
 };
 
+/** The parts of a source span the cut plays, in playing order. */
+export function placeSpan(
+  spans: readonly PlayedSpan[],
+  span: { readonly sourceId: string; readonly start: number; readonly end: number },
+): ShownPiece[] {
+  const pieces: ShownPiece[] = [];
+  for (const played of spans) {
+    if (played.sourceId !== span.sourceId) {
+      continue;
+    }
+    const from = Math.max(span.start, played.in);
+    const to = Math.min(span.end, played.out);
+    if (to - from < 0.02) {
+      continue;
+    }
+    pieces.push({
+      outputStart: round3(played.outputStart + from - played.in),
+      outputEnd: round3(played.outputStart + to - played.in),
+      sourceAt: from,
+    });
+  }
+  return pieces;
+}
+
+/** A zoom, or the part of one that a clip plays, in the finished video's time. */
+export type ShownZoom = ZoomItem & ShownPiece;
+
 /** Each zoom's parts that the cut plays, in playing order. */
 export function placeZooms(spans: readonly PlayedSpan[], zooms: readonly ZoomItem[]): ShownZoom[] {
-  const shown: ShownZoom[] = [];
-  for (const span of spans) {
-    for (const zoom of zooms) {
-      if (zoom.sourceId !== span.sourceId) {
-        continue;
-      }
-      const from = Math.max(zoom.start, span.in);
-      const to = Math.min(zoom.end, span.out);
-      if (to - from < 0.02) {
-        continue;
-      }
-      shown.push({
-        ...zoom,
-        outputStart: round3(span.outputStart + from - span.in),
-        outputEnd: round3(span.outputStart + to - span.in),
-        sourceAt: from,
-      });
-    }
-  }
-  return shown.sort((left, right) => left.outputStart - right.outputStart);
+  return zooms
+    .flatMap((zoom) => placeSpan(spans, zoom).map((piece) => ({ ...zoom, ...piece })))
+    .sort((left, right) => left.outputStart - right.outputStart);
 }
 
 export type Framing = { readonly scale: number; readonly x: number; readonly y: number };
@@ -467,6 +672,41 @@ export function zoomItems(tracks: readonly LayerTrack[]): ZoomItem[] {
   return allItems(tracks).filter((item): item is ZoomItem => item.kind === "zoom");
 }
 
+/**
+ * Where a piece-placed item is at a finished-video time: seconds since it came
+ * in, how long it shows in all, or null when the cut is not playing it.
+ */
+export function momentIn(
+  pieces: readonly ShownPiece[],
+  time: number,
+): { readonly t: number; readonly duration: number } | null {
+  const first = pieces[0];
+  const last = pieces.at(-1);
+  if (
+    !first ||
+    !last ||
+    !pieces.some((piece) => time >= piece.outputStart && time < piece.outputEnd)
+  ) {
+    return null;
+  }
+  const duration = pieces.reduce((sum, piece) => sum + (piece.outputEnd - piece.outputStart), 0);
+  // Time it has been on screen, so a cut inside it does not skip its animation.
+  let t = 0;
+  for (const piece of pieces) {
+    if (time >= piece.outputEnd) {
+      t += piece.outputEnd - piece.outputStart;
+    } else if (time >= piece.outputStart) {
+      t += time - piece.outputStart;
+      break;
+    }
+  }
+  return { t, duration };
+}
+
+export function textItems(tracks: readonly LayerTrack[]): TextItem[] {
+  return allItems(tracks).filter((item): item is TextItem => item.kind === "text");
+}
+
 /** Tracks without the ones left empty. */
 function tidy(tracks: readonly LayerTrack[]): LayerTrack[] {
   return tracks.filter((track) => track.items.length > 0);
@@ -570,12 +810,47 @@ export function setZooms(
   return addItems(cleared, zoomsWithIds(cleared, drafts), { trackName: TRACK_NAMES.zoom });
 }
 
+/** A new text item's defaults: the preset's place, at its designed size. */
+export function textDraft(
+  text: string,
+  preset: TextStyle,
+  span: { readonly sourceId: string; readonly start: number; readonly end: number },
+): TextDraft {
+  const look = TEXT_PRESETS[preset];
+  return {
+    kind: "text",
+    text: text.slice(0, MAX_TEXT_LENGTH),
+    preset,
+    sourceId: span.sourceId,
+    start: round3(span.start),
+    end: round3(span.end),
+    x: look.position.x,
+    y: look.position.y,
+    scale: 1,
+  };
+}
+
 /** A visual item over the picture, ready to draw. */
-export type Overlay = {
-  readonly trackId: string;
-  readonly item: CaptionsItem;
-  readonly pages: readonly CaptionPage[];
-};
+export type Overlay =
+  | {
+      readonly kind: "captions";
+      readonly trackId: string;
+      readonly item: CaptionsItem;
+      readonly pages: readonly CaptionPage[];
+    }
+  | {
+      readonly kind: "text";
+      readonly trackId: string;
+      readonly item: TextItem;
+      /** The parts the cut plays: it comes in at the first and goes at the end of the last. */
+      readonly pieces: readonly ShownPiece[];
+    }
+  | {
+      readonly kind: "motion";
+      readonly trackId: string;
+      readonly item: MotionItem;
+      readonly pieces: readonly ShownPiece[];
+    };
 
 /** What the cut shows over its picture, and how the picture moves. */
 export type RenderPlan = {
@@ -601,10 +876,21 @@ export function renderPlan(
     for (const item of track.items) {
       if (item.kind === "captions") {
         overlays.push({
+          kind: "captions",
           trackId: track.id,
           item,
           pages: captionPages(placeCaptionWords(spans, item.words), item.preset),
         });
+      } else if (item.kind === "text") {
+        const pieces = placeSpan(spans, item);
+        if (pieces.length > 0) {
+          overlays.push({ kind: "text", trackId: track.id, item, pieces });
+        }
+      } else if (item.kind === "motion") {
+        const pieces = placeSpan(spans, item);
+        if (pieces.length > 0) {
+          overlays.push({ kind: "motion", trackId: track.id, item, pieces });
+        }
       } else {
         zooms.push(item);
       }

@@ -37,5 +37,15 @@ rough_cut does the mechanical part, for one source or, without sourceId, for eve
 ## Several sources
 Sources play in the order they were added. Use edit_timeline with set_clips to reorder or interleave them.
 
+## Layers: captions, zooms, text and motion
+Layer tracks sit over the cut in layer order, and get_timeline lists every track and item by id. Items are pinned to source time, so they follow their words through later cuts.
+- add_captions captions the cut word by word from the transcript (presets pop, clean, highlight). Fix a misheard word with edit_timeline set_caption_text.
+- auto_zoom punches in from one clip to the next. edit_timeline add_item with kind=zoom adds one over a source span.
+- edit_timeline add_item with kind=text puts a headline, label, lower third or typewriter text over a source span. Take the span from get_transcript so the text appears with the words it belongs to.
+- edit_timeline add_item with kind=motion adds motion graphics you write as code: a script with function draw(ctx, frame) that draws one frame on a canvas from frame.t, frame.progress, frame.width, frame.height and frame.params. Declare the settings a person may change (text, numbers, colours) in params; the editor shows a field for each.
+- apply_template lays out a whole look at once (bold, clean or story): captions, zooms, a hook headline or your name, and a closing call to action. It replaces the layers there were; everything it makes can be changed afterwards.
+- update_item and remove_items change any item by id; move_track changes which layer is on top.
+Server renders do not draw layers yet. When the cut has layers, tell the user to export from the editor to get them.
+
 ## Delivering
-When the edit is done, call render once and give the user the link it returns. Say what you changed, the new length, and anything you chose between. Only describe edits the tools made. Subtitles, music, speed changes, colour and cut-outs are not available yet; say so plainly if asked.`;
+When the edit is done, call render once and give the user the link it returns. Say what you changed, the new length, and anything you chose between. Only describe edits the tools made. Music, sound effects, speed changes, colour and cut-outs are not available yet; say so plainly if asked.`;
