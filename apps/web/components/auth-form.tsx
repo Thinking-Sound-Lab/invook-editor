@@ -3,13 +3,13 @@
 
 "use client";
 
-import { LoaderCircle, MailCheck } from "lucide-react";
+import { ArrowRight, LoaderCircle, MailCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button } from "@invook/ui/components/button";
 import { Input } from "@invook/ui/components/input";
 import { Label } from "@invook/ui/components/label";
+import { SiteActionButton, SiteButton } from "@/components/site/site-button";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { authMode, safeNext, signIn, signUp } from "@/lib/auth";
 import { useSession } from "@/lib/session";
@@ -60,17 +60,28 @@ export function AuthForm(props: { readonly mode: Mode }) {
 
   if (confirmEmail) {
     return (
-      <div className="flex flex-col items-center gap-4 text-center">
-        <span className="grid size-12 place-items-center rounded-full bg-primary/15">
+      <div className="flex flex-col gap-6">
+        <span className="grid size-11 place-items-center rounded-lg bg-site-brand-weak text-site-brand-strong">
           <MailCheck className="size-5" />
         </span>
-        <h1 className="text-2xl font-semibold tracking-tight">Check your email</h1>
-        <p className="text-sm text-muted-foreground">
-          We sent a confirmation link to {confirmEmail}. Open it, then sign in.
-        </p>
-        <Button asChild variant="outline" className="w-full">
-          <Link href={withNext("/sign-in", next)}>Go to sign in</Link>
-        </Button>
+        <div className="flex flex-col gap-2">
+          <h1 className="font-title text-[34px] leading-[1.1] tracking-[-0.025em]">
+            Check your email
+          </h1>
+          <p className="text-[15px] leading-relaxed text-site-normal">
+            We sent a confirmation link to{" "}
+            <span className="font-medium text-site-strong">{confirmEmail}</span>. Open it, then sign
+            in.
+          </p>
+        </div>
+        <SiteButton
+          href={withNext("/sign-in", next)}
+          variant="secondary"
+          size="lg"
+          className="w-full"
+        >
+          Go to sign in
+        </SiteButton>
       </div>
     );
   }
@@ -78,12 +89,12 @@ export function AuthForm(props: { readonly mode: Mode }) {
   const signingUp = props.mode === "sign-up";
   const askName = signingUp || !hosted;
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1.5 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-2.5">
+        <h1 className="font-title text-[34px] leading-[1.1] tracking-[-0.025em] md:text-[40px]">
           {signingUp ? "Create your account" : "Welcome back"}
         </h1>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-[15px] leading-relaxed text-site-normal">
           {hosted
             ? signingUp
               ? "Sign up with your email to start editing."
@@ -91,12 +102,13 @@ export function AuthForm(props: { readonly mode: Mode }) {
             : "This server uses a local profile. A display name is all it needs."}
         </p>
       </div>
-      <form className="flex flex-col gap-4" onSubmit={(event) => void onSubmit(event)}>
+      <form className="flex flex-col gap-5" onSubmit={(event) => void onSubmit(event)}>
         {askName ? (
           <Field id="display-name" label="Display name">
             <Input
               id="display-name"
               value={displayName}
+              className={INPUT}
               autoComplete="nickname"
               required
               onChange={(event) => setDisplayName(event.target.value)}
@@ -109,6 +121,7 @@ export function AuthForm(props: { readonly mode: Mode }) {
               <Input
                 id="email"
                 type="email"
+                className={INPUT}
                 value={email}
                 autoComplete="username"
                 required
@@ -119,6 +132,7 @@ export function AuthForm(props: { readonly mode: Mode }) {
               <Input
                 id="password"
                 type="password"
+                className={INPUT}
                 value={password}
                 autoComplete={signingUp ? "new-password" : "current-password"}
                 minLength={signingUp ? 8 : undefined}
@@ -129,19 +143,30 @@ export function AuthForm(props: { readonly mode: Mode }) {
           </>
         ) : null}
         {error ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p
+            role="alert"
+            className="rounded-md bg-destructive/5 px-3 py-2.5 text-[14px] text-destructive ring-1 ring-destructive/20"
+          >
             {error}
           </p>
         ) : null}
-        <Button id="sign-in" type="submit" size="lg" disabled={busy || !hydrated}>
-          {busy ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : null}
+        <SiteActionButton
+          id="sign-in"
+          type="submit"
+          variant="brand"
+          size="lg"
+          className="mt-1 w-full"
+          disabled={busy || !hydrated}
+          lead={busy ? <LoaderCircle className="animate-spin" /> : null}
+          icon={busy ? null : <ArrowRight />}
+        >
           {signingUp ? "Create account" : "Sign in"}
-        </Button>
+        </SiteActionButton>
       </form>
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="border-t border-site-line pt-6 text-[14px] text-site-normal">
         {signingUp ? "Already have an account? " : "New to Invook? "}
         <Link
-          className="font-medium text-foreground underline-offset-4 hover:underline"
+          className="font-medium text-site-strong underline underline-offset-4 transition-colors hover:text-site-brand-strong"
           href={withNext(signingUp ? "/sign-in" : "/sign-up", next)}
         >
           {signingUp ? "Sign in" : "Create an account"}
@@ -158,11 +183,16 @@ function Field(props: {
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor={props.id}>{props.label}</Label>
+      <Label htmlFor={props.id} className="text-[13px] font-medium text-site-strong">
+        {props.label}
+      </Label>
       {props.children}
     </div>
   );
 }
+
+const INPUT =
+  "h-11 rounded-md border-site-line bg-site-raised px-3.5 text-[15px] shadow-[0_1px_2px_rgb(0_0_0/0.04)] focus-visible:border-site-brand focus-visible:ring-3 focus-visible:ring-site-brand/20 md:text-[15px] dark:bg-site-raised";
 
 function withNext(path: string, next: string): string {
   return next === "/dashboard" ? path : `${path}?next=${encodeURIComponent(next)}`;

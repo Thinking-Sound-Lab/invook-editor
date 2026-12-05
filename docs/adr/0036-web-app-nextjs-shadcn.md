@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0036: Build the web app with Next.js and the shadcn preset, hosted on Vercel
 
-- Status: accepted
+- Status: accepted. The look, colours and fonts of the website and the app are in [ADR 0044](0044-premium-website.md).
 - Date: 2026-11-26
 
 ## Context

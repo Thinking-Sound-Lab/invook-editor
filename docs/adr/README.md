@@ -36,3 +36,4 @@ A later change to a port, the project document schema, the public tool contract,
 | [0041-talking-head-editor](0041-talking-head-editor.md)                               | A talking-head editor in the web app                                   |
 | [0042-retakes-with-a-language-model](0042-retakes-with-a-language-model.md)           | Cut retakes with a language model                                      |
 | [0043-export-on-the-device](0043-export-on-the-device.md)                             | Export on the device's GPU, and render faster on the server            |
+| [0044-premium-website](0044-premium-website.md)                                       | A neutral, premium look for the website and the app                    |

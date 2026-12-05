@@ -123,7 +123,9 @@ export function AuthorizePage() {
   if (loaded.state === "failed") {
     return (
       <div className="flex flex-col gap-3">
-        <h1 className="text-xl font-semibold tracking-tight">This sign-in can’t continue</h1>
+        <h1 className="font-title text-[30px] leading-[1.1] tracking-[-0.025em]">
+          This sign-in can’t continue
+        </h1>
         <p className="text-sm text-muted-foreground">{loaded.message}</p>
       </div>
     );
@@ -133,10 +135,10 @@ export function AuthorizePage() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col items-center gap-3 text-center">
-        <span className="grid size-12 place-items-center rounded-full bg-primary/15">
+        <span className="grid size-11 place-items-center rounded-lg bg-site-inverted text-site-on-inverted">
           <Plug className="size-5" />
         </span>
-        <h1 className="text-xl font-semibold tracking-tight text-balance">
+        <h1 className="font-title text-[30px] leading-[1.1] tracking-[-0.025em] text-balance">
           Connect {clientName} to Invook
         </h1>
         <p className="text-sm text-muted-foreground">
@@ -148,7 +150,7 @@ export function AuthorizePage() {
         <ul className="flex flex-col gap-2">
           {permissions.map((permission) => (
             <li key={permission} className="flex items-start gap-2 text-sm">
-              <Check className="mt-0.5 size-4 shrink-0 text-primary" />
+              <Check className="mt-0.5 size-4 shrink-0 text-site-brand" />
               {PERMISSION_WORDS[permission] ?? permission}
             </li>
           ))}

@@ -49,6 +49,7 @@ path = [
   ".changeset/talking-head-editor.md",
   ".changeset/retakes.md",
   ".changeset/export-on-the-device.md",
+  ".changeset/premium-website.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

@@ -48,7 +48,7 @@ export function ConnectPage() {
   const publicUrl = reachableFromTheInternet(url);
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-5 sm:px-6 lg:py-8">
+    <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-5 py-8 sm:px-8 lg:py-12">
       <PageHeader
         title="Connect your AI"
         description="Edit videos from Claude, ChatGPT, Cursor or any MCP client"
