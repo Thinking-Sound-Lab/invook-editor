@@ -6,6 +6,7 @@
 import {
   CornerDownLeft,
   Film,
+  Folder,
   House,
   Plug,
   Search,
@@ -21,7 +22,7 @@ import { projectHref, projectSummary } from "@/lib/projects";
 
 type Item = {
   readonly key: string;
-  readonly group: "Go to" | "Videos";
+  readonly group: "Go to" | "Projects";
   readonly label: string;
   readonly hint?: string;
   readonly href: string;
@@ -30,13 +31,14 @@ type Item = {
 
 const PAGES: readonly Item[] = [
   { key: "home", group: "Go to", label: "Home", href: "/dashboard", icon: House },
+  { key: "projects", group: "Go to", label: "Projects", href: "/projects", icon: Folder },
   { key: "new", group: "Go to", label: "New video", href: "/upload", icon: Upload },
   { key: "connect", group: "Go to", label: "Connect your AI", href: "/connect", icon: Plug },
   { key: "settings", group: "Go to", label: "Settings", href: "/profile", icon: Settings },
 ];
 
 /**
- * Search the app with ⌘K: pages, and the person's videos by name. The arrow
+ * Search the app with ⌘K: pages, and the person's projects by name. The arrow
  * keys move, Enter opens, Escape closes.
  */
 export function CommandPalette(props: {
@@ -75,7 +77,7 @@ export function CommandPalette(props: {
       ...PAGES,
       ...videos.map((video) => ({
         key: video.projectId,
-        group: "Videos" as const,
+        group: "Projects" as const,
         label: video.name,
         hint: projectSummary(video),
         href: projectHref(video),
@@ -116,7 +118,7 @@ export function CommandPalette(props: {
             aria-controls={listId}
             aria-activedescendant={items[active] ? `${listId}-${items[active].key}` : undefined}
             value={query}
-            placeholder="Search videos and pages…"
+            placeholder="Search projects and pages…"
             className="h-12 flex-1 bg-transparent text-[15px] outline-none placeholder:text-site-weak"
             onChange={(event) => {
               setQuery(event.target.value);

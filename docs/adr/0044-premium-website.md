@@ -52,11 +52,12 @@ The website is rebuilt in a neutral look with one accent, and the signed-in app 
 - **The app.**
   - The shadcn tokens take the site's values: near-black primary (white in dark), `#ebebeb` borders, a magenta focus ring and a 0.5 rem radius. The upload, connect and editor pages follow without their own changes.
   - The signed-in frame (`apps/web/components/app-shell.tsx`) is a sidebar and a top bar on a light grey chrome (`--site-chrome`), around a raised panel (`--site-panel`) that holds the page.
-    - The sidebar has Home and New video, Connect your AI, and Settings, split by dashed lines, then a card about connecting an AI and the account menu.
-    - The top bar has search, Help, the theme and New video.
-    - Phones get a top bar and a bottom tab bar.
+    - The sidebar has Home and Projects, Connect your AI, and Settings, split by dashed lines, then a card about connecting an AI and the account menu.
+    - The top bar has search, Help, the theme and New video. New video stays in the top bar at every width.
+    - Below 1024 px a menu button at the top left opens the same sidebar as a drawer, and there is no bottom tab bar.
   - Search opens with ⌘K or Ctrl+K and finds pages and videos by name (`command-palette.tsx`).
-  - Home greets the person, offers New video and Connect your AI, and shows their videos as tiles. With no videos yet, it shows the three steps of a rough cut on a band of colour.
+  - Home greets the person, offers New video and Connect your AI, and shows their newest projects as tiles. With no projects yet, it shows the three steps of a rough cut on a band of colour.
+  - Projects (`/projects`) lists every project as a tile, newest first, after a tile for a new video.
   - Sign-in and sign-up put the form on the left and a picture of the editor at work on the right.
   - Profile is now Settings, a page of rows for the profile, appearance, connected AI, CLI pairing and sign out. Its address stays `/profile`, because CLI pairing links point there.
 
