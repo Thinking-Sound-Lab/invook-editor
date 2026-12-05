@@ -8,7 +8,7 @@ import type { Context, Hono } from "hono";
 import { getProject, InvookError, type Platform } from "@invook/core";
 import { PEAKS_PER_SECOND } from "@invook/editor";
 import type { Principal } from "@invook/ports";
-import { videoClips } from "@invook/schema";
+import { layerTracks, videoClips, type LayerTrack } from "@invook/schema";
 import type { ProjectWorkspaces } from "./project-workspaces.js";
 
 /** One video in the editor, with a link the browser can play and seek. */
@@ -51,6 +51,8 @@ export type EditorState = {
     readonly in: number;
     readonly out: number;
   }[];
+  /** Layer tracks over the cut, in layer order (ADR 0046), pinned to source time. */
+  readonly tracks: readonly LayerTrack[];
 };
 
 function requireRead(principal: Principal): void {
@@ -120,6 +122,7 @@ export function editorRoutes(
               out: clip.out,
             }))
           : [],
+        tracks: timeline ? layerTracks(timeline) : [],
       };
       return context.json(state);
     } catch (error) {

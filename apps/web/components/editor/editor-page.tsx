@@ -6,22 +6,30 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Captions,
   Check,
   ChevronLeft,
   ChevronRight,
   Download,
+  EyeOff,
+  Focus,
   LoaderCircle,
   Maximize2,
+  Minus,
   Pause,
+  Pencil,
   Play,
+  Plus,
   Redo2,
   RotateCcw,
   Scissors,
   Sparkles,
   Trash2,
+  TrendingUp,
   Undo2,
   Upload,
   X,
+  Zap,
   ZoomIn,
   ZoomOut,
   type LucideIcon,
@@ -37,11 +45,40 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import {
+  CAPTION_POSITIONS,
+  CAPTION_PRESETS,
+  CAPTION_STYLES,
+  DEFAULT_CAPTION_POSITION,
+  DEFAULT_ZOOM_FOCUS,
+  DEFAULT_ZOOM_SCALE,
+  TRACK_NAMES,
+  addItems,
+  captionWordsFrom,
+  captionsItem,
+  planZooms,
+  removeItems,
+  renderPlan,
+  replaceCaptionText,
+  replaceItem,
+  setCaptions,
+  setZooms,
+  zoomItems,
+  zoomsWithIds,
+  type CaptionStyle,
+  type CaptionsItem,
+  type LayerTrack,
+  type PlayedSpan,
+  type RenderPlan,
+  type ZoomItem,
+} from "@invook/schema/layer-math";
 import { Button } from "@invook/ui/components/button";
 import { cn } from "@invook/ui/lib/utils";
+import { LayerOverlay } from "@/components/editor/layer-overlay";
 import {
   Timeline,
   clockLabel,
+  type LayerRow,
   type Selection,
   type TimelineSource,
 } from "@/components/editor/timeline";
@@ -51,7 +88,8 @@ import {
   fetchFilmstrip,
   fetchPeaks,
   roughCut,
-  saveClips,
+  saveEdits,
+  type EditorEdit,
   type EditorState,
   type ExportedVideo,
   type Filmstrip,
@@ -100,17 +138,28 @@ type Exporting =
   /** Rendering on the server, because this browser could not (`reason`). */
   | { readonly state: "server"; readonly reason: string }
   | { readonly state: "done"; readonly video: ExportedVideo; readonly local: boolean }
+  /** The cut has layers only this device draws, and this browser could not export (`reason`). */
+  | { readonly state: "needs-device"; readonly reason: string }
   | { readonly state: "failed"; readonly message: string };
 
+/** The layer tracks over the cut (ADR 0046). Tracks and items are replaced, never changed in place. */
+type Layers = readonly LayerTrack[];
+/** One undo step: the cut and its layers together. */
+type Snapshot = { readonly cut: Cut; readonly layers: Layers };
+
 const EMPTY_CUT: Cut = { order: [], kept: {} };
+const NO_LAYERS: Layers = [];
+const STRONGEST_ZOOM = 1.6;
+const SOFTEST_ZOOM = 1.05;
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 400;
 
 /**
  * The talking-head editor, laid out like a phone video editor and always dark.
  * Opening a project cuts every video that has not been cut yet (silence, filler
- * words, pauses), then shows the result on a timeline to fix by hand. The
- * preview plays the cut from the uploaded files; Export renders it once.
+ * words, pauses), then shows the result on a timeline to fix by hand. Captions
+ * and zooms sit on the timeline as layers. The preview plays the cut and its
+ * layers from the uploaded files; Export renders it once.
  */
 export function EditorPage() {
   const session = useSession();
@@ -120,7 +169,8 @@ export function EditorPage() {
   const [cutting, setCutting] = useState<Cutting>({ state: "idle" });
   const [cut, setCut] = useState<Cut>(EMPTY_CUT);
   const [committed, setCommitted] = useState<Cut>(EMPTY_CUT);
-  const history = useRef<{ past: Cut[]; future: Cut[] }>({ past: [], future: [] });
+  const [layers, setLayers] = useState<Layers>(NO_LAYERS);
+  const history = useRef<{ past: Snapshot[]; future: Snapshot[] }>({ past: [], future: [] });
   const [, setHistoryVersion] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [showRemoved, setShowRemoved] = useState(true);
@@ -133,17 +183,27 @@ export function EditorPage() {
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
+  const [captionSheet, setCaptionSheet] = useState(false);
+  const [editingText, setEditingText] = useState<{
+    itemId: string;
+    start: number;
+    text: string;
+  } | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const clock = useMemo(() => createTimeStore(), []);
   const engine = useRef<PreviewEngine | null>(null);
   const videoA = useRef<HTMLVideoElement>(null);
   const videoB = useRef<HTMLVideoElement>(null);
+  const videos = useMemo(() => [videoA, videoB], []);
   const timelineBox = useRef<HTMLDivElement>(null);
   // What the server holds, the save in flight, and the newest committed cut for handlers.
   const saved = useRef<Cut>(EMPTY_CUT);
+  const savedLayers = useRef<Layers>(NO_LAYERS);
   const saving = useRef<Promise<void> | null>(null);
   const committedRef = useRef(committed);
   committedRef.current = committed;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
 
   const editor = load.state === "ready" ? load.editor : null;
 
@@ -170,6 +230,10 @@ export function EditorPage() {
     setCut(next);
     setCommitted(next);
     saved.current = next;
+    const nextLayers: Layers = state.tracks ?? NO_LAYERS;
+    layersRef.current = nextLayers;
+    setLayers(nextLayers);
+    savedLayers.current = nextLayers;
     setSelection(null);
     setLoad({ state: "ready", editor: state });
   }, []);
@@ -310,15 +374,40 @@ export function EditorPage() {
       await saving.current;
     }
     const target = committedRef.current;
-    if (sameCut(target, saved.current)) {
+    const targetLayers = layersRef.current;
+    // Only what changed goes: captions can be thousands of words.
+    const edits: EditorEdit[] = [];
+    if (!sameCut(target, saved.current)) {
+      edits.push({ op: "set_clips", clips: clipsFromCut(target) });
+    }
+    // A track goes only when it changed: tracks are replaced, never edited in place.
+    const before = new Map(savedLayers.current.map((track) => [track.id, track]));
+    for (const track of targetLayers) {
+      if (before.get(track.id) !== track) {
+        edits.push({
+          op: "set_track",
+          track: { id: track.id, name: track.name, items: track.items },
+        });
+      }
+      before.delete(track.id);
+    }
+    for (const trackId of before.keys()) {
+      edits.push({ op: "remove_track", trackId });
+    }
+    if (edits.length === 0) {
       setSave("saved");
       return;
     }
     setSave("saving");
-    const run = saveClips(token, projectId, clipsFromCut(target))
+    const run = saveEdits(token, projectId, edits)
       .then(() => {
         saved.current = target;
-        setSave(sameCut(committedRef.current, target) ? "saved" : "unsaved");
+        savedLayers.current = targetLayers;
+        setSave(
+          sameCut(committedRef.current, target) && layersRef.current === targetLayers
+            ? "saved"
+            : "unsaved",
+        );
       })
       .catch((error: unknown) => {
         setSave("failed");
@@ -334,58 +423,79 @@ export function EditorPage() {
   useEffect(() => {
     // Back to what the server holds (an undo, say) with no save running: nothing to send.
     // While a save runs, schedule another anyway: that save may hold a cut that is now stale.
-    if (sameCut(committed, saved.current) && !saving.current) {
+    if (sameCut(committed, saved.current) && layers === savedLayers.current && !saving.current) {
       setSave("saved");
       return;
     }
     setSave("unsaved");
     const timer = window.setTimeout(() => void flush(), 700);
     return () => window.clearTimeout(timer);
-  }, [committed, flush]);
+  }, [committed, layers, flush]);
 
-  const commit = useCallback((next: Cut, nextSelection?: Selection | null) => {
-    const previous = committedRef.current;
-    setCut(next);
-    if (!sameCut(previous, next)) {
-      history.current.past.push(previous);
-      if (history.current.past.length > 200) {
-        history.current.past.shift();
+  /** Keep the current cut and layers as one undo step, before a change. */
+  const remember = useCallback(() => {
+    history.current.past.push({ cut: committedRef.current, layers: layersRef.current });
+    if (history.current.past.length > 200) {
+      history.current.past.shift();
+    }
+    history.current.future = [];
+    setHistoryVersion((version) => version + 1);
+  }, []);
+
+  const commit = useCallback(
+    (next: Cut, nextSelection?: Selection | null) => {
+      setCut(next);
+      if (!sameCut(committedRef.current, next)) {
+        remember();
+        committedRef.current = next;
+        setCommitted(next);
       }
-      history.current.future = [];
-      committedRef.current = next;
-      setCommitted(next);
-      setHistoryVersion((version) => version + 1);
-    }
-    if (nextSelection !== undefined) {
-      setSelection(nextSelection);
-    }
+      if (nextSelection !== undefined) {
+        setSelection(nextSelection);
+      }
+    },
+    [remember],
+  );
+
+  const commitLayers = useCallback(
+    (next: Layers, nextSelection?: Selection | null) => {
+      if (next !== layersRef.current) {
+        remember();
+        layersRef.current = next;
+        setLayers(next);
+      }
+      if (nextSelection !== undefined) {
+        setSelection(nextSelection);
+      }
+    },
+    [remember],
+  );
+
+  const showSnapshot = useCallback((snapshot: Snapshot) => {
+    setHistoryVersion((version) => version + 1);
+    committedRef.current = snapshot.cut;
+    setCut(snapshot.cut);
+    setCommitted(snapshot.cut);
+    layersRef.current = snapshot.layers;
+    setLayers(snapshot.layers);
+    setSelection(null);
   }, []);
 
   const undo = useCallback(() => {
     const previous = history.current.past.pop();
-    if (!previous) {
-      return;
+    if (previous) {
+      history.current.future.push({ cut: committedRef.current, layers: layersRef.current });
+      showSnapshot(previous);
     }
-    history.current.future.push(committedRef.current);
-    setHistoryVersion((version) => version + 1);
-    committedRef.current = previous;
-    setCut(previous);
-    setCommitted(previous);
-    setSelection(null);
-  }, []);
+  }, [showSnapshot]);
 
   const redo = useCallback(() => {
     const next = history.current.future.pop();
-    if (!next) {
-      return;
+    if (next) {
+      history.current.past.push({ cut: committedRef.current, layers: layersRef.current });
+      showSnapshot(next);
     }
-    history.current.past.push(committedRef.current);
-    setHistoryVersion((version) => version + 1);
-    committedRef.current = next;
-    setCut(next);
-    setCommitted(next);
-    setSelection(null);
-  }, []);
+  }, [showSnapshot]);
 
   const sourceById = useMemo(
     () => new Map(sources.map((source) => [source.id, source])),
@@ -394,6 +504,148 @@ export function EditorPage() {
   const pieces = useMemo(
     () => Object.values(committed.kept).reduce((total, spans) => total + spans.length, 0),
     [committed],
+  );
+
+  // Layers are pinned to source time: place them through the cut as it plays.
+  const plan = useMemo(() => renderPlan(playedSpans(committed), layers), [committed, layers]);
+  const livePlan = useMemo(() => renderPlan(playedSpans(cut), layers), [cut, layers]);
+  const layerRows = useMemo(() => rowsOf(livePlan), [livePlan]);
+  const captions = useMemo(() => captionsItem(layers), [layers]);
+  const zooms = useMemo(() => zoomItems(layers), [layers]);
+  /** Every word the speech service heard, ready to become captions. */
+  const transcriptWords = useMemo(
+    () =>
+      captionWordsFrom(
+        (editor?.sources ?? []).flatMap((source) =>
+          source.words ? [{ id: source.id, words: source.words }] : [],
+        ),
+      ),
+    [editor],
+  );
+
+  const chooseCaptions = useCallback(
+    (preset: CaptionStyle | null) => {
+      const current = captionsItem(layersRef.current);
+      if (preset === null) {
+        commitLayers(setCaptions(layersRef.current, null));
+      } else if (current) {
+        commitLayers(replaceItem(layersRef.current, current.id, { ...current, preset }));
+      } else if (transcriptWords.length > 0) {
+        commitLayers(
+          setCaptions(layersRef.current, {
+            kind: "captions",
+            preset,
+            position: DEFAULT_CAPTION_POSITION,
+            words: transcriptWords,
+          }),
+        );
+      }
+    },
+    [commitLayers, transcriptWords],
+  );
+
+  const placeCaptions = useCallback(
+    (position: number) => {
+      const current = captionsItem(layersRef.current);
+      if (current && current.position !== position) {
+        commitLayers(replaceItem(layersRef.current, current.id, { ...current, position }));
+      }
+    },
+    [commitLayers],
+  );
+
+  /** Change one caption's words, or hide them with empty text. */
+  const rewordCaption = useCallback(
+    (itemId: string, start: number, text: string) => {
+      const overlay = plan.overlays.find((item) => item.item.id === itemId);
+      const page = overlay?.pages.find((item) => Math.abs(item.start - start) < 0.001);
+      if (!overlay || !page) {
+        return;
+      }
+      // A caption's words are all from one take (captions break at a new take).
+      const words = replaceCaptionText(
+        overlay.item.words,
+        page.words[0]!.sourceId,
+        Math.min(...page.words.map((word) => word.sourceStart)),
+        Math.max(...page.words.map((word) => word.sourceEnd)),
+        text,
+      );
+      if (words) {
+        commitLayers(
+          replaceItem(layersRef.current, itemId, { ...overlay.item, words }),
+          text.trim() ? undefined : null,
+        );
+      }
+    },
+    [commitLayers, plan],
+  );
+
+  const toggleAutoZoom = useCallback(() => {
+    if (zoomItems(layersRef.current).length > 0) {
+      commitLayers(setZooms(layersRef.current, []), null);
+      return;
+    }
+    const planned = planZooms(
+      playedSpans(committedRef.current),
+      transcriptWords.length > 0 ? transcriptWords : null,
+    );
+    if (planned.length === 0) {
+      setNotice(
+        "Auto zoom changes the framing from one clip to the next, and this cut is one clip. Tap a piece and choose Zoom to add one.",
+      );
+      return;
+    }
+    commitLayers(setZooms(layersRef.current, planned));
+  }, [commitLayers, transcriptWords]);
+
+  /** Zoom in on a piece, or take its zooms away. */
+  const togglePieceZoom = useCallback(
+    (sourceId: string, index: number) => {
+      const span = committedRef.current.kept[sourceId]?.[index];
+      if (!span) {
+        return;
+      }
+      const over = zoomItems(layersRef.current).filter(
+        (zoom) =>
+          zoom.sourceId === sourceId &&
+          zoom.end > span.start + 0.01 &&
+          zoom.start < span.end - 0.01,
+      );
+      if (over.length > 0) {
+        commitLayers(removeItems(layersRef.current, new Set(over.map((zoom) => zoom.id))));
+        return;
+      }
+      const [added] = zoomsWithIds(layersRef.current, [
+        {
+          kind: "zoom",
+          sourceId,
+          start: span.start,
+          end: span.end,
+          scale: DEFAULT_ZOOM_SCALE,
+          x: DEFAULT_ZOOM_FOCUS.x,
+          y: DEFAULT_ZOOM_FOCUS.y,
+          motion: "punch",
+        },
+      ]);
+      commitLayers(addItems(layersRef.current, [added!], { trackName: TRACK_NAMES.zoom }), {
+        kind: "item",
+        id: added!.id,
+      });
+    },
+    [commitLayers],
+  );
+
+  /** Change or delete (null) one zoom, keeping it selected. */
+  const updateZoom = useCallback(
+    (id: string, change: (zoom: ZoomItem) => ZoomItem | null) => {
+      const target = zoomItems(layersRef.current).find((zoom) => zoom.id === id);
+      if (!target) {
+        return;
+      }
+      const changed = change(target);
+      commitLayers(replaceItem(layersRef.current, id, changed), changed ? undefined : null);
+    },
+    [commitLayers],
   );
 
   const removePiece = useCallback(
@@ -486,6 +738,8 @@ export function EditorPage() {
     try {
       await flush();
       const clips = clipsFromCut(committedRef.current);
+      const exportLayers = layersRef.current;
+      const layered = exportLayers.length > 0;
       let reason = "";
       try {
         const { exportInBrowser } = await import("@/lib/browser-export");
@@ -499,6 +753,7 @@ export function EditorPage() {
           })),
           clips,
           size: exportSize,
+          tracks: exportLayers,
           signal: abort.signal,
           onProgress: (progress) => setExporting({ state: "device", progress }),
         });
@@ -520,6 +775,11 @@ export function EditorPage() {
         }
         reason = message(error);
       }
+      if (layered) {
+        // The server cannot draw captions or zooms yet: ask before leaving them out.
+        setExporting({ state: "needs-device", reason });
+        return;
+      }
       setExporting({ state: "server", reason });
       setExporting({
         state: "done",
@@ -532,6 +792,23 @@ export function EditorPage() {
       exportAbort.current = null;
     }
   }, [token, projectId, editor, flush, exportSize]);
+
+  /** The server's render, which leaves the layers out. */
+  const exportOnServer = useCallback(async () => {
+    if (!token || !projectId) {
+      return;
+    }
+    setExporting({ state: "server", reason: "" });
+    try {
+      setExporting({
+        state: "done",
+        local: false,
+        video: await exportCut(token, projectId, exportSize),
+      });
+    } catch (error) {
+      setExporting({ state: "failed", message: message(error) });
+    }
+  }, [token, projectId, exportSize]);
 
   const redoRoughCut = useCallback(() => {
     if (
@@ -594,7 +871,13 @@ export function EditorPage() {
         }
         case "Delete":
         case "Backspace":
-          if (selection && selection.kind !== "gap") {
+          if (selection?.kind === "item") {
+            event.preventDefault();
+            updateZoom(selection.id, () => null);
+          } else if (selection?.kind === "caption") {
+            event.preventDefault();
+            rewordCaption(selection.itemId, selection.start, "");
+          } else if (selection?.kind === "kept" || selection?.kind === "edge") {
             event.preventDefault();
             removePiece(selection.sourceId, selection.index);
           }
@@ -637,6 +920,8 @@ export function EditorPage() {
     restore,
     changeZoom,
     zoom,
+    updateZoom,
+    rewordCaption,
   ]);
 
   if (!projectId) {
@@ -745,6 +1030,7 @@ export function EditorPage() {
         >
           <video ref={videoA} className="absolute inset-0 size-full object-contain" />
           <video ref={videoB} className="absolute inset-0 size-full object-contain" />
+          <LayerOverlay clock={clock} overlays={plan.overlays} zooms={plan.zooms} videos={videos} />
           {load.state === "loading" ? (
             <span className="absolute inset-0 grid place-items-center text-white/70">
               <LoaderCircle className="size-6 animate-spin" />
@@ -795,6 +1081,7 @@ export function EditorPage() {
             clock={clock}
             muted={muted}
             addHref={addHref}
+            layerRows={layerRows}
             onSelect={setSelection}
             onScrub={(time) => {
               engine.current?.pause();
@@ -845,7 +1132,7 @@ export function EditorPage() {
 
       <footer className="shrink-0 border-t border-border pb-[env(safe-area-inset-bottom)]">
         <p className="truncate px-4 pt-2 text-center text-[11px] text-muted-foreground">
-          {describe(selection, committed, sourceById)}
+          {describe(selection, committed, sourceById, zooms)}
         </p>
         <nav
           aria-label="Edit"
@@ -860,6 +1147,38 @@ export function EditorPage() {
               />
               <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
             </>
+          ) : selection?.kind === "caption" ? (
+            <>
+              <Tool
+                icon={Pencil}
+                label="Edit text"
+                onClick={() => {
+                  const page = plan.overlays
+                    .find((item) => item.item.id === selection.itemId)
+                    ?.pages.find((item) => Math.abs(item.start - selection.start) < 0.001);
+                  if (page) {
+                    setEditingText({
+                      itemId: selection.itemId,
+                      start: page.start,
+                      text: page.words.map((word) => word.text).join(" "),
+                    });
+                  }
+                }}
+              />
+              <Tool
+                icon={EyeOff}
+                label="Hide"
+                onClick={() => rewordCaption(selection.itemId, selection.start, "")}
+              />
+              <Tool icon={Captions} label="Style" onClick={() => setCaptionSheet(true)} />
+              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
+            </>
+          ) : selection?.kind === "item" ? (
+            <ZoomTools
+              zoom={zooms.find((item) => item.id === selection.id)}
+              onChange={(change) => updateZoom(selection.id, change)}
+              onDone={() => setSelection(null)}
+            />
           ) : selection ? (
             <>
               {selection.kind === "edge" ? (
@@ -881,6 +1200,20 @@ export function EditorPage() {
                   />
                 </>
               )}
+              <Tool
+                icon={Focus}
+                label="Zoom"
+                active={zooms.some((item) => {
+                  const span = committed.kept[selection.sourceId]?.[selection.index];
+                  return (
+                    span !== undefined &&
+                    item.sourceId === selection.sourceId &&
+                    item.end > span.start + 0.01 &&
+                    item.start < span.end - 0.01
+                  );
+                })}
+                onClick={() => togglePieceZoom(selection.sourceId, selection.index)}
+              />
               <Tool
                 icon={Trash2}
                 label="Delete"
@@ -914,6 +1247,20 @@ export function EditorPage() {
                 onClick={redoRoughCut}
               />
               <Tool
+                icon={Captions}
+                label="Captions"
+                active={captions !== null}
+                disabled={!editor || busy}
+                onClick={() => setCaptionSheet(true)}
+              />
+              <Tool
+                icon={Focus}
+                label="Auto zoom"
+                active={zooms.length > 0}
+                disabled={!editor || busy || finished <= 0}
+                onClick={toggleAutoZoom}
+              />
+              <Tool
                 icon={Scissors}
                 label={showRemoved ? "Hide cuts" : "Show cuts"}
                 active={showRemoved}
@@ -937,9 +1284,37 @@ export function EditorPage() {
         </nav>
       </footer>
 
+      {captionSheet && editor ? (
+        <CaptionSheet
+          captions={captions}
+          unavailable={
+            transcriptWords.length > 0
+              ? null
+              : editor.transcribes
+                ? "No speech has been found to caption yet."
+                : "Captions need word times. Set DEEPGRAM_API_KEY on the API."
+          }
+          onStyle={chooseCaptions}
+          onPosition={placeCaptions}
+          onClose={() => setCaptionSheet(false)}
+        />
+      ) : null}
+
+      {editingText ? (
+        <TextSheet
+          text={editingText.text}
+          onSave={(text) => {
+            rewordCaption(editingText.itemId, editingText.start, text);
+            setEditingText(null);
+          }}
+          onClose={() => setEditingText(null)}
+        />
+      ) : null}
+
       {exporting.state !== "idle" ? (
         <ExportSheet
           exporting={exporting}
+          onServer={() => void exportOnServer()}
           onCancel={() => exportAbort.current?.abort()}
           onClose={() => {
             if (exporting.state === "done" && exporting.local) {
@@ -958,7 +1333,17 @@ function describe(
   selection: Selection | null,
   cut: Cut,
   sources: ReadonlyMap<string, TimelineSource>,
+  zooms: readonly ZoomItem[],
 ): string {
+  if (selection?.kind === "caption") {
+    return "Caption · edit its words or hide it · it follows its words when you trim";
+  }
+  if (selection?.kind === "item") {
+    const zoom = zooms.find((item) => item.id === selection.id);
+    return zoom
+      ? `Zoom ${zoom.scale.toFixed(2)}× · ${zoom.motion === "push" ? "pushes in" : "punches in"} for ${(zoom.end - zoom.start).toFixed(1)}s`
+      : "";
+  }
   const source = selection ? sources.get(selection.sourceId) : undefined;
   if (!selection || !source) {
     return "Scroll to move · tap a piece to trim it · tap red to see a cut";
@@ -1021,6 +1406,7 @@ function Tool(props: {
 
 function ExportSheet(props: {
   readonly exporting: Exporting;
+  readonly onServer: () => void;
   readonly onCancel: () => void;
   readonly onClose: () => void;
 }) {
@@ -1061,6 +1447,22 @@ function ExportSheet(props: {
                 This browser could not render here: {exporting.reason}
               </p>
             ) : null}
+          </>
+        ) : exporting.state === "needs-device" ? (
+          <>
+            <p className="text-sm font-medium">Captions and zooms export on this device</p>
+            <p className="text-xs text-muted-foreground">
+              This browser could not export here: {exporting.reason} Try Chrome, Edge or Safari 16.4
+              or later, or export on the server without the captions and zooms.
+            </p>
+            <div className="flex gap-2">
+              <Button className="flex-1" onClick={props.onServer}>
+                Export without them
+              </Button>
+              <Button variant="outline" onClick={props.onClose}>
+                Close
+              </Button>
+            </div>
           </>
         ) : exporting.state === "failed" ? (
           <>
@@ -1107,6 +1509,251 @@ function ExportSheet(props: {
           </>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** The cut's clips as they play, for placing layers. */
+function playedSpans(cut: Cut): PlayedSpan[] {
+  return placeCut(cut).map((span) => ({
+    sourceId: span.sourceId,
+    in: span.start,
+    out: span.end,
+    outputStart: span.outputStart,
+  }));
+}
+
+/** The timeline's layer rows: one per track, with its items placed through the cut. */
+function rowsOf(plan: RenderPlan): LayerRow[] {
+  return plan.tracks.map((row) => ({
+    trackId: row.track.id,
+    name: row.track.name,
+    overlays: row.overlays,
+    zooms: row.zooms,
+  }));
+}
+
+/** What a selected zoom offers: stronger, softer, punch or push, delete. */
+function ZoomTools(props: {
+  readonly zoom: ZoomItem | undefined;
+  readonly onChange: (change: (zoom: ZoomItem) => ZoomItem | null) => void;
+  readonly onDone: () => void;
+}) {
+  const { zoom } = props;
+  if (!zoom) {
+    return <Tool icon={Check} label="Done" onClick={props.onDone} />;
+  }
+  const scaled = (step: number) =>
+    props.onChange((item) => ({
+      ...item,
+      scale:
+        Math.round(Math.min(STRONGEST_ZOOM, Math.max(SOFTEST_ZOOM, item.scale + step)) * 100) / 100,
+    }));
+  return (
+    <>
+      <Tool
+        icon={Plus}
+        label="Stronger"
+        disabled={zoom.scale >= STRONGEST_ZOOM}
+        onClick={() => scaled(0.05)}
+      />
+      <Tool
+        icon={Minus}
+        label="Softer"
+        disabled={zoom.scale <= SOFTEST_ZOOM}
+        onClick={() => scaled(-0.05)}
+      />
+      <Tool
+        icon={zoom.motion === "push" ? Zap : TrendingUp}
+        label={zoom.motion === "push" ? "Punch in" : "Push in"}
+        onClick={() =>
+          props.onChange((item) => ({ ...item, motion: item.motion === "push" ? "punch" : "push" }))
+        }
+      />
+      <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
+      <Tool icon={Check} label="Done" onClick={props.onDone} />
+    </>
+  );
+}
+
+/** The caption presets, named as their data names them. */
+const STYLE_CHOICES = CAPTION_STYLES.map((style) => ({
+  style,
+  label: CAPTION_PRESETS[style].label,
+}));
+
+/** Pick a caption style, or none, and where the captions sit. */
+function CaptionSheet(props: {
+  readonly captions: CaptionsItem | null;
+  /** Why captions cannot be added, or null when they can. */
+  readonly unavailable: string | null;
+  readonly onStyle: (style: CaptionStyle | null) => void;
+  readonly onPosition: (position: number) => void;
+  readonly onClose: () => void;
+}) {
+  const current = props.captions;
+  const blocked = props.unavailable !== null && !current;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Captions"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Captions</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        {props.unavailable && !current ? (
+          <p className="text-xs text-muted-foreground">{props.unavailable}</p>
+        ) : null}
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Caption style">
+          <StyleChoice label="None" checked={current === null} onClick={() => props.onStyle(null)}>
+            <span className="text-[11px] text-muted-foreground">No captions</span>
+          </StyleChoice>
+          {STYLE_CHOICES.map((choice) => (
+            <StyleChoice
+              key={choice.style}
+              label={choice.label}
+              checked={current?.preset === choice.style}
+              disabled={blocked}
+              onClick={() => props.onStyle(choice.style)}
+            >
+              <StylePreview style={choice.style} />
+            </StyleChoice>
+          ))}
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="text-xs text-muted-foreground">Position</p>
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+            {(["top", "middle", "bottom"] as const).map((place) => (
+              <button
+                key={place}
+                type="button"
+                disabled={!current}
+                aria-pressed={current?.position === CAPTION_POSITIONS[place]}
+                onClick={() => props.onPosition(CAPTION_POSITIONS[place])}
+                className={cn(
+                  "rounded-md py-1.5 text-xs font-medium capitalize text-muted-foreground transition-colors disabled:opacity-40",
+                  current?.position === CAPTION_POSITIONS[place] && "bg-background text-foreground",
+                )}
+              >
+                {place}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Button onClick={props.onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
+function StyleChoice(props: {
+  readonly label: string;
+  readonly checked: boolean;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={props.checked}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      className={cn(
+        "flex flex-col gap-1.5 rounded-xl border border-border p-2 text-left transition-colors hover:border-foreground/40 disabled:pointer-events-none disabled:opacity-40",
+        props.checked && "border-foreground ring-1 ring-foreground",
+      )}
+    >
+      <span className="grid h-14 place-items-center overflow-hidden rounded-lg bg-[linear-gradient(160deg,#3a3f4a,#15171c)] px-2">
+        {props.children}
+      </span>
+      <span className="text-xs font-medium">{props.label}</span>
+    </button>
+  );
+}
+
+/** A small picture of each style, drawn in CSS. */
+function StylePreview(props: { readonly style: CaptionStyle }) {
+  switch (props.style) {
+    case "pop":
+      return (
+        <span className="font-title text-[15px] font-extrabold tracking-tight text-white uppercase [text-shadow:0_0_2px_#000,0_0_2px_#000,0_2px_4px_rgb(0_0_0/0.6)]">
+          Talk <span className="text-[#ffd84d]">to</span> me
+        </span>
+      );
+    case "clean":
+      return (
+        <span className="rounded-md bg-black/60 px-2 py-1 font-sans text-[11px] font-semibold text-white">
+          Talk to <span className="opacity-50">the camera</span>
+        </span>
+      );
+    case "highlight":
+      return (
+        <span className="font-title text-[14px] font-bold text-white">
+          Talk <span className="rounded-[4px] bg-[#dd41c6] px-1">to</span> me
+        </span>
+      );
+  }
+}
+
+/** Change a caption's words. */
+function TextSheet(props: {
+  readonly text: string;
+  readonly onSave: (text: string) => void;
+  readonly onClose: () => void;
+}) {
+  const [value, setValue] = useState(props.text);
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edit caption"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <form
+        className="flex w-full max-w-md flex-col gap-3 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl"
+        onSubmit={(event) => {
+          event.preventDefault();
+          props.onSave(value);
+        }}
+      >
+        <label htmlFor="caption-text" className="font-medium">
+          Edit caption
+        </label>
+        <input
+          id="caption-text"
+          autoFocus
+          value={value}
+          maxLength={400}
+          onChange={(event) => setValue(event.target.value)}
+          className="h-10 rounded-lg border border-border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <p className="text-xs text-muted-foreground">
+          The words keep their time in the video. Leave it empty to hide this caption.
+        </p>
+        <div className="flex gap-2">
+          <Button type="submit" className="flex-1">
+            Save
+          </Button>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            Cancel
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

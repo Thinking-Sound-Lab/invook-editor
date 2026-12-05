@@ -22,6 +22,7 @@ export {
   appendSource,
   applyTimelineEdits,
   createTimeline,
+  layerTracks,
   outputToSource,
   placeClips,
   readTimeline,
@@ -38,6 +39,58 @@ export type {
   TimelineSource,
   VideoTrack,
 } from "./timeline.js";
+
+export {
+  MAX_CAPTION_WORDS,
+  MAX_ITEMS_PER_TRACK,
+  MAX_TRACKS,
+  captionStyleSchema,
+  captionWordSchema,
+  captionsItemSchema,
+  layerItemSchema,
+  layerTrackSchema,
+  zoomItemSchema,
+} from "./layers.js";
+export type { LayerEdit } from "./layers.js";
+
+export {
+  CAPTION_POSITIONS,
+  CAPTION_PRESETS,
+  CAPTION_STYLES,
+  DEFAULT_CAPTION_POSITION,
+  DEFAULT_ZOOM_SCALE,
+  allItems,
+  captionPages,
+  captionWordsFrom,
+  captionsItem,
+  pageAt,
+  placeCaptionWords,
+  placeZooms,
+  planZooms,
+  renderPlan,
+  setCaptions,
+  setZooms,
+  zoomAt,
+  zoomItems,
+} from "./layer-math.js";
+export type {
+  CaptionPage,
+  CaptionPreset,
+  CaptionStyle,
+  CaptionWord,
+  CaptionsItem,
+  Framing,
+  LayerItem,
+  LayerTrack,
+  Overlay,
+  PlayedSpan,
+  RenderPlan,
+  ShownWord,
+  ShownZoom,
+  ZoomDraft,
+  ZoomItem,
+  ZoomMotion,
+} from "./layer-math.js";
 
 export {
   PHONE_VIDEO_BYTES,

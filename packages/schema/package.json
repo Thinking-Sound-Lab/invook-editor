@@ -16,6 +16,11 @@
       "development": "./src/limits.ts",
       "types": "./dist/limits.d.ts",
       "import": "./dist/limits.js"
+    },
+    "./layer-math": {
+      "development": "./src/layer-math.ts",
+      "types": "./dist/layer-math.d.ts",
+      "import": "./dist/layer-math.js"
     }
   },
   "main": "./dist/index.js",

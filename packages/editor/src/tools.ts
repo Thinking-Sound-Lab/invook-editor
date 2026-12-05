@@ -3,12 +3,22 @@
 
 import { labelSpeech, planFirstDraft, type RetakeCut, type SpeechToken } from "@invook/core";
 import {
+  CAPTION_POSITIONS,
+  DEFAULT_ZOOM_SCALE,
   TimelineEditError,
   applyTimelineEdits,
+  captionStyleSchema,
+  captionWordsFrom,
+  captionsItem,
+  layerTracks,
   outputToSource,
   placeClips,
+  planZooms,
   timelineDuration,
   timelineEditSchema,
+  zoomItems,
+  type LayerItem,
+  type PlayedSpan,
   type Timeline,
 } from "@invook/schema";
 import { z } from "zod";
@@ -24,6 +34,7 @@ import {
 import type { EditorWorkspace, QuietSpan, RenderedCut, SourceVideo } from "./workspace.js";
 
 const MAX_LISTED_CLIPS = 60;
+const MAX_LISTED_ITEMS = 30;
 const MAX_LISTED_SPANS = 80;
 const MAX_CLIP_TEXT = 180;
 /** Without word times, pauses at least this long come out of the rough cut. */
@@ -123,6 +134,44 @@ function sourcesOnTimeline(workspace: EditorWorkspace): SourceVideo[] {
   }
   return order;
 }
+
+/** The cut's clips as they play, for placing layers. */
+function playedSpans(timeline: Timeline): PlayedSpan[] {
+  return placeClips(timeline).map((clip) => ({
+    sourceId: clip.sourceId,
+    in: clip.in,
+    out: clip.out,
+    outputStart: clip.outputStart,
+  }));
+}
+
+/** One line per layer track, bottom to top, naming each item by its id. */
+function layerLines(timeline: Timeline): string[] {
+  const tracks = layerTracks(timeline);
+  if (tracks.length === 0) {
+    return [];
+  }
+  return [
+    "Layer tracks, bottom to top (source times; change items by id with edit_timeline):",
+    ...tracks.map((track) => {
+      const items = track.items.slice(0, MAX_LISTED_ITEMS).map(describeItem);
+      const more =
+        track.items.length > MAX_LISTED_ITEMS
+          ? `; … and ${track.items.length - MAX_LISTED_ITEMS} more`
+          : "";
+      return `${track.id} "${track.name}": ${items.join("; ")}${more}.`;
+    }),
+  ];
+}
+
+function describeItem(item: LayerItem): string {
+  return item.kind === "captions"
+    ? `${item.id} captions, ${item.preset} preset, centred ${Math.round(item.position * 100)}% down the picture, ${item.words.length} words`
+    : `${item.id} zoom ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)} ${item.scale}x ${item.motion}`;
+}
+
+const LAYERS_NOT_RENDERED =
+  "Captions and zooms are not drawn in server renders yet. The person exports them from the editor, which draws them on their device.";
 
 type Draft = {
   readonly video: SourceVideo;
@@ -403,6 +452,10 @@ export const editingTools: readonly EditingTool[] = [
       "remove_source_range / restore_source_range take out or put back a span of one source wherever it plays. " +
       "remove_output_range cuts a span of the current cut, in output time (what the user sees in the player). " +
       "set_clips replaces the whole cut with clips in the given order (use it to reorder or combine sources). " +
+      "Layer tracks sit over the cut in layer order and hold items, pinned to source time so they follow their words through every cut (get_timeline lists them by id). " +
+      "add_item adds an item: kind=captions (preset pop, clean or highlight; position 0.1 top to 0.9 bottom; words) or kind=zoom (a punch-in, or motion=push to ease in, over a source span; scale 1.02-2 around focus x,y from 0 to 1, default 0.5,0.4). It goes on trackId, or a track named trackName, or the kind's own track. " +
+      "update_item changes an item's settings by id; remove_items removes items by id; move_track sets a track's place in the layer order (0 is the bottom); remove_track removes a track and its items; set_track replaces a whole track. " +
+      "set_caption_text replaces the caption words said in a source span (fix a misheard word; empty text hides them). Zooms move the picture under every layer; when zooms overlap, the one that starts last applies. " +
       "Times are seconds. Do not cut inside a word: use word times from get_transcript and leave about 0.06s around words.",
     input: z.object({
       edits: z.array(timelineEditSchema).min(1).max(50),
@@ -448,6 +501,7 @@ export const editingTools: readonly EditingTool[] = [
       if (placed.length > MAX_LISTED_CLIPS) {
         lines.push(`… and ${placed.length - MAX_LISTED_CLIPS} more clips.`);
       }
+      lines.push(...layerLines(timeline));
       return text(lines.join("\n"));
     },
   }),
@@ -512,19 +566,129 @@ export const editingTools: readonly EditingTool[] = [
   }),
 
   defineTool({
+    name: "add_captions",
+    title: "Add captions",
+    description:
+      "Caption the cut word by word from the transcript, replacing any captions there were. " +
+      "style: pop (a few big words at a time, the word being said in colour), clean (a sentence on a dark band, words light up as they are said) or highlight (a coloured box moves under the word being said). " +
+      "position: top, middle or bottom of the picture. Captions follow the words through later cuts. " +
+      "Fix a word afterwards with edit_timeline set_caption_text. " +
+      LAYERS_NOT_RENDERED,
+    input: z.object({
+      style: captionStyleSchema.default("pop"),
+      position: z.enum(["top", "middle", "bottom"]).default("bottom"),
+    }),
+    readOnly: false,
+    run: async (workspace, input) => {
+      if (!workspace.canTranscribe()) {
+        return text(
+          "Captions need word times, and no speech service is set on the server (DEEPGRAM_API_KEY or OPENAI_API_KEY).",
+        );
+      }
+      const videos = sourcesOnTimeline(workspace).filter((video) => video.hasAudio);
+      if (videos.length === 0) {
+        return text(`There is no video with sound to caption. ${workspace.noSourcesHint()}`);
+      }
+      const transcripts = await Promise.all(
+        videos.map(async (video) => ({
+          id: video.id,
+          words: await tokensFor(workspace, video.id),
+        })),
+      );
+      const words = captionWordsFrom(transcripts);
+      if (words.length === 0) {
+        return text("No speech was found to caption.");
+      }
+      const before = workspace.timeline();
+      const existing = captionsItem(layerTracks(before));
+      const settings = { preset: input.style, position: CAPTION_POSITIONS[input.position], words };
+      const next = applyTimelineEdits(
+        before,
+        [
+          existing
+            ? { op: "update_item", id: existing.id, changes: settings }
+            : { op: "add_item", item: { kind: "captions", ...settings } },
+        ],
+        workspace.sources(),
+      );
+      return text(
+        `Captioned ${words.length} words in ${input.style} style at the ${input.position}. ${await save(workspace, next, before)}`,
+      );
+    },
+  }),
+
+  defineTool({
+    name: "auto_zoom",
+    title: "Zoom on the beat",
+    description:
+      "Add punch-in zooms that alternate with the full frame from one clip to the next, so a rough cut's jump cuts read as deliberate. " +
+      "Clips longer than 7 seconds get a new beat at a sentence end, and every third zoom eases in (a push). Replaces any zooms there were; remove=true removes them all. " +
+      "Change one afterwards with edit_timeline update_item, add_item or remove_items. " +
+      LAYERS_NOT_RENDERED,
+    input: z.object({
+      scale: z.number().min(1.05).max(1.6).default(DEFAULT_ZOOM_SCALE),
+      remove: z.boolean().default(false),
+    }),
+    readOnly: false,
+    run: async (workspace, input) => {
+      const before = workspace.timeline();
+      const old = zoomItems(layerTracks(before)).map((zoom) => zoom.id);
+      const clear = old.length > 0 ? [{ op: "remove_items" as const, ids: old }] : [];
+      if (input.remove) {
+        if (old.length === 0) {
+          return text("There are no zooms to remove.");
+        }
+        const next = applyTimelineEdits(before, clear, workspace.sources());
+        return text(`Removed every zoom. ${await save(workspace, next, before)}`);
+      }
+      const spans = playedSpans(before);
+      if (spans.length === 0) {
+        return text(`There is nothing on the timeline to zoom. ${workspace.noSourcesHint()}`);
+      }
+      let words = null;
+      if (workspace.canTranscribe()) {
+        const videos = sourcesOnTimeline(workspace).filter((video) => video.hasAudio);
+        const transcripts = await Promise.all(
+          videos.map(async (video) => ({
+            id: video.id,
+            words: await tokensFor(workspace, video.id).catch(() => []),
+          })),
+        );
+        words = captionWordsFrom(transcripts);
+      }
+      const zooms = planZooms(spans, words, input.scale);
+      if (zooms.length === 0) {
+        return text(
+          "Auto zoom changes the framing from one clip to the next, and this cut is one short clip. Add a zoom with edit_timeline add_item instead.",
+        );
+      }
+      const next = applyTimelineEdits(
+        before,
+        [...clear, ...zooms.map((zoom) => ({ op: "add_item" as const, item: zoom }))],
+        workspace.sources(),
+      );
+      return text(
+        `Added ${zooms.length} zooms at ${input.scale}x. ${await save(workspace, next, before)}`,
+      );
+    },
+  }),
+
+  defineTool({
     name: "render",
     title: "Render the cut",
     description:
       "Render the current cut to an mp4 and return where the user can watch and download it. Call it once, after the edits for this request are done. " +
-      "size caps the short side of the picture: 1080p (the default, fast), 720p, or source to keep the original size, which is much slower for 4K phone video.",
+      "size caps the short side of the picture: 1080p (the default, fast), 720p, or source to keep the original size, which is much slower for 4K phone video. " +
+      LAYERS_NOT_RENDERED,
     input: z.object({
       size: z.enum(["720p", "1080p", "source"]).default("1080p"),
     }),
     readOnly: false,
     run: async (workspace, input) => {
       const cut = await workspace.render({ size: input.size });
+      const layered = layerLines(workspace.timeline()).length > 0;
       return {
-        text: `Rendered revision ${cut.revision}: ${clock(cut.durationSeconds)} long, ${cut.filename}. Watch and download it here: ${cut.url}`,
+        text: `Rendered revision ${cut.revision}: ${clock(cut.durationSeconds)} long, ${cut.filename}. Watch and download it here: ${cut.url}${layered ? ` ${LAYERS_NOT_RENDERED}` : ""}`,
         render: cut,
       };
     },

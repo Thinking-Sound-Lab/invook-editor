@@ -20,6 +20,14 @@ import {
   type AudioCodec,
 } from "mediabunny";
 import {
+  renderPlan,
+  zoomAt,
+  type Framing,
+  type LayerTrack,
+  type PlayedSpan,
+} from "@invook/schema/layer-math";
+import { captionFonts, drawOverlays, loadCaptionFonts } from "./caption-draw";
+import {
   exportDimensions,
   exportFps,
   planExport,
@@ -32,8 +40,9 @@ import {
 /**
  * Export the cut on this device. The browser's video decoder and encoder
  * (WebCodecs) use the hardware where there is some, and WebGL2 turns, scales
- * and letterboxes each frame on the GPU. The finished mp4 stays in memory for
- * the person to download; nothing is uploaded.
+ * and letterboxes each frame on the GPU. Zooms move the frame in the same
+ * pass, and the layers are drawn over it with the preview's own code (ADR 0045).
+ * The finished mp4 stays in memory for the person to download; nothing is uploaded.
  */
 
 export type ExportSource = {
@@ -76,6 +85,8 @@ export async function exportInBrowser(options: {
   readonly sources: readonly ExportSource[];
   readonly clips: readonly ExportClip[];
   readonly size: ExportSize;
+  /** Layer tracks over the cut (ADR 0046), pinned to source time. */
+  readonly tracks?: readonly LayerTrack[];
   readonly onProgress: (fraction: number) => void;
   readonly signal?: AbortSignal;
 }): Promise<ExportedFile> {
@@ -91,6 +102,18 @@ export async function exportInBrowser(options: {
   const totalFrames = pieces.reduce((total, piece) => total + piece.frames, 0);
   if (totalFrames === 0) {
     throw new Error("Every piece is shorter than one frame, so there is nothing to export.");
+  }
+  // Layers land where the frame grid puts each clip, as drawn.
+  const played: PlayedSpan[] = pieces.map((piece) => ({
+    sourceId: piece.sourceId,
+    in: piece.in,
+    out: piece.out,
+    outputStart: piece.outputStart,
+  }));
+  const { zooms, overlays } = renderPlan(played, options.tracks ?? []);
+  const fonts = captionFonts();
+  if (overlays.length > 0) {
+    await loadCaptionFonts(fonts);
   }
 
   const opened = new Map<string, OpenSource>();
@@ -139,6 +162,15 @@ export async function exportInBrowser(options: {
     output.addAudioTrack(audioOut);
     await output.start();
     compositor = createCompositor(width, height);
+    const overlay = overlays.length > 0 ? createOverlay(width, height) : null;
+    const frameAt = (time: number): OffscreenCanvas | HTMLCanvasElement => {
+      if (!overlay) {
+        return compositor!.canvas;
+      }
+      overlay.context.drawImage(compositor!.canvas, 0, 0);
+      drawOverlays(overlay.context, { width, height, time, fonts }, overlays);
+      return overlay.canvas;
+    };
 
     let done = 0;
     for (const piece of pieces) {
@@ -165,11 +197,12 @@ export async function exportInBrowser(options: {
       );
       let index = 0;
       for await (const sample of source.video.samplesAtTimestamps(times)) {
+        const time = piece.outputStart + index / fps;
         if (sample) {
-          compositor.draw(sample);
+          compositor.draw(sample, zoomAt(zooms, time));
           sample.close();
         }
-        await addFrame(videoOut, compositor, piece.outputStart + index / fps, fps);
+        await addFrame(videoOut, frameAt(time), time, fps);
         index += 1;
         done += 1;
         if (done % 6 === 0) {
@@ -179,7 +212,8 @@ export async function exportInBrowser(options: {
       }
       // A source that ends early holds its last frame, as the server does.
       for (; index < piece.frames; index += 1) {
-        await addFrame(videoOut, compositor, piece.outputStart + index / fps, fps);
+        const time = piece.outputStart + index / fps;
+        await addFrame(videoOut, frameAt(time), time, fps);
         done += 1;
       }
     }
@@ -251,11 +285,11 @@ async function encodableAudio(sampleRate: number): Promise<AudioCodec> {
 
 async function addFrame(
   videoOut: VideoSampleSource,
-  compositor: Compositor,
+  canvas: OffscreenCanvas | HTMLCanvasElement,
   timestamp: number,
   fps: number,
 ): Promise<void> {
-  const frame = new VideoSample(compositor.canvas, { timestamp, duration: 1 / fps });
+  const frame = new VideoSample(canvas, { timestamp, duration: 1 / fps });
   try {
     await videoOut.add(frame);
   } finally {
@@ -334,9 +368,33 @@ async function pieceSound(
 
 type Compositor = {
   readonly canvas: OffscreenCanvas | HTMLCanvasElement;
-  draw(sample: VideoSample): void;
+  /** Draw a frame, zoomed in around `framing`'s point when its scale is over 1. */
+  draw(sample: VideoSample, framing: Framing): void;
   dispose(): void;
 };
+
+/**
+ * A 2D canvas to draw the layers over each finished frame. It is a page canvas,
+ * so the text uses the page's loaded fonts.
+ */
+function createOverlay(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) {
+    throw new BrowserExportUnavailable("This browser cannot draw captions.");
+  }
+  return { canvas, context };
+}
+
+/** A point of the picture moved away from the zoom's fixed point, in clip space (-1 to 1). */
+function zoomed(position: number, focus: number, scale: number): number {
+  return focus + (position - focus) * scale;
+}
 
 /** Draws frames upright and contained in the export's picture, black around them. WebGL2, or a 2D canvas without it. */
 function createCompositor(width: number, height: number): Compositor {
@@ -435,7 +493,7 @@ function createGlCompositor(width: number, height: number): Compositor | null {
   const vertices = new Float32Array(16);
   return {
     canvas,
-    draw(sample) {
+    draw(sample, framing) {
       const frame = sample.toVideoFrame();
       try {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
@@ -444,6 +502,8 @@ function createGlCompositor(width: number, height: number): Compositor | null {
       }
       gl.generateMipmap(gl.TEXTURE_2D);
       const [halfWidth, halfHeight] = containedHalfSize(sample, width, height);
+      const focusX = framing.x * 2 - 1;
+      const focusY = 1 - framing.y * 2;
       // Corners as a triangle strip: top-left, bottom-left, top-right, bottom-right.
       const corners: readonly (readonly [number, number])[] = [
         [0, 0],
@@ -453,7 +513,15 @@ function createGlCompositor(width: number, height: number): Compositor | null {
       ];
       corners.forEach(([u, v], index) => {
         const [s, t] = textureCoordinate(u, v, sample.rotation, sample.flip);
-        vertices.set([(u * 2 - 1) * halfWidth, (1 - v * 2) * halfHeight, s, t], index * 4);
+        vertices.set(
+          [
+            zoomed((u * 2 - 1) * halfWidth, focusX, framing.scale),
+            zoomed((1 - v * 2) * halfHeight, focusY, framing.scale),
+            s,
+            t,
+          ],
+          index * 4,
+        );
       });
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -477,16 +545,18 @@ function create2dCompositor(width: number, height: number): Compositor {
   }
   return {
     canvas,
-    draw(sample) {
+    draw(sample, framing) {
       const [halfWidth, halfHeight] = containedHalfSize(sample, width, height);
-      const drawWidth = halfWidth * width;
-      const drawHeight = halfHeight * height;
+      const drawWidth = halfWidth * width * framing.scale;
+      const drawHeight = halfHeight * height * framing.scale;
+      const focusX = framing.x * width;
+      const focusY = framing.y * height;
       context.fillStyle = "#000";
       context.fillRect(0, 0, width, height);
       sample.draw(
         context,
-        (width - drawWidth) / 2,
-        (height - drawHeight) / 2,
+        focusX + ((width - halfWidth * width) / 2 - focusX) * framing.scale,
+        focusY + ((height - halfHeight * height) / 2 - focusY) * framing.scale,
         drawWidth,
         drawHeight,
       );

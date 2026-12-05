@@ -118,6 +118,63 @@ describe("the web editor's routes", () => {
       { sourceId: "s2", in: 0, out: 1 },
       { sourceId: "s1", in: 0, out: 1.1 },
     ]);
+    expect((await read()).tracks).toEqual([]);
+
+    // Layers save with the same tool, and come back pinned to source time.
+    const layered = (await (
+      await app.request(`/v1/projects/${projectId}/edit/edit_timeline`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({
+          edits: [
+            {
+              op: "add_item",
+              item: {
+                kind: "captions",
+                preset: "highlight",
+                words: [{ sourceId: "s1", start: 0.2, end: 0.6, text: "hello" }],
+              },
+            },
+            { op: "add_item", item: { kind: "zoom", sourceId: "s2", start: 0, end: 0.8 } },
+          ],
+        }),
+      })
+    ).json()) as { text: string; isError?: boolean };
+    expect(layered.isError).toBeUndefined();
+    expect((await read()).tracks).toEqual([
+      {
+        id: "t1",
+        kind: "layer",
+        name: "Captions",
+        items: [
+          {
+            id: "c1",
+            kind: "captions",
+            preset: "highlight",
+            position: 0.72,
+            words: [{ sourceId: "s1", start: 0.2, end: 0.6, text: "hello" }],
+          },
+        ],
+      },
+      {
+        id: "t2",
+        kind: "layer",
+        name: "Zoom",
+        items: [
+          {
+            id: "z1",
+            kind: "zoom",
+            sourceId: "s2",
+            start: 0,
+            end: 0.8,
+            scale: 1.15,
+            x: 0.5,
+            y: 0.4,
+            motion: "punch",
+          },
+        ],
+      },
+    ]);
 
     const peaks = (await (
       await app.request(`/v1/projects/${projectId}/sources/s1/peaks`, { headers: auth })

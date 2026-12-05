@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LayerItem, LayerTrack } from "@invook/schema/layer-math";
 import { InvookClient } from "@invook/sdk";
 import { writeSession } from "./session";
 
@@ -278,6 +279,8 @@ export type EditorState = {
   readonly findsRetakes: boolean;
   readonly sources: readonly EditorSource[];
   readonly clips: readonly EditorClip[];
+  /** Layer tracks over the cut, in layer order (ADR 0046), pinned to source time. */
+  readonly tracks: readonly LayerTrack[];
 };
 
 /** A project's videos and its cut. Opening it adds new uploads to the end of the cut. */
@@ -374,13 +377,26 @@ export async function roughCut(token: string, projectId: string, sourceId?: stri
   await runTool(token, projectId, "rough_cut", sourceId ? { sourceId } : {});
 }
 
-/** Replace the whole cut with these clips, in order. */
-export async function saveClips(
+/** One change the editor saves: the whole cut, a whole layer track, or a track's removal. */
+export type EditorEdit =
+  | { readonly op: "set_clips"; readonly clips: readonly EditorClip[] }
+  | {
+      readonly op: "set_track";
+      readonly track: {
+        readonly id: string;
+        readonly name: string;
+        readonly items: readonly LayerItem[];
+      };
+    }
+  | { readonly op: "remove_track"; readonly trackId: string };
+
+/** Save changes to the cut and its layers as one revision. */
+export async function saveEdits(
   token: string,
   projectId: string,
-  clips: readonly EditorClip[],
+  edits: readonly EditorEdit[],
 ): Promise<void> {
-  await runTool(token, projectId, "edit_timeline", { edits: [{ op: "set_clips", clips }] });
+  await runTool(token, projectId, "edit_timeline", { edits });
 }
 
 export type ExportedVideo = NonNullable<ToolReply["render"]>;

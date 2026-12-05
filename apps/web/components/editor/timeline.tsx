@@ -3,9 +3,10 @@
 
 "use client";
 
-import { Film, Plus, Volume2, VolumeX } from "lucide-react";
+import { Captions, Film, Focus, Layers, Plus, Volume2, VolumeX } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CaptionPage, Overlay, ShownZoom } from "@invook/schema/layer-math";
 import type { Filmstrip } from "@/lib/api";
 import {
   gapLabel,
@@ -42,7 +43,19 @@ export type Selection =
       readonly index: number;
       readonly side: "start" | "end";
     }
-  | { readonly kind: "gap"; readonly sourceId: string; readonly gap: Span };
+  | { readonly kind: "gap"; readonly sourceId: string; readonly gap: Span }
+  /** A caption, by when it starts in the finished video. */
+  /** One caption of a captions item, by when it starts in the finished video. */
+  | { readonly kind: "caption"; readonly itemId: string; readonly start: number }
+  /** A layer item, such as a zoom. */
+  | { readonly kind: "item"; readonly id: string };
+
+/** A selection on the video track: a piece, one of its edges, or a cut part. */
+export type CutSelection = Extract<Selection, { kind: "kept" | "edge" | "gap" }>;
+
+export function onCut(selection: Selection | null): selection is CutSelection {
+  return selection !== null && selection.kind !== "caption" && selection.kind !== "item";
+}
 
 const RULER_TOP = 4;
 const VIDEO_TOP = 24;
@@ -50,7 +63,35 @@ const VIDEO_HEIGHT = 52;
 const AUDIO_TOP = VIDEO_TOP + VIDEO_HEIGHT + 6;
 const AUDIO_HEIGHT = 34;
 const TRACKS_BOTTOM = AUDIO_TOP + AUDIO_HEIGHT;
-const HEIGHT = TRACKS_BOTTOM + 10;
+/** Layer rows under the audio track, shown when the layer exists. */
+const LANE_GAP = 6;
+const CAPTION_HEIGHT = 22;
+const ZOOM_HEIGHT = 18;
+const ZOOM_COLOR = "oklch(0.78 0.14 75)";
+
+/** One layer track as a row under the audio, with its items placed through the cut. */
+export type LayerRow = {
+  readonly trackId: string;
+  readonly name: string;
+  readonly overlays: readonly Overlay[];
+  readonly zooms: readonly ShownZoom[];
+};
+
+type Lane = { readonly row: LayerRow; readonly top: number; readonly height: number };
+type Lanes = { readonly rows: readonly Lane[]; readonly height: number };
+
+/** Where each layer row sits, and the timeline's height with them. */
+function lanesFor(rows: readonly LayerRow[]): Lanes {
+  let bottom = TRACKS_BOTTOM;
+  const lanes = rows.map((row) => {
+    const top = bottom + LANE_GAP;
+    const height = row.overlays.length > 0 ? CAPTION_HEIGHT : ZOOM_HEIGHT;
+    bottom = top + height;
+    return { row, top, height };
+  });
+  return { rows: lanes, height: bottom + 10 };
+}
+
 /** Width of a trim handle on the selected piece. */
 const HANDLE = 12;
 /** The audio track's colour, as in phone editors. */
@@ -87,6 +128,9 @@ type TimelineProps = {
   readonly clock: TimeStore;
   readonly muted: boolean;
   readonly addHref: string;
+  /** Captions as they play, or null when there are none. */
+  /** Layer tracks, in layer order, as rows under the audio. */
+  readonly layerRows: readonly LayerRow[];
   readonly onSelect: (selection: Selection | null) => void;
   /** The person moved through the video to a time in the finished cut. */
   readonly onScrub: (time: number) => void;
@@ -120,10 +164,11 @@ export function Timeline(props: TimelineProps) {
     () => new Map(props.sources.map((source) => [source.id, source])),
     [props.sources],
   );
+  const lanes = useMemo(() => lanesFor(props.layerRows), [props.layerRows]);
 
   // The latest props for event handlers and the clock subscription.
-  const latest = useRef<State>({ props, layout, sourceById });
-  latest.current = { props, layout, sourceById };
+  const latest = useRef<State>({ props, layout, sourceById, lanes });
+  latest.current = { props, layout, sourceById, lanes };
 
   const draw = useCallback(() => {
     const element = canvas.current;
@@ -163,7 +208,7 @@ export function Timeline(props: TimelineProps) {
     draw();
   }, [layout, viewport, props.clock, scrollTo, draw]);
 
-  useLayoutEffect(draw, [draw, props.selection, props.sources]);
+  useLayoutEffect(draw, [draw, props.selection, props.sources, props.layerRows]);
 
   // The strip follows the playhead while playing and after a seek from elsewhere.
   useEffect(
@@ -240,7 +285,12 @@ export function Timeline(props: TimelineProps) {
   };
 
   const tap = (x: number, y: number) => {
-    const { props: current, layout: strip } = latest.current;
+    const { props: current, layout: strip, lanes: rows } = latest.current;
+    const lane = rows.rows.find((item) => y >= item.top - 3 && y <= item.top + item.height + 3);
+    if (lane) {
+      current.onSelect(layerAt(strip, lane.row, x));
+      return;
+    }
     if (y < VIDEO_TOP - 4 || y > TRACKS_BOTTOM + 4) {
       current.onSelect(null);
       return;
@@ -370,9 +420,9 @@ export function Timeline(props: TimelineProps) {
           <canvas
             ref={canvas}
             className="sticky left-0 block cursor-grab touch-none"
-            style={{ width: viewport, height: HEIGHT }}
+            style={{ width: viewport, height: lanes.height }}
             role="img"
-            aria-label="Timeline. Scroll to move through the video. Tap a piece to trim it; tap a red mark to see what was cut."
+            aria-label="Timeline. Scroll to move through the video. Tap a piece to trim it; tap a red mark to see what was cut; tap a caption or a zoom to change it."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -385,7 +435,7 @@ export function Timeline(props: TimelineProps) {
       {/* Track buttons sit over the start of each track, as in phone editors. */}
       <div
         className="pointer-events-none absolute left-0 flex w-12 flex-col items-center bg-linear-to-r from-background via-background/90 to-transparent"
-        style={{ top: VIDEO_TOP, height: TRACKS_BOTTOM - VIDEO_TOP }}
+        style={{ top: VIDEO_TOP, height: lanes.height - 10 - VIDEO_TOP }}
       >
         <span
           className="grid w-full place-items-center text-muted-foreground"
@@ -404,6 +454,20 @@ export function Timeline(props: TimelineProps) {
         >
           {props.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
         </button>
+        {lanes.rows.map((lane) => {
+          const Icon =
+            lane.row.overlays.length > 0 ? Captions : lane.row.zooms.length > 0 ? Focus : Layers;
+          return (
+            <span
+              key={lane.row.trackId}
+              className="grid w-full place-items-center text-muted-foreground"
+              style={{ height: lane.height, marginTop: LANE_GAP }}
+              title={lane.row.name}
+            >
+              <Icon className="size-3.5" />
+            </span>
+          );
+        })}
       </div>
       <Link
         href={props.addHref}
@@ -431,11 +495,47 @@ type State = {
   readonly props: TimelineProps;
   readonly layout: Layout;
   readonly sourceById: ReadonlyMap<string, TimelineSource>;
+  readonly lanes: Lanes;
 };
+
+/** Where a caption sits on the strip: from its first word to its last. */
+/** The caption or item under a strip position on a layer row. */
+function layerAt(layout: Layout, row: LayerRow, x: number): Selection | null {
+  for (const overlay of row.overlays) {
+    const page = overlay.pages.find((item) => {
+      const [left, right] = pageExtent(layout, item);
+      return x >= left - 3 && x <= right + 3;
+    });
+    if (page) {
+      return { kind: "caption", itemId: overlay.item.id, start: page.start };
+    }
+  }
+  const zoom = row.zooms.find(
+    (item) =>
+      x >= outputToX(layout, item.outputStart) - 3 &&
+      x <= endX(layout, item.outputStart, item.outputEnd) + 3,
+  );
+  return zoom ? { kind: "item", id: zoom.id } : null;
+}
+
+function pageExtent(layout: Layout, page: CaptionPage): readonly [number, number] {
+  return [
+    outputToX(layout, page.start),
+    endX(layout, page.start, page.words.at(-1)?.end ?? page.end),
+  ];
+}
+
+/**
+ * The strip position where something ending at `end` stops. A time on a join
+ * belongs to the next piece, so read a hair earlier to stay on this one.
+ */
+function endX(layout: Layout, start: number, end: number): number {
+  return outputToX(layout, Math.max(start, end - 0.001));
+}
 
 function selectedSegment(state: State): Segment | null {
   const selection = state.props.selection;
-  if (!selection || selection.kind === "gap") {
+  if (!selection || (selection.kind !== "kept" && selection.kind !== "edge")) {
     return null;
   }
   return (
@@ -496,8 +596,9 @@ function colors(element: HTMLElement): Colors {
 
 function paint(element: HTMLCanvasElement, scroll: number, width: number, state: State): void {
   const ratio = window.devicePixelRatio || 1;
+  const height = state.lanes.height;
   const pixelWidth = Math.max(1, Math.round(width * ratio));
-  const pixelHeight = Math.round(HEIGHT * ratio);
+  const pixelHeight = Math.round(height * ratio);
   if (element.width !== pixelWidth || element.height !== pixelHeight) {
     element.width = pixelWidth;
     element.height = pixelHeight;
@@ -509,7 +610,7 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
   const palette = colors(element);
   const { props, layout, sourceById } = state;
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.clearRect(0, 0, width, HEIGHT);
+  context.clearRect(0, 0, width, height);
   context.font = "10px ui-sans-serif, system-ui, sans-serif";
   context.textBaseline = "middle";
   const center = width / 2;
@@ -627,10 +728,83 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
     }
   }
 
+  drawLayers(context, state, toScreen, width);
+
   // The playhead, fixed in the middle.
   context.fillStyle = "#fff";
-  roundRect(context, Math.round(center) - 1, RULER_TOP + 13, 2, HEIGHT - RULER_TOP - 15, 1);
+  roundRect(context, Math.round(center) - 1, RULER_TOP + 13, 2, height - RULER_TOP - 15, 1);
   context.fill();
+}
+
+/** Each layer row: a pill per caption, a block per zoom. */
+function drawLayers(
+  context: CanvasRenderingContext2D,
+  state: State,
+  toScreen: (x: number) => number,
+  width: number,
+): void {
+  const { props, layout, lanes } = state;
+  const selection = props.selection;
+  for (const { row, top, height } of lanes.rows) {
+    for (const overlay of row.overlays) {
+      for (const page of overlay.pages) {
+        const [from, to] = pageExtent(layout, page);
+        const left = toScreen(from);
+        const size = Math.max(3, to - from - 2);
+        if (left > width || left + size < 0) {
+          continue;
+        }
+        const selected =
+          selection?.kind === "caption" &&
+          selection.itemId === overlay.item.id &&
+          Math.abs(selection.start - page.start) < 0.001;
+        context.fillStyle = selected ? "rgba(255,255,255,0.32)" : "rgba(255,255,255,0.14)";
+        roundRect(context, left + 1, top, size, height, 5);
+        context.fill();
+        if (selected) {
+          context.strokeStyle = "#fff";
+          context.lineWidth = 1.5;
+          context.stroke();
+        }
+        if (size > 22) {
+          context.save();
+          roundRect(context, left + 1, top, size, height, 5);
+          context.clip();
+          context.fillStyle = "rgba(255,255,255,0.9)";
+          context.fillText(
+            page.words.map((word) => word.text).join(" "),
+            left + 6,
+            top + height / 2 + 0.5,
+          );
+          context.restore();
+        }
+      }
+    }
+    for (const zoom of row.zooms) {
+      const from = outputToX(layout, zoom.outputStart);
+      const left = toScreen(from);
+      const size = Math.max(3, endX(layout, zoom.outputStart, zoom.outputEnd) - from - 2);
+      if (left > width || left + size < 0) {
+        continue;
+      }
+      const selected = selection?.kind === "item" && selection.id === zoom.id;
+      context.globalAlpha = selected ? 1 : 0.78;
+      context.fillStyle = ZOOM_COLOR;
+      roundRect(context, left + 1, top, size, height, 5);
+      context.fill();
+      context.globalAlpha = 1;
+      if (selected) {
+        context.strokeStyle = "#fff";
+        context.lineWidth = 1.5;
+        context.stroke();
+      }
+      const label = `${zoom.scale.toFixed(2)}×${zoom.motion === "push" ? " push" : ""}`;
+      if (context.measureText(label).width + 10 < size) {
+        context.fillStyle = "rgba(0,0,0,0.85)";
+        context.fillText(label, left + 6, top + height / 2 + 0.5);
+      }
+    }
+  }
 }
 
 /** A kept piece: thumbnails on the video track and the waveform on the audio track. */

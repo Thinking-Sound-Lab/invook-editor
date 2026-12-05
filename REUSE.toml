@@ -50,6 +50,7 @@ path = [
   ".changeset/retakes.md",
   ".changeset/export-on-the-device.md",
   ".changeset/premium-website.md",
+  ".changeset/captions-and-zooms.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

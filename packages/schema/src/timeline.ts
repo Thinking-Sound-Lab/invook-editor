@@ -2,6 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { TimelineEditError } from "./errors.js";
+import type { LayerTrack } from "./layer-math.js";
+import {
+  applyLayerEdit,
+  isLayerEdit,
+  layerEditSchemas,
+  layerTrackSchema,
+  type LayerEdit,
+} from "./layers.js";
+
+export { TimelineEditError };
 
 /**
  * The edit, kept apart from the media. A timeline lists which parts of which
@@ -35,8 +46,15 @@ export const videoTrackSchema = z.object({
   clips: z.array(timelineClipSchema),
 });
 
-/** One kind of track today. Captions, graphics and cut-outs become more kinds. */
-export const timelineTrackSchema = z.discriminatedUnion("kind", [videoTrackSchema]);
+/**
+ * The video track plays the cut. Layer tracks follow it in layer order (ADR
+ * 0046): each holds items of any kind, pinned to source time, and later tracks
+ * are drawn on top.
+ */
+export const timelineTrackSchema = z.discriminatedUnion("kind", [
+  videoTrackSchema,
+  layerTrackSchema,
+]);
 
 export const timelineSchema = z.object({
   version: z.literal(1),
@@ -82,13 +100,10 @@ export const timelineEditSchema = z.discriminatedUnion("op", [
     op: z.literal("set_clips"),
     clips: z.array(z.object({ sourceId: idSchema, in: secondsSchema, out: secondsSchema })).min(1),
   }),
+  ...layerEditSchemas,
 ]);
 
 export type TimelineEdit = z.infer<typeof timelineEditSchema>;
-
-export class TimelineEditError extends Error {
-  override readonly name = "TimelineEditError";
-}
 
 type Piece = { sourceId: string; in: number; out: number };
 
@@ -181,18 +196,36 @@ export function applyTimelineEdits(
     in: clip.in,
     out: clip.out,
   }));
+  let layers: LayerTrack[] = [...layerTracks(timeline)];
   for (const edit of edits) {
-    pieces = normalize(applyEdit(pieces, edit, durations));
+    if (isLayerEdit(edit)) {
+      layers = applyLayerEdit(layers, edit, durations);
+    } else {
+      pieces = normalize(applyEdit(pieces, edit, durations));
+    }
   }
   if (pieces.length === 0) {
     throw new TimelineEditError("That edit would leave nothing on the timeline.");
   }
-  return withClips(timeline, pieces, timeline.revision + 1);
+  return withClips(withLayers(timeline, layers), pieces, timeline.revision + 1);
+}
+
+/** The layer tracks, in layer order. */
+export function layerTracks(timeline: Timeline): readonly LayerTrack[] {
+  return timeline.tracks.filter((track) => track.kind === "layer");
+}
+
+/** The timeline with these layer tracks after its video track. */
+function withLayers(timeline: Timeline, layers: readonly LayerTrack[]): Timeline {
+  return {
+    ...timeline,
+    tracks: [...timeline.tracks.filter((track) => track.kind === "video"), ...layers],
+  };
 }
 
 function applyEdit(
   pieces: readonly Piece[],
-  edit: TimelineEdit,
+  edit: Exclude<TimelineEdit, LayerEdit>,
   durations: ReadonlyMap<string, number>,
 ): Piece[] {
   switch (edit.op) {
