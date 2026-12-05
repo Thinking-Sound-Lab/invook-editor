@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: 2026 Invook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "vitest";
+import { exportDimensions, exportFps, planExport, textureCoordinate } from "./export-plan";
+
+describe("export plan", () => {
+  it("caps the short side and keeps the shape", () => {
+    expect(exportDimensions(2160, 3840, "1080p")).toEqual({ width: 1080, height: 1920 });
+    expect(exportDimensions(3840, 2160, "720p")).toEqual({ width: 1280, height: 720 });
+    expect(exportDimensions(2160, 3840, "source")).toEqual({ width: 2160, height: 3840 });
+    expect(exportDimensions(640, 360, "1080p")).toEqual({ width: 640, height: 360 });
+    expect(exportFps(29.97)).toBe(30);
+    expect(exportFps(null)).toBe(30);
+  });
+
+  it("puts clips on the frame grid, back to back, and drops ones under a frame", () => {
+    expect(
+      planExport(
+        [
+          { sourceId: "s1", in: 1.01, out: 2.49 },
+          { sourceId: "s2", in: 0.001, out: 0.01 },
+          { sourceId: "s1", in: 3.2, out: 4 },
+        ],
+        30,
+      ),
+    ).toEqual([
+      { sourceId: "s1", in: 1, out: 2.5, frames: 45, outputStart: 0 },
+      { sourceId: "s1", in: 3.2, out: 4, frames: 24, outputStart: 1.5 },
+    ]);
+  });
+
+  it("reads a turned phone frame upright", () => {
+    // A portrait video stored sideways needs a quarter turn clockwise: the
+    // display's top-left shows the stored frame's bottom-left.
+    expect(textureCoordinate(0, 0, 90, false)).toEqual([0, 1]);
+    expect(textureCoordinate(1, 0, 90, false)).toEqual([0, 0]);
+    expect(textureCoordinate(0, 0, 270, false)).toEqual([1, 0]);
+    expect(textureCoordinate(0, 0, 180, false)).toEqual([1, 1]);
+    expect(textureCoordinate(0.25, 0.5, 0, false)).toEqual([0.25, 0.5]);
+    expect(textureCoordinate(0.25, 0.5, 0, true)).toEqual([0.75, 0.5]);
+  });
+});

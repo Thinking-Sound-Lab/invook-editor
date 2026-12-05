@@ -30,6 +30,14 @@ describe("ffmpeg probe", () => {
       fps: 30,
     });
   });
+
+  it("reports a phone's portrait video upright, as ffmpeg decodes it", () => {
+    const iphone =
+      "Duration: 00:01:38.30, start: 0.000000\n  Stream #0:0[0x1](und): Video: hevc (Main), yuv420p(tv, bt709), 3840x2160, 22575 kb/s, 30 fps\n    Side data:\n      displaymatrix: rotation of -90.00 degrees\n  Stream #0:1: Audio: aac";
+    expect(parseProbe(iphone)).toMatchObject({ width: 2160, height: 3840 });
+    const upsideDown = iphone.replace("-90.00", "180.00");
+    expect(parseProbe(upsideDown)).toMatchObject({ width: 3840, height: 2160 });
+  });
 });
 
 async function colorClip(duration: number): Promise<Uint8Array> {

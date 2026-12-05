@@ -26,8 +26,10 @@ import {
 } from "@invook/editor";
 import type { Principal } from "@invook/ports";
 import {
+  createPartCache,
   createProcessFfmpegRunner,
   speechWavFile,
+  type PartCache,
   type FfmpegRunner,
   type MediaInfo,
 } from "@invook/renderer";
@@ -69,6 +71,8 @@ export class ProjectWorkspaces {
   private readonly analysis = createAnalysisCache();
   private readonly probes = new Map<string, MediaInfo>();
   private readonly copies = new Map<string, Promise<string>>();
+  /** Rendered parts per project, so a second export only renders what changed. */
+  private readonly partCaches = new Map<string, PartCache>();
 
   constructor(private readonly options: ProjectWorkspacesOptions) {
     this.runner = options.runner ?? createProcessFfmpegRunner();
@@ -97,6 +101,7 @@ export class ProjectWorkspaces {
     const workspace = new MediaWorkspace({
       runner: this.runner,
       workDir: join(this.workRoot, safeName(projectId), "renders"),
+      partCache: this.partCache(projectId),
       timeline: state.editing.timeline,
       analysisCache: this.analysis,
       noSourcesHint: `Ask the user to upload a video at ${this.options.uploadPage(projectId)} and say when it is done, then call list_sources again.`,
@@ -168,6 +173,15 @@ export class ProjectWorkspaces {
       ...(known ? { info: known } : {}),
     });
     this.probes.set(asset.id, added.info);
+  }
+
+  private partCache(projectId: string): PartCache {
+    let cache = this.partCaches.get(projectId);
+    if (!cache) {
+      cache = createPartCache(join(this.workRoot, safeName(projectId), "parts"));
+      this.partCaches.set(projectId, cache);
+    }
+    return cache;
   }
 
   /** The upload as a local file, copied from storage the first time it is needed. */

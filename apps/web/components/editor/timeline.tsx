@@ -718,7 +718,7 @@ function drawFilmstrip(
   context.globalAlpha = alpha;
   for (let x = left + skipped * thumb; x < Math.min(width, left + segment.width); x += thumb) {
     const time = segment.start + ((x + thumb / 2 - left) / segment.width) * length;
-    const index = Math.max(0, Math.min(strip.count - 1, Math.round(time / strip.every)));
+    const index = tileAt(strip.times, time);
     context.drawImage(
       strip.image,
       (index % strip.columns) * strip.tileWidth,
@@ -732,6 +732,21 @@ function drawFilmstrip(
     );
   }
   context.globalAlpha = 1;
+}
+
+/** The last tile at or before a source time. */
+function tileAt(times: readonly number[], time: number): number {
+  let low = 0;
+  let high = times.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if ((times[middle] ?? 0) <= time) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return Math.max(0, low);
 }
 
 function drawWave(

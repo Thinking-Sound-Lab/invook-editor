@@ -129,14 +129,9 @@ describe("the web editor's routes", () => {
     expect(values[90]!).toBe(0);
     const strip = (await (
       await app.request(`/v1/projects/${projectId}/sources/s2/filmstrip`, { headers: auth })
-    ).json()) as {
-      every: number;
-      count: number;
-      tileWidth: number;
-      tileHeight: number;
-      jpeg: string;
-    };
-    expect(strip).toMatchObject({ every: 0.5, count: 7, tileWidth: 170, tileHeight: 96 });
+    ).json()) as { times: number[]; tileWidth: number; tileHeight: number; jpeg: string };
+    expect(strip).toMatchObject({ tileWidth: 170, tileHeight: 96 });
+    expect(strip.times[0]).toBe(0);
     expect([...Buffer.from(strip.jpeg, "base64").subarray(0, 2)]).toEqual([0xff, 0xd8]);
     const unknown = await app.request(`/v1/projects/${projectId}/sources/s9/peaks`, {
       headers: auth,

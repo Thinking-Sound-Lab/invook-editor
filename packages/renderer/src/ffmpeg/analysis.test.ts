@@ -116,13 +116,12 @@ describe("analysis", () => {
       height: 240,
       tileHeight: 48,
     });
-    expect(strip).toMatchObject({
-      every: 0.5,
-      count: 12,
-      columns: 12,
-      tileWidth: 64,
-      tileHeight: 48,
-    });
+    expect(strip).toMatchObject({ columns: 13, tileWidth: 64, tileHeight: 48 });
+    // Keyframes only: the first frame, and the shot change at 3 s.
+    expect(strip.times[0]).toBe(0);
+    expect(strip.times.every((time, index) => index === 0 || time > strip.times[index - 1]!)).toBe(
+      true,
+    );
     expect([...strip.jpeg.slice(0, 2)]).toEqual([0xff, 0xd8]);
   });
 

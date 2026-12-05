@@ -76,6 +76,7 @@ import {
   type Cut,
   type Span,
 } from "@/lib/cut-model";
+import type { ExportSize } from "@/lib/export-plan";
 import { PreviewEngine } from "@/lib/preview-engine";
 import { useSession } from "@/lib/session";
 import { createTimeStore, type TimeStore } from "@/lib/time-store";
@@ -94,8 +95,11 @@ type Save = "saved" | "unsaved" | "saving" | "failed";
 
 type Exporting =
   | { readonly state: "idle" }
-  | { readonly state: "rendering" }
-  | { readonly state: "done"; readonly video: ExportedVideo }
+  /** Rendering on this device with the GPU; `progress` runs from 0 to 1. */
+  | { readonly state: "device"; readonly progress: number }
+  /** Rendering on the server, because this browser could not (`reason`). */
+  | { readonly state: "server"; readonly reason: string }
+  | { readonly state: "done"; readonly video: ExportedVideo; readonly local: boolean }
   | { readonly state: "failed"; readonly message: string };
 
 const EMPTY_CUT: Cut = { order: [], kept: {} };
@@ -128,6 +132,8 @@ export function EditorPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
+  const exportAbort = useRef<AbortController | null>(null);
   const clock = useMemo(() => createTimeStore(), []);
   const engine = useRef<PreviewEngine | null>(null);
   const videoA = useRef<HTMLVideoElement>(null);
@@ -461,19 +467,71 @@ export function EditorPage() {
 
   const changeZoom = useCallback((next: number) => setZoom(clampZoom(next)), []);
 
+  const leadSource = editor?.sources.find((source) => source.id === committed.order[0]);
+  const exportSize: ExportSize = chosenSize ?? defaultExportSize(leadSource);
+
+  /**
+   * Export on this device first: the browser's hardware decoder and encoder
+   * and a WebGL2 pass do the work. Anything this browser cannot do falls back
+   * to the server's render.
+   */
   const doExport = useCallback(async () => {
-    if (!token || !projectId) {
+    if (!token || !projectId || !editor) {
       return;
     }
     engine.current?.pause();
-    setExporting({ state: "rendering" });
+    const abort = new AbortController();
+    exportAbort.current = abort;
+    setExporting({ state: "device", progress: 0 });
     try {
       await flush();
-      setExporting({ state: "done", video: await exportCut(token, projectId) });
+      const clips = clipsFromCut(committedRef.current);
+      let reason = "";
+      try {
+        const { exportInBrowser } = await import("@/lib/browser-export");
+        const file = await exportInBrowser({
+          sources: editor.sources.map((source) => ({
+            id: source.id,
+            url: source.mediaUrl,
+            width: source.width,
+            height: source.height,
+            fps: source.fps,
+          })),
+          clips,
+          size: exportSize,
+          signal: abort.signal,
+          onProgress: (progress) => setExporting({ state: "device", progress }),
+        });
+        setExporting({
+          state: "done",
+          local: true,
+          video: {
+            url: URL.createObjectURL(file.blob),
+            filename: `${fileName(editor.name)}.mp4`,
+            durationSeconds: file.durationSeconds,
+            revision: 0,
+          },
+        });
+        return;
+      } catch (error) {
+        if (abort.signal.aborted) {
+          setExporting({ state: "idle" });
+          return;
+        }
+        reason = message(error);
+      }
+      setExporting({ state: "server", reason });
+      setExporting({
+        state: "done",
+        local: false,
+        video: await exportCut(token, projectId, exportSize),
+      });
     } catch (error) {
       setExporting({ state: "failed", message: message(error) });
+    } finally {
+      exportAbort.current = null;
     }
-  }, [token, projectId, flush]);
+  }, [token, projectId, editor, flush, exportSize]);
 
   const redoRoughCut = useCallback(() => {
     if (
@@ -623,15 +681,24 @@ export function EditorPage() {
               : " "}
           </p>
         </div>
-        {first?.width && first.height ? (
-          <span className="px-1 text-xs font-semibold tracking-wide">
-            {resolution(first.width, first.height)}
-          </span>
+        {leadSource?.width && leadSource.height ? (
+          <SizePicker
+            width={leadSource.width}
+            height={leadSource.height}
+            value={exportSize}
+            onChange={setChosenSize}
+          />
         ) : null}
         <Button
           size="sm"
           className="rounded-lg bg-white px-3 text-black hover:bg-white/90"
-          disabled={!editor || busy || exporting.state === "rendering" || finished <= 0}
+          disabled={
+            !editor ||
+            busy ||
+            exporting.state === "device" ||
+            exporting.state === "server" ||
+            finished <= 0
+          }
           onClick={() => void doExport()}
         >
           Export
@@ -871,7 +938,16 @@ export function EditorPage() {
       </footer>
 
       {exporting.state !== "idle" ? (
-        <ExportSheet exporting={exporting} onClose={() => setExporting({ state: "idle" })} />
+        <ExportSheet
+          exporting={exporting}
+          onCancel={() => exportAbort.current?.abort()}
+          onClose={() => {
+            if (exporting.state === "done" && exporting.local) {
+              URL.revokeObjectURL(exporting.video.url);
+            }
+            setExporting({ state: "idle" });
+          }}
+        />
       ) : null}
     </div>
   );
@@ -943,7 +1019,11 @@ function Tool(props: {
   );
 }
 
-function ExportSheet(props: { readonly exporting: Exporting; readonly onClose: () => void }) {
+function ExportSheet(props: {
+  readonly exporting: Exporting;
+  readonly onCancel: () => void;
+  readonly onClose: () => void;
+}) {
   const { exporting } = props;
   return (
     <div
@@ -953,11 +1033,35 @@ function ExportSheet(props: { readonly exporting: Exporting; readonly onClose: (
       className="fixed inset-0 z-40 grid place-items-center bg-black/70 p-4"
     >
       <div className="flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-border bg-card p-4">
-        {exporting.state === "rendering" ? (
-          <p className="flex items-center gap-2 py-6 text-sm">
-            <LoaderCircle className="size-4 animate-spin" />
-            Rendering your video…
-          </p>
+        {exporting.state === "device" ? (
+          <>
+            <p className="text-sm font-medium">Rendering on this device…</p>
+            <span className="h-1.5 overflow-hidden rounded-full bg-muted">
+              <span
+                className="block h-full bg-primary transition-[width]"
+                style={{ width: `${Math.round(exporting.progress * 100)}%` }}
+              />
+            </span>
+            <p className="flex justify-between text-xs text-muted-foreground">
+              <span>Hardware video and the GPU do the work.</span>
+              <span className="tabular-nums">{Math.round(exporting.progress * 100)}%</span>
+            </p>
+            <Button variant="outline" onClick={props.onCancel}>
+              Cancel
+            </Button>
+          </>
+        ) : exporting.state === "server" ? (
+          <>
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <LoaderCircle className="size-4 animate-spin" />
+              Rendering on the server…
+            </p>
+            {exporting.reason ? (
+              <p className="text-xs text-muted-foreground">
+                This browser could not render here: {exporting.reason}
+              </p>
+            ) : null}
+          </>
         ) : exporting.state === "failed" ? (
           <>
             <p className="text-sm text-destructive">The export failed: {exporting.message}</p>
@@ -982,12 +1086,19 @@ function ExportSheet(props: { readonly exporting: Exporting; readonly onClose: (
             </div>
             <div className="flex gap-2">
               <Button asChild className="flex-1">
-                <a
-                  href={`${exporting.video.url}${exporting.video.url.includes("?") ? "&" : "?"}download=1`}
-                >
-                  <Download data-icon="inline-start" />
-                  Download
-                </a>
+                {exporting.local ? (
+                  <a href={exporting.video.url} download={exporting.video.filename}>
+                    <Download data-icon="inline-start" />
+                    Download
+                  </a>
+                ) : (
+                  <a
+                    href={`${exporting.video.url}${exporting.video.url.includes("?") ? "&" : "?"}download=1`}
+                  >
+                    <Download data-icon="inline-start" />
+                    Download
+                  </a>
+                )}
               </Button>
               <Button variant="outline" onClick={props.onClose}>
                 Close
@@ -997,6 +1108,57 @@ function ExportSheet(props: { readonly exporting: Exporting; readonly onClose: (
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** The export size: 720p, 1080p, or the original, offered only when smaller than the original. */
+function SizePicker(props: {
+  readonly width: number;
+  readonly height: number;
+  readonly value: ExportSize;
+  readonly onChange: (size: ExportSize) => void;
+}) {
+  const short = Math.min(props.width, props.height);
+  return (
+    <select
+      aria-label="Export size"
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value as ExportSize)}
+      className="cursor-pointer rounded-md bg-transparent px-1 py-1 text-xs font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {short > 720 ? (
+        <option className="bg-card" value="720p">
+          720p
+        </option>
+      ) : null}
+      {short > 1080 ? (
+        <option className="bg-card" value="1080p">
+          1080p
+        </option>
+      ) : null}
+      <option className="bg-card" value="source">
+        {resolution(props.width, props.height)}
+      </option>
+    </select>
+  );
+}
+
+function defaultExportSize(
+  source: { readonly width: number | null; readonly height: number | null } | undefined,
+): ExportSize {
+  if (!source?.width || !source.height) {
+    return "1080p";
+  }
+  return Math.min(source.width, source.height) > 1080 ? "1080p" : "source";
+}
+
+/** A file name from the project name: letters, digits, spaces and dashes. */
+function fileName(name: string): string {
+  return (
+    name
+      .replace(/[^\p{L}\p{N} _-]+/gu, "")
+      .trim()
+      .slice(0, 80) || "video"
   );
 }
 

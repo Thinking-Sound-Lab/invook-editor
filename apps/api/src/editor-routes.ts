@@ -162,8 +162,7 @@ export function editorRoutes(
       const strip = await workspace.filmstrip(context.req.param("sourceId"));
       return context.json(
         {
-          every: strip.every,
-          count: strip.count,
+          times: strip.times,
           columns: strip.columns,
           tileWidth: strip.tileWidth,
           tileHeight: strip.tileHeight,

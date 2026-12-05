@@ -307,9 +307,8 @@ export async function fetchPeaks(
 }
 
 export type Filmstrip = {
-  /** Tile `n` shows the source at `n * every` seconds. */
-  readonly every: number;
-  readonly count: number;
+  /** The source time each tile shows, in tile order; a tile stands for its time until the next. */
+  readonly times: readonly number[];
   readonly columns: number;
   readonly tileWidth: number;
   readonly tileHeight: number;
@@ -331,8 +330,7 @@ export async function fetchFilmstrip(
   image.src = `data:image/jpeg;base64,${body.jpeg}`;
   await image.decode();
   return {
-    every: body.every,
-    count: body.count,
+    times: body.times,
     columns: body.columns,
     tileWidth: body.tileWidth,
     tileHeight: body.tileHeight,
@@ -387,9 +385,16 @@ export async function saveClips(
 
 export type ExportedVideo = NonNullable<ToolReply["render"]>;
 
-/** Render the cut to an mp4. The link plays it; add download=1 to save it. */
-export async function exportCut(token: string, projectId: string): Promise<ExportedVideo> {
-  const reply = await runTool(token, projectId, "render", {});
+/**
+ * Render the cut to an mp4 on the server. The link plays it; add download=1
+ * to save it. `size` caps the short side of the picture.
+ */
+export async function exportCut(
+  token: string,
+  projectId: string,
+  size: "720p" | "1080p" | "source",
+): Promise<ExportedVideo> {
+  const reply = await runTool(token, projectId, "render", { size });
   if (!reply.render) {
     throw new Error("The render did not return a video.");
   }

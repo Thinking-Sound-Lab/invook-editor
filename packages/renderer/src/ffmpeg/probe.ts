@@ -42,10 +42,19 @@ export function parseProbe(stderr: string): MediaInfo | null {
   const secs = Number(duration[3]);
   const size = /Video:.*?(\d{2,5})x(\d{2,5})/.exec(stderr);
   const fps = /(\d+(?:\.\d+)?) fps/.exec(stderr);
+  // Phones store portrait video as landscape pixels plus a rotation. ffmpeg
+  // turns the frames upright when it decodes, so report the upright size.
+  const rotation = /displaymatrix: rotation of (-?\d+(?:\.\d+)?) degrees|rotate\s*:\s*(-?\d+)/.exec(
+    stderr,
+  );
+  const quarterTurns = rotation ? Math.round(Number(rotation[1] ?? rotation[2]) / 90) : 0;
+  const sideways = Math.abs(quarterTurns) % 2 === 1;
+  const width = size ? Number(size[sideways ? 2 : 1]) : null;
+  const height = size ? Number(size[sideways ? 1 : 2]) : null;
   return {
     durationSeconds: hours * 3600 + minutes * 60 + secs,
-    width: size ? Number(size[1]) : null,
-    height: size ? Number(size[2]) : null,
+    width,
+    height,
     hasAudio: /Audio:/.test(stderr),
     fps: fps ? Number(fps[1]) : null,
   };

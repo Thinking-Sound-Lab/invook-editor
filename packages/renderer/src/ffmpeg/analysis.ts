@@ -194,9 +194,8 @@ export async function speechWavFile(runner: FfmpegRunner, path: string): Promise
 export type Filmstrip = {
   /** One JPEG of tiles, read left to right then down. */
   readonly jpeg: Uint8Array;
-  /** Tile `n` shows the source at `n * every` seconds. */
-  readonly every: number;
-  readonly count: number;
+  /** The source time each tile shows, in tile order; a tile stands for its time until the next. */
+  readonly times: readonly number[];
   readonly columns: number;
   readonly tileWidth: number;
   readonly tileHeight: number;
@@ -205,12 +204,12 @@ export type Filmstrip = {
 /** At most this many thumbnails in one filmstrip. */
 const MAX_FILMSTRIP_TILES = 600;
 const FILMSTRIP_COLUMNS = 20;
-/** Past this length only keyframes are decoded, which is far faster and close enough. */
-const FILMSTRIP_KEYFRAMES_AFTER_SECONDS = 180;
 
 /**
- * Small thumbnails along a video, for drawing it on a timeline: one every
- * `every` seconds (at least half a second apart), tiled into one JPEG.
+ * Small thumbnails along a video, for drawing it on a timeline, tiled into one
+ * JPEG. Only keyframes are decoded, which is far faster than every frame of a
+ * 4K phone video; of those, one at least every half second is kept, and each
+ * tile's own time is read back from ffmpeg.
  */
 export async function filmstrip(
   runner: FfmpegRunner,
@@ -223,9 +222,10 @@ export async function filmstrip(
   },
 ): Promise<Filmstrip> {
   const every = round3(Math.max(0.5, input.durationSeconds / MAX_FILMSTRIP_TILES));
-  const count = Math.max(1, Math.ceil(input.durationSeconds / every));
-  const columns = Math.min(count, FILMSTRIP_COLUMNS);
-  const rows = Math.ceil(count / columns);
+  // Room for every tile the spacing allows; the tile filter leaves the rest black.
+  const capacity = Math.max(1, Math.ceil(input.durationSeconds / every) + 1);
+  const columns = Math.min(capacity, FILMSTRIP_COLUMNS);
+  const rows = Math.ceil(capacity / columns);
   const tileHeight = input.tileHeight ?? 96;
   const aspect = input.width && input.height ? input.width / input.height : 16 / 9;
   const tileWidth = Math.max(2, Math.round((tileHeight * aspect) / 2) * 2);
@@ -235,16 +235,15 @@ export async function filmstrip(
     const result = await runner.exec([
       "-y",
       "-hide_banner",
-      "-loglevel",
-      "error",
-      ...(input.durationSeconds > FILMSTRIP_KEYFRAMES_AFTER_SECONDS
-        ? ["-skip_frame", "nokey"]
-        : []),
+      "-skip_frame",
+      "nokey",
       "-i",
       input.path,
       "-an",
       "-vf",
-      `fps=1/${every},scale=${tileWidth}:${tileHeight}:force_original_aspect_ratio=increase,crop=${tileWidth}:${tileHeight},tile=${columns}x${rows}`,
+      `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every})',showinfo,` +
+        `scale=${tileWidth}:${tileHeight}:force_original_aspect_ratio=increase,` +
+        `crop=${tileWidth}:${tileHeight},tile=${columns}x${rows}`,
       "-frames:v",
       "1",
       "-q:v",
@@ -254,10 +253,12 @@ export async function filmstrip(
     if (result.code !== 0) {
       throw new Error(result.stderr.trim().slice(-400) || "ffmpeg could not make the filmstrip.");
     }
+    const times = [...result.stderr.matchAll(/Parsed_showinfo.*?pts_time:\s*(-?[\d.]+)/g)]
+      .map((match) => round3(Math.max(0, Number(match[1]))))
+      .slice(0, capacity);
     return {
       jpeg: new Uint8Array(await readFile(output)),
-      every,
-      count,
+      times: times.length > 0 ? times : [0],
       columns,
       tileWidth,
       tileHeight,

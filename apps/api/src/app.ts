@@ -234,7 +234,9 @@ export function createApp(options: AppOptions = {}): Hono {
             ? requestOrigin
             : null,
       allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-      allowHeaders: ["Authorization", "Content-Type"],
+      allowHeaders: ["Authorization", "Content-Type", "Range"],
+      // The editor exports in the browser and reads uploads by byte range.
+      exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"],
       maxAge: 600,
     }),
   );

@@ -1,0 +1,496 @@
+// SPDX-FileCopyrightText: 2026 Invook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+  ALL_FORMATS,
+  AudioSample,
+  AudioSampleSink,
+  AudioSampleSource,
+  BufferTarget,
+  Input,
+  Mp4OutputFormat,
+  Output,
+  QUALITY_HIGH,
+  UrlSource,
+  VideoSample,
+  VideoSampleSink,
+  VideoSampleSource,
+  canEncodeAudio,
+  canEncodeVideo,
+  type AudioCodec,
+} from "mediabunny";
+import {
+  exportDimensions,
+  exportFps,
+  planExport,
+  textureCoordinate,
+  type ExportClip,
+  type ExportPiece,
+  type ExportSize,
+} from "./export-plan";
+
+/**
+ * Export the cut on this device. The browser's video decoder and encoder
+ * (WebCodecs) use the hardware where there is some, and WebGL2 turns, scales
+ * and letterboxes each frame on the GPU. The finished mp4 stays in memory for
+ * the person to download; nothing is uploaded.
+ */
+
+export type ExportSource = {
+  readonly id: string;
+  /** A link that supports byte ranges, so only the parts the cut uses are read. */
+  readonly url: string;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly fps: number | null;
+};
+
+export type ExportedFile = {
+  readonly blob: Blob;
+  readonly durationSeconds: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+/** This browser cannot export here; the server should render instead. */
+export class BrowserExportUnavailable extends Error {
+  override readonly name = "BrowserExportUnavailable";
+}
+
+/** A fade this long at each end of a clip removes the click where two clips join (as on the server). */
+const JOIN_FADE_SECONDS = 0.012;
+const CHANNELS = 2;
+
+type OpenSource = {
+  readonly input: Input;
+  /** The upright picture size, after the file's rotation: 2160x3840 for a phone's portrait 4K. */
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly video: VideoSampleSink;
+  readonly audio: AudioSampleSink | null;
+  /** The file's first timestamp: source time 0 in the editor. */
+  readonly offset: number;
+};
+
+export async function exportInBrowser(options: {
+  readonly sources: readonly ExportSource[];
+  readonly clips: readonly ExportClip[];
+  readonly size: ExportSize;
+  readonly onProgress: (fraction: number) => void;
+  readonly signal?: AbortSignal;
+}): Promise<ExportedFile> {
+  if (typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
+    throw new BrowserExportUnavailable("This browser has no video encoder.");
+  }
+  const lead = options.sources.find((source) => source.id === options.clips[0]?.sourceId);
+  if (!lead) {
+    throw new Error("There is nothing on the timeline to export.");
+  }
+  const fps = exportFps(lead.fps);
+  const pieces = planExport(options.clips, fps);
+  const totalFrames = pieces.reduce((total, piece) => total + piece.frames, 0);
+  if (totalFrames === 0) {
+    throw new Error("Every piece is shorter than one frame, so there is nothing to export.");
+  }
+
+  const opened = new Map<string, OpenSource>();
+  let output: Output | null = null;
+  let compositor: Compositor | null = null;
+  try {
+    for (const id of new Set(pieces.map((piece) => piece.sourceId))) {
+      const source = options.sources.find((item) => item.id === id);
+      if (!source) {
+        throw new Error(`There is no source video called ${id}.`);
+      }
+      opened.set(id, await openSource(source));
+    }
+    // The shape comes from the first clip's file as this browser reads it, rotation
+    // included, so a phone's portrait take exports as portrait (9:16).
+    const leadFile = opened.get(pieces[0]!.sourceId)!;
+    const { width, height } = exportDimensions(
+      leadFile.displayWidth || lead.width || 1280,
+      leadFile.displayHeight || lead.height || 720,
+      options.size,
+    );
+    const sampleRate = (await firstSampleRate(opened)) ?? 48_000;
+    const videoSettings = {
+      width,
+      height,
+      frameRate: fps,
+      quality: QUALITY_HIGH,
+    };
+    if (!(await canEncodeVideo("avc", videoSettings))) {
+      throw new BrowserExportUnavailable(`This browser cannot encode ${width}x${height} H.264.`);
+    }
+    const audioCodec = await encodableAudio(sampleRate);
+
+    const target = new BufferTarget();
+    output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
+    const videoOut = new VideoSampleSource({
+      codec: "avc",
+      quality: QUALITY_HIGH,
+      keyFrameInterval: 2,
+      // No preference: the browser takes the hardware encoder where there is one
+      // (VideoToolbox on a Mac) and software elsewhere. Demanding hardware fails
+      // outright on machines without it.
+    });
+    const audioOut = new AudioSampleSource({ codec: audioCodec, quality: QUALITY_HIGH });
+    output.addVideoTrack(videoOut, { frameRate: fps });
+    output.addAudioTrack(audioOut);
+    await output.start();
+    compositor = createCompositor(width, height);
+
+    let done = 0;
+    for (const piece of pieces) {
+      options.signal?.throwIfAborted();
+      const source = opened.get(piece.sourceId)!;
+      // The piece's sound goes in first, so the file writer never waits on it.
+      const sound = await pieceSound(source, piece, fps, sampleRate);
+      const soundSample = new AudioSample({
+        data: sound,
+        format: "f32-planar",
+        numberOfChannels: CHANNELS,
+        sampleRate,
+        timestamp: piece.outputStart,
+      });
+      try {
+        await audioOut.add(soundSample);
+      } finally {
+        soundSample.close();
+      }
+      // One source frame per output frame: the one on screen at the middle of it.
+      const times = Array.from(
+        { length: piece.frames },
+        (_, index) => source.offset + piece.in + (index + 0.5) / fps,
+      );
+      let index = 0;
+      for await (const sample of source.video.samplesAtTimestamps(times)) {
+        if (sample) {
+          compositor.draw(sample);
+          sample.close();
+        }
+        await addFrame(videoOut, compositor, piece.outputStart + index / fps, fps);
+        index += 1;
+        done += 1;
+        if (done % 6 === 0) {
+          options.onProgress(done / totalFrames);
+          options.signal?.throwIfAborted();
+        }
+      }
+      // A source that ends early holds its last frame, as the server does.
+      for (; index < piece.frames; index += 1) {
+        await addFrame(videoOut, compositor, piece.outputStart + index / fps, fps);
+        done += 1;
+      }
+    }
+    videoOut.close();
+    audioOut.close();
+    await output.finalize();
+    options.onProgress(1);
+    const buffer = target.buffer;
+    if (!buffer) {
+      throw new Error("The export finished without a file.");
+    }
+    return {
+      blob: new Blob([buffer], { type: "video/mp4" }),
+      durationSeconds: totalFrames / fps,
+      width,
+      height,
+    };
+  } catch (error) {
+    await output?.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    compositor?.dispose();
+    for (const source of opened.values()) {
+      source.input.dispose();
+    }
+  }
+}
+
+async function openSource(source: ExportSource): Promise<OpenSource> {
+  const input = new Input({ formats: ALL_FORMATS, source: new UrlSource(source.url) });
+  const video = await input.getPrimaryVideoTrack();
+  if (!video || !(await video.canDecode())) {
+    input.dispose();
+    throw new BrowserExportUnavailable(`This browser cannot decode ${source.id}.`);
+  }
+  const audio = await input.getPrimaryAudioTrack();
+  const audioReadable = audio ? await audio.canDecode() : false;
+  return {
+    input,
+    displayWidth: await video.getDisplayWidth(),
+    displayHeight: await video.getDisplayHeight(),
+    video: new VideoSampleSink(video),
+    audio: audio && audioReadable ? new AudioSampleSink(audio) : null,
+    offset: await input.getFirstTimestamp(),
+  };
+}
+
+async function firstSampleRate(opened: ReadonlyMap<string, OpenSource>): Promise<number | null> {
+  for (const source of opened.values()) {
+    const track = await source.input.getPrimaryAudioTrack();
+    if (source.audio && track) {
+      return track.sampleRate;
+    }
+  }
+  return null;
+}
+
+/** AAC when this browser can encode it, else Opus. */
+async function encodableAudio(sampleRate: number): Promise<AudioCodec> {
+  for (const codec of ["aac", "opus"] as const) {
+    if (
+      await canEncodeAudio(codec, { numberOfChannels: CHANNELS, sampleRate, quality: QUALITY_HIGH })
+    ) {
+      return codec;
+    }
+  }
+  throw new BrowserExportUnavailable("This browser cannot encode AAC or Opus sound.");
+}
+
+async function addFrame(
+  videoOut: VideoSampleSource,
+  compositor: Compositor,
+  timestamp: number,
+  fps: number,
+): Promise<void> {
+  const frame = new VideoSample(compositor.canvas, { timestamp, duration: 1 / fps });
+  try {
+    await videoOut.add(frame);
+  } finally {
+    frame.close();
+  }
+}
+
+/**
+ * The piece's sound as planar stereo at the export's sample rate, exactly as
+ * long as its frames, with a short fade at each end. Silence where the source
+ * has no sound.
+ */
+async function pieceSound(
+  source: OpenSource,
+  piece: ExportPiece,
+  fps: number,
+  sampleRate: number,
+): Promise<Float32Array> {
+  const frames = Math.round((piece.frames * sampleRate) / fps);
+  const out = new Float32Array(frames * CHANNELS);
+  if (!source.audio) {
+    return out;
+  }
+  const start = source.offset + piece.in;
+  const end = start + frames / sampleRate;
+  // Gather the decoded sound around the piece, then read it at the export's rate.
+  const chunks: { timestamp: number; rate: number; channels: Float32Array[] }[] = [];
+  for await (const sample of source.audio.samples(start, end + 0.05)) {
+    const length = sample.numberOfFrames;
+    const channels: Float32Array[] = [];
+    for (let channel = 0; channel < Math.min(CHANNELS, sample.numberOfChannels); channel += 1) {
+      const data = new Float32Array(length);
+      sample.copyTo(data, { planeIndex: channel, format: "f32-planar" });
+      channels.push(data);
+    }
+    if (channels.length === 1) {
+      channels.push(channels[0]!);
+    }
+    chunks.push({ timestamp: sample.timestamp, rate: sample.sampleRate, channels });
+    sample.close();
+  }
+  const first = chunks[0];
+  if (!first) {
+    return out;
+  }
+  const rate = first.rate;
+  const total = chunks.reduce((sum, chunk) => sum + (chunk.channels[0]?.length ?? 0), 0);
+  for (let channel = 0; channel < CHANNELS; channel += 1) {
+    const joined = new Float32Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      const data = chunk.channels[channel]!;
+      joined.set(data, offset);
+      offset += data.length;
+    }
+    const plane = out.subarray(channel * frames, (channel + 1) * frames);
+    for (let index = 0; index < frames; index += 1) {
+      const position = (start + index / sampleRate - first.timestamp) * rate;
+      const below = Math.floor(position);
+      if (below < 0 || below >= total) {
+        continue;
+      }
+      const above = Math.min(total - 1, below + 1);
+      const mix = position - below;
+      plane[index] = joined[below]! * (1 - mix) + joined[above]! * mix;
+    }
+    const fade = Math.min(Math.round(JOIN_FADE_SECONDS * sampleRate), Math.floor(frames / 4));
+    for (let index = 0; index < fade; index += 1) {
+      const gain = index / fade;
+      plane[index]! *= gain;
+      plane[frames - 1 - index]! *= gain;
+    }
+  }
+  return out;
+}
+
+type Compositor = {
+  readonly canvas: OffscreenCanvas | HTMLCanvasElement;
+  draw(sample: VideoSample): void;
+  dispose(): void;
+};
+
+/** Draws frames upright and contained in the export's picture, black around them. WebGL2, or a 2D canvas without it. */
+function createCompositor(width: number, height: number): Compositor {
+  return createGlCompositor(width, height) ?? create2dCompositor(width, height);
+}
+
+function makeCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+  if (typeof OffscreenCanvas !== "undefined") {
+    return new OffscreenCanvas(width, height);
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+/** The picture a frame fills, contained in the export: half-sizes in clip space. */
+function containedHalfSize(
+  sample: VideoSample,
+  width: number,
+  height: number,
+): readonly [number, number] {
+  const sideways = sample.rotation === 90 || sample.rotation === 270;
+  const shownWidth = sideways ? sample.squarePixelHeight : sample.squarePixelWidth;
+  const shownHeight = sideways ? sample.squarePixelWidth : sample.squarePixelHeight;
+  const scale = Math.min(width / shownWidth, height / shownHeight);
+  return [(shownWidth * scale) / width, (shownHeight * scale) / height];
+}
+
+const VERTEX_SHADER = `#version 300 es
+in vec2 position;
+in vec2 coordinate;
+out vec2 texel;
+void main() {
+  texel = coordinate;
+  gl_Position = vec4(position, 0.0, 1.0);
+}`;
+
+const FRAGMENT_SHADER = `#version 300 es
+precision mediump float;
+uniform sampler2D frame;
+in vec2 texel;
+out vec4 color;
+void main() {
+  color = vec4(texture(frame, texel).rgb, 1.0);
+}`;
+
+function createGlCompositor(width: number, height: number): Compositor | null {
+  const canvas = makeCanvas(width, height);
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: true,
+  }) as WebGL2RenderingContext | null;
+  if (!gl) {
+    return null;
+  }
+  const program = gl.createProgram();
+  for (const [kind, text] of [
+    [gl.VERTEX_SHADER, VERTEX_SHADER],
+    [gl.FRAGMENT_SHADER, FRAGMENT_SHADER],
+  ] as const) {
+    const shader = gl.createShader(kind)!;
+    gl.shaderSource(shader, text);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      return null;
+    }
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    return null;
+  }
+  gl.useProgram(program);
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  const position = gl.getAttribLocation(program, "position");
+  const coordinate = gl.getAttribLocation(program, "coordinate");
+  gl.enableVertexAttribArray(position);
+  gl.enableVertexAttribArray(coordinate);
+  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 16, 0);
+  gl.vertexAttribPointer(coordinate, 2, gl.FLOAT, false, 16, 8);
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  // Mipmaps give a clean downscale (4K to 1080p) instead of skipping pixels.
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.viewport(0, 0, width, height);
+  gl.clearColor(0, 0, 0, 1);
+  const vertices = new Float32Array(16);
+  return {
+    canvas,
+    draw(sample) {
+      const frame = sample.toVideoFrame();
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      } finally {
+        frame.close();
+      }
+      gl.generateMipmap(gl.TEXTURE_2D);
+      const [halfWidth, halfHeight] = containedHalfSize(sample, width, height);
+      // Corners as a triangle strip: top-left, bottom-left, top-right, bottom-right.
+      const corners: readonly (readonly [number, number])[] = [
+        [0, 0],
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ];
+      corners.forEach(([u, v], index) => {
+        const [s, t] = textureCoordinate(u, v, sample.rotation, sample.flip);
+        vertices.set([(u * 2 - 1) * halfWidth, (1 - v * 2) * halfHeight, s, t], index * 4);
+      });
+      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+    dispose() {
+      gl.deleteTexture(texture);
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    },
+  };
+}
+
+function create2dCompositor(width: number, height: number): Compositor {
+  const canvas = makeCanvas(width, height);
+  const context = canvas.getContext("2d") as
+    CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!context) {
+    throw new BrowserExportUnavailable("This browser cannot draw frames.");
+  }
+  return {
+    canvas,
+    draw(sample) {
+      const [halfWidth, halfHeight] = containedHalfSize(sample, width, height);
+      const drawWidth = halfWidth * width;
+      const drawHeight = halfHeight * height;
+      context.fillStyle = "#000";
+      context.fillRect(0, 0, width, height);
+      sample.draw(
+        context,
+        (width - drawWidth) / 2,
+        (height - drawHeight) / 2,
+        drawWidth,
+        drawHeight,
+      );
+    },
+    dispose() {},
+  };
+}

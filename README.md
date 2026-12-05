@@ -12,7 +12,7 @@ Invook is an open-source editor for talking-head and UGC video. Upload one take 
 - pauses longer than 0.4 s;
 - retakes: when a line is said more than once, a language model keeps the last clean take and drops the earlier attempts, false starts and stumbles.
 
-The editor then shows the cut on a timeline with thumbnails and the waveform, laid out like a phone video editor. Drag a piece's handle to trim it to the frame, put back any part that was cut, reorder the takes, and play the result in the browser without waiting for a render. Export renders the mp4 once. A file over 1 GB or longer than 15 minutes is refused.
+The editor then shows the cut on a timeline with thumbnails and the waveform, laid out like a phone video editor. Drag a piece's handle to trim it to the frame, put back any part that was cut, reorder the takes, and play the result in the browser without waiting for a render. Export renders the mp4 on your own device, with the browser's hardware video encoder and a WebGL2 pass on the GPU, at 1080p unless you pick 720p or the original size. Browsers that cannot do that fall back to the server. A file over 1 GB or longer than 15 minutes is refused.
 
 The same editing tools reach AI agents. Claude, ChatGPT, Cursor or any MCP client can edit a project through the API's `/mcp`, or files on the user's own computer through `invook mcp --local`. Connect makes an API key and shows each client's setup.
 

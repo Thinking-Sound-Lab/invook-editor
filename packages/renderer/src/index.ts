@@ -7,7 +7,15 @@ export { createProcessFfmpegRunner } from "./ffmpeg/runner.js";
 export type { FfmpegRunner } from "./ffmpeg/runner.js";
 export { parseProbe, readMediaInfo } from "./ffmpeg/probe.js";
 export type { MediaInfo } from "./ffmpeg/probe.js";
-export { extractFrame, probeMediaFile, renderClips, renderPlan } from "./ffmpeg/timeline.js";
+export {
+  createPartCache,
+  extractFrame,
+  outputSize,
+  partArgs,
+  planRender,
+  probeMediaFile,
+  renderClips,
+} from "./ffmpeg/timeline.js";
 export {
   audioPeaks,
   contactSheet,
@@ -20,4 +28,11 @@ export {
   speechWavFile,
 } from "./ffmpeg/analysis.js";
 export type { Filmstrip, Span } from "./ffmpeg/analysis.js";
-export type { RenderClip, RenderQuality, RenderSource } from "./ffmpeg/timeline.js";
+export type {
+  PartCache,
+  PlannedPart,
+  RenderClip,
+  RenderPlan,
+  RenderSize,
+  RenderSource,
+} from "./ffmpeg/timeline.js";

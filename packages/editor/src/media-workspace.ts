@@ -16,7 +16,8 @@ import {
   type FfmpegRunner,
   type Filmstrip,
   type MediaInfo,
-  type RenderQuality,
+  type PartCache,
+  type RenderSize,
 } from "@invook/renderer";
 import { TimelineEditError, appendSource, videoClips, type Timeline } from "@invook/schema";
 import type { EditorWorkspace, QuietSpan, RenderedCut, SourceVideo } from "./workspace.js";
@@ -62,7 +63,8 @@ export type MediaWorkspaceOptions = {
     readonly revision: number;
     readonly sources: readonly MediaSource[];
   }) => Promise<RenderedCut>;
-  readonly quality?: RenderQuality;
+  /** Rendered parts to reuse between renders; a render starts from nothing without it. */
+  readonly partCache?: PartCache;
   /** Called after every timeline change, to persist it. */
   readonly onTimeline?: (timeline: Timeline) => Promise<void>;
   readonly timeline?: Timeline | null;
@@ -84,6 +86,7 @@ export class MediaWorkspace implements EditorWorkspace {
   private readonly analysis: AnalysisCache;
   private renders = 0;
   private lastRender: RenderedCut | null = null;
+  private lastRenderSize: RenderSize = "1080p";
 
   constructor(private readonly options: MediaWorkspaceOptions) {
     this.current = options.timeline ?? null;
@@ -250,15 +253,18 @@ export class MediaWorkspace implements EditorWorkspace {
     await this.options.onTimeline?.(next);
   }
 
-  /** The last render, if the timeline has not changed since. */
-  upToDateRender(): RenderedCut | null {
-    return this.lastRender && this.lastRender.revision === this.current?.revision
+  /** The last render, if the timeline and the size asked for have not changed since. */
+  upToDateRender(size: RenderSize = "1080p"): RenderedCut | null {
+    return this.lastRender &&
+      this.lastRender.revision === this.current?.revision &&
+      this.lastRenderSize === size
       ? this.lastRender
       : null;
   }
 
-  async render(): Promise<RenderedCut> {
-    const fresh = this.upToDateRender();
+  async render(options: { readonly size?: RenderSize } = {}): Promise<RenderedCut> {
+    const size = options.size ?? "1080p";
+    const fresh = this.upToDateRender(size);
     if (fresh) {
       return fresh;
     }
@@ -270,8 +276,10 @@ export class MediaWorkspace implements EditorWorkspace {
       sources: this.items,
       clips: videoClips(timeline),
       outputPath: path,
-      quality: this.options.quality ?? "final",
+      size,
+      ...(this.options.partCache ? { cache: this.options.partCache } : {}),
     });
+    this.lastRenderSize = size;
     this.lastRender = await this.options.publish({
       path,
       info,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RetakeCut, Transcript } from "@invook/core";
+import type { RenderSize } from "@invook/renderer";
 import type { Timeline } from "@invook/schema";
 
 export type SourceVideo = {
@@ -61,6 +62,6 @@ export interface EditorWorkspace {
   ): Promise<{ readonly jpeg: Uint8Array; readonly times: readonly number[] }>;
   timeline(): Timeline;
   saveTimeline(next: Timeline): Promise<void>;
-  /** Render the current timeline for the user to watch. */
-  render(): Promise<RenderedCut>;
+  /** Render the current timeline for the user to watch, 1080p unless asked otherwise. */
+  render(options?: { readonly size?: RenderSize }): Promise<RenderedCut>;
 }

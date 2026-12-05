@@ -515,11 +515,14 @@ export const editingTools: readonly EditingTool[] = [
     name: "render",
     title: "Render the cut",
     description:
-      "Render the current cut to an mp4 and return where the user can watch and download it. Call it once, after the edits for this request are done.",
-    input: z.object({}),
+      "Render the current cut to an mp4 and return where the user can watch and download it. Call it once, after the edits for this request are done. " +
+      "size caps the short side of the picture: 1080p (the default, fast), 720p, or source to keep the original size, which is much slower for 4K phone video.",
+    input: z.object({
+      size: z.enum(["720p", "1080p", "source"]).default("1080p"),
+    }),
     readOnly: false,
-    run: async (workspace) => {
-      const cut = await workspace.render();
+    run: async (workspace, input) => {
+      const cut = await workspace.render({ size: input.size });
       return {
         text: `Rendered revision ${cut.revision}: ${clock(cut.durationSeconds)} long, ${cut.filename}. Watch and download it here: ${cut.url}`,
         render: cut,

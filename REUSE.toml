@@ -48,6 +48,7 @@ path = [
   ".changeset/mcp-sign-in.md",
   ".changeset/talking-head-editor.md",
   ".changeset/retakes.md",
+  ".changeset/export-on-the-device.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"
