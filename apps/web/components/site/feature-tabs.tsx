@@ -76,7 +76,7 @@ export function FeatureTabs() {
   const feature = FEATURES[active]!;
   return (
     <div
-      className="grid gap-10 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:gap-16"
+      className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:gap-16"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -157,7 +157,7 @@ export function FeatureTabs() {
         <GlowPanel
           key={feature.title}
           glow={feature.glow}
-          className="grid min-h-[340px] place-items-center px-5 py-10 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-500 sm:aspect-[4/3] sm:min-h-0 sm:p-10"
+          className="grid min-h-[340px] grid-cols-1 place-items-center px-5 py-10 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-500 sm:aspect-[4/3] sm:min-h-0 sm:p-10"
         >
           <feature.media />
         </GlowPanel>
