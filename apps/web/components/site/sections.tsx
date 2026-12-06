@@ -8,16 +8,15 @@ import {
   Cpu,
   FileVideo,
   KeyRound,
-  MessageSquare,
   Plus,
   Scale,
   Server,
   ShieldCheck,
   Sparkles,
-  SquareTerminal,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@invook/ui/lib/utils";
+import { ClaudeMark, CursorMark, OpenAIMark } from "@/components/site/brand-marks";
 import {
   DarkWindow,
   GlowPanel,
@@ -357,11 +356,11 @@ function ExportWindow() {
 function AgentStrip() {
   return (
     <div className="flex flex-col gap-5 rounded-lg bg-[#171717] p-5 text-white ring-1 ring-white/10 sm:flex-row sm:items-center sm:gap-6 sm:p-4 sm:pl-5">
-      <span aria-hidden className="flex shrink-0 -space-x-2.5">
+      <span aria-hidden className="flex shrink-0 -space-x-1.5">
         {[
-          { icon: Sparkles, tone: "bg-[#f06ad8] text-white" },
-          { icon: MessageSquare, tone: "bg-white text-[#171717]" },
-          { icon: SquareTerminal, tone: "bg-[#2a2a2e] text-white ring-1 ring-white/15" },
+          { icon: ClaudeMark, tone: "bg-[#d97757] text-white" },
+          { icon: OpenAIMark, tone: "bg-white text-black" },
+          { icon: CursorMark, tone: "bg-black text-white ring-1 ring-white/15" },
         ].map((item, index) => (
           <span
             key={index}
@@ -369,10 +368,12 @@ function AgentStrip() {
               "grid size-10 place-items-center rounded-[10px] shadow-[0_4px_12px_rgb(0_0_0/0.35)]",
               item.tone,
               index === 0 && "-rotate-6",
+              // The rotated tiles would paint over the middle one; keep it on top of the fan.
+              index === 1 && "relative z-10",
               index === 2 && "rotate-6",
             )}
           >
-            <item.icon className="size-[18px]" />
+            <item.icon className="size-5" />
           </span>
         ))}
       </span>
