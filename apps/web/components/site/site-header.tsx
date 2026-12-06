@@ -5,7 +5,7 @@
 
 import { ArrowRight, ChevronRight, Menu, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { SiteLogo } from "@/components/site/site-art";
 import { SiteButton } from "@/components/site/site-button";
 import { SECTIONS, START_HREF } from "@/components/site/site-links";
@@ -17,6 +17,8 @@ import { useSession } from "@/lib/session";
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const header = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const hydrated = useHydrated();
   const session = useSession();
   const signedIn = hydrated && session !== null;
@@ -28,17 +30,78 @@ export function SiteHeader() {
     return () => window.removeEventListener("scroll", update);
   }, []);
 
+  // While the menu covers the page, keep the page still and out of reach of
+  // the keyboard and screen readers, and put the menu away if the window grows
+  // wide enough for the sections bar.
   useEffect(() => {
     if (!open) {
       return;
     }
-    const close = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
+    const root = document.documentElement;
+    const { overflow, scrollbarGutter } = root.style;
+    // Keep the scrollbar's room so the page does not shift sideways under the lock.
+    root.style.scrollbarGutter = "stable";
+    root.style.overflow = "hidden";
+    const self = header.current;
+    const page = [...(self?.parentElement?.children ?? [])].filter(
+      (element): element is HTMLElement =>
+        element instanceof HTMLElement && element !== self && !element.inert,
+    );
+    for (const element of page) {
+      element.inert = true;
+    }
+    const closeAndRefocus = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    // 64rem is Tailwind's lg, where the menu hides, whatever the browser's font size.
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const onWide = () => {
+      if (!wide.matches) {
+        return;
+      }
+      // The menu and its button hide at this width. The browser may already
+      // have dropped focus from them to the body, so check for that too.
+      const active = document.activeElement;
+      const focusLost =
+        !active ||
+        active === document.body ||
+        active === menuButton.current ||
+        document.getElementById("site-menu")?.contains(active);
+      setOpen(false);
+      if (focusLost) {
+        // The bar's own section links take over from the menu.
+        self?.querySelector<HTMLElement>('nav[aria-label="Sections"] a')?.focus();
+      }
+    };
+    window.addEventListener("keydown", closeAndRefocus);
+    wide.addEventListener("change", onWide);
+    return () => {
+      root.style.overflow = overflow;
+      root.style.scrollbarGutter = scrollbarGutter;
+      for (const element of page) {
+        element.inert = false;
+      }
+      window.removeEventListener("keydown", closeAndRefocus);
+      wide.removeEventListener("change", onWide);
+    };
   }, [open]);
 
+  // Any link in the header, in the bar or the menu, leaves the menu closed.
+  const onClick = (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as Element).closest("a")) {
+      setOpen(false);
+    }
+  };
+
   return (
-    <header className="sticky top-0 z-50 border-b border-site-line-weak bg-site-canvas/85 backdrop-blur-md">
+    <header
+      ref={header}
+      onClick={onClick}
+      className="sticky top-0 z-50 border-b border-site-line-weak bg-site-canvas/85 backdrop-blur-md"
+    >
       <div className="site-container flex h-16 items-center gap-8">
         <Link
           href="/"
@@ -80,6 +143,7 @@ export function SiteHeader() {
             </>
           )}
           <button
+            ref={menuButton}
             type="button"
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
@@ -91,17 +155,26 @@ export function SiteHeader() {
           </button>
         </div>
       </div>
+      {/* The menu hangs below the bar and covers the page instead of pushing it down. */}
+      <div
+        aria-hidden
+        hidden={!open}
+        onClick={() => {
+          setOpen(false);
+          menuButton.current?.focus();
+        }}
+        className="absolute inset-x-0 top-full h-lvh bg-black/40 motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in-0 lg:hidden"
+      />
       <div
         id="site-menu"
         hidden={!open}
-        className="border-t border-site-line-weak bg-site-canvas lg:hidden"
+        className="absolute inset-x-0 top-full max-h-[calc(100svh_-_4rem_-_env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-y border-site-line-weak bg-site-canvas shadow-[0_24px_48px_-12px_rgb(0_0_0/0.35)] motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 lg:hidden"
       >
         <nav aria-label="Sections" className="site-container flex flex-col py-3">
           {SECTIONS.map((section) => (
             <a
               key={section.href}
               href={section.href}
-              onClick={() => setOpen(false)}
               className="border-b border-site-line-weak py-3.5 font-title text-xl tracking-[-0.01em] text-site-strong last:border-b-0"
             >
               {section.label}

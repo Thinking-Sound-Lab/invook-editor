@@ -8,16 +8,15 @@ import {
   Cpu,
   FileVideo,
   KeyRound,
-  MessageSquare,
   Plus,
   Scale,
   Server,
   ShieldCheck,
   Sparkles,
-  SquareTerminal,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@invook/ui/lib/utils";
+import { ClaudeMark, CursorMark, OpenAIMark } from "@/components/site/brand-marks";
 import {
   DarkWindow,
   GlowPanel,
@@ -72,58 +71,91 @@ type Kind = {
   readonly style: "bold" | "lower" | "plain";
 };
 
-const KINDS_TOP: readonly Kind[] = [
-  {
-    label: "YouTube explainer",
-    aspect: 16 / 9,
-    look: 1,
-    caption: "here's what nobody tells you",
-    style: "plain",
-  },
-  {
-    label: "UGC ad",
-    aspect: 9 / 16,
-    look: 2,
-    caption: (
-      <>
-        I tried it for <span className="text-[#ffe066]">30 days</span>
-      </>
-    ),
-    style: "bold",
-  },
-  {
-    label: "Course lesson",
-    aspect: 4 / 3,
-    look: 3,
-    caption: "Lesson 3 · Light your face, not the room",
-    style: "lower",
-  },
-  { label: "Founder update", aspect: 9 / 16, look: 4, caption: "we shipped it 🎉", style: "bold" },
+const YOUTUBE: Kind = {
+  label: "YouTube explainer",
+  aspect: 16 / 9,
+  look: 1,
+  caption: "here's what nobody tells you",
+  style: "plain",
+};
+const UGC: Kind = {
+  label: "UGC ad",
+  aspect: 9 / 16,
+  look: 2,
+  caption: (
+    <>
+      I tried it for <span className="text-[#ffe066]">30 days</span>
+    </>
+  ),
+  style: "bold",
+};
+const LESSON: Kind = {
+  label: "Course lesson",
+  aspect: 4 / 3,
+  look: 3,
+  caption: "Lesson 3 · Light your face, not the room",
+  style: "lower",
+};
+const FOUNDER: Kind = {
+  label: "Founder update",
+  aspect: 9 / 16,
+  look: 4,
+  caption: "we shipped it 🎉",
+  style: "bold",
+};
+const PODCAST: Kind = {
+  label: "Podcast clip",
+  aspect: 1,
+  look: 5,
+  caption: "the best advice I ever got",
+  style: "bold",
+};
+const REVIEW: Kind = {
+  label: "Product review",
+  aspect: 16 / 9,
+  look: 0,
+  caption: "Honest review, one month in",
+  style: "lower",
+};
+const SALES: Kind = {
+  label: "Sales video",
+  aspect: 9 / 16,
+  look: 3,
+  caption: "quick one for you",
+  style: "bold",
+};
+const VLOG: Kind = {
+  label: "Vlog",
+  aspect: 4 / 5,
+  look: 2,
+  caption: "day 12 of building in public",
+  style: "plain",
+};
+
+/** From 768 px: two rows of four, each row as tall as the breakpoint sets. */
+const ROWS_WIDE: readonly (readonly Kind[])[] = [
+  [YOUTUBE, UGC, LESSON, FOUNDER],
+  [PODCAST, REVIEW, SALES, VLOG],
 ];
 
-const KINDS_BOTTOM: readonly Kind[] = [
-  {
-    label: "Podcast clip",
-    aspect: 1,
-    look: 5,
-    caption: "the best advice I ever got",
-    style: "bold",
-  },
-  {
-    label: "Product review",
-    aspect: 16 / 9,
-    look: 0,
-    caption: "Honest review, one month in",
-    style: "lower",
-  },
-  { label: "Sales video", aspect: 9 / 16, look: 3, caption: "quick one for you", style: "bold" },
-  {
-    label: "Vlog",
-    aspect: 4 / 5,
-    look: 2,
-    caption: "day 12 of building in public",
-    style: "plain",
-  },
+/*
+ * Under 768 px the rows fill the width with each tile in its own shape, so
+ * nothing scrolls sideways and the row is as tall as the shapes make it. The
+ * 9:16 videos share a row. Product review, a second 16:9, would need a row of
+ * its own, so these widths leave it out.
+ */
+
+/** From 640 px to 767 px: two rows. */
+const ROWS_MID: readonly (readonly Kind[])[] = [
+  [YOUTUBE, PODCAST, VLOG],
+  [UGC, FOUNDER, SALES, LESSON],
+];
+
+/** On phones: three rows. */
+const ROWS_PHONE: readonly (readonly Kind[])[] = [
+  [YOUTUBE, PODCAST],
+  [UGC, FOUNDER, SALES],
+  [LESSON, VLOG],
 ];
 
 export function VideoKinds() {
@@ -134,22 +166,37 @@ export function VideoKinds() {
           YouTube explainers, UGC ads, lessons, podcast clips and founder updates. If someone talks
           to camera, Invook tightens it.
         </SectionHeading>
-        <div className="-mx-5 flex flex-col gap-3 overflow-x-auto px-5 pb-2 md:mx-0 md:gap-4 md:overflow-visible md:px-0 md:pb-0">
-          <KindRow kinds={KINDS_TOP} />
-          <KindRow kinds={KINDS_BOTTOM} />
+        <div className="flex flex-col gap-3 md:gap-4">
+          {ROWS_PHONE.map((kinds, index) => (
+            <KindRow key={`phone-${index}`} kinds={kinds} className="sm:hidden" />
+          ))}
+          {ROWS_MID.map((kinds, index) => (
+            <KindRow key={`mid-${index}`} kinds={kinds} className="max-sm:hidden md:hidden" />
+          ))}
+          {ROWS_WIDE.map((kinds, index) => (
+            <KindRow
+              key={`wide-${index}`}
+              kinds={kinds}
+              className="max-md:hidden md:h-[220px] lg:h-[260px]"
+            />
+          ))}
         </div>
       </div>
     </section>
   );
 }
 
-function KindRow(props: { readonly kinds: readonly Kind[] }) {
+/**
+ * Tiles share the row's width in proportion to their aspect. With no height
+ * set, each keeps its shape and the row is as tall as that makes it.
+ */
+function KindRow(props: { readonly kinds: readonly Kind[]; readonly className: string }) {
   return (
-    <ul className="flex h-[230px] gap-3 md:h-[220px] md:gap-4 lg:h-[260px]">
+    <ul className={cn("flex gap-3 md:gap-4", props.className)}>
       {props.kinds.map((kind) => (
         <li
           key={kind.label}
-          className="relative shrink-0 overflow-hidden rounded-lg md:shrink md:basis-0"
+          className="relative min-w-0 basis-0 overflow-hidden rounded-lg"
           style={
             {
               ...speakerBackdrop(kind.look),
@@ -166,7 +213,7 @@ function KindRow(props: { readonly kinds: readonly Kind[] }) {
               kind.aspect > 1.2 ? "left-[12%] w-auto" : "left-1/2 w-auto -translate-x-1/2",
             )}
           />
-          <span className="absolute top-2.5 left-2.5 rounded-[4px] bg-white px-1.5 py-0.5 text-[12px] font-medium text-[#171717] shadow-sm">
+          <span className="absolute top-2.5 left-2.5 rounded-[4px] bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#171717] shadow-sm md:text-[12px]">
             {kind.label}
           </span>
           <KindCaption kind={kind} />
@@ -189,8 +236,8 @@ function KindCaption(props: { readonly kind: Kind }) {
       className={cn(
         "absolute inset-x-3 bottom-4 text-center leading-tight text-balance text-white [text-shadow:0_1px_10px_rgb(0_0_0/0.45)]",
         props.kind.style === "bold"
-          ? "font-title text-[17px] font-semibold lg:text-[19px]"
-          : "text-[13px] font-medium",
+          ? "font-title text-[15px] font-semibold max-[360px]:text-[13px] md:text-[17px] lg:text-[19px]"
+          : "text-[12px] font-medium md:text-[13px]",
         props.kind.aspect > 1.2 && "right-6 left-auto max-w-[46%] text-right",
       )}
     >
@@ -357,11 +404,11 @@ function ExportWindow() {
 function AgentStrip() {
   return (
     <div className="flex flex-col gap-5 rounded-lg bg-[#171717] p-5 text-white ring-1 ring-white/10 sm:flex-row sm:items-center sm:gap-6 sm:p-4 sm:pl-5">
-      <span aria-hidden className="flex shrink-0 -space-x-2.5">
+      <span aria-hidden className="flex shrink-0 -space-x-1.5">
         {[
-          { icon: Sparkles, tone: "bg-[#f06ad8] text-white" },
-          { icon: MessageSquare, tone: "bg-white text-[#171717]" },
-          { icon: SquareTerminal, tone: "bg-[#2a2a2e] text-white ring-1 ring-white/15" },
+          { icon: ClaudeMark, tone: "bg-[#d97757] text-white" },
+          { icon: OpenAIMark, tone: "bg-white text-black" },
+          { icon: CursorMark, tone: "bg-black text-white ring-1 ring-white/15" },
         ].map((item, index) => (
           <span
             key={index}
@@ -369,10 +416,12 @@ function AgentStrip() {
               "grid size-10 place-items-center rounded-[10px] shadow-[0_4px_12px_rgb(0_0_0/0.35)]",
               item.tone,
               index === 0 && "-rotate-6",
+              // The rotated tiles would paint over the middle one; keep it on top of the fan.
+              index === 1 && "relative z-10",
               index === 2 && "rotate-6",
             )}
           >
-            <item.icon className="size-[18px]" />
+            <item.icon className="size-5" />
           </span>
         ))}
       </span>
