@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Simple Icons contributors
+// SPDX-License-Identifier: Apache-2.0 AND CC0-1.0
 
 /*
- * The marks of the AI tools Invook connects to, used only to name them. Each
- * mark is a trademark of its owner. The path data comes from simple-icons
- * (CC0-1.0): Claude and Cursor from 16.40.0, OpenAI from 13.21.0, the last
- * release that had it.
+ * The marks of the AI tools Invook connects to, used only to name them. The
+ * code is Apache-2.0; the path data is CC0-1.0 from simple-icons: Claude and
+ * Cursor from 16.40.0, OpenAI from 13.21.0, the last release that had it.
+ * Each mark is a trademark of its owner (Anthropic, OpenAI, Anysphere), and
+ * neither licence grants any right in it.
  */
 
 type MarkProps = { readonly className?: string | undefined };
