@@ -294,13 +294,17 @@ function MenuDrawer(props: {
       return;
     }
     const root = document.documentElement;
-    const overflow = root.style.overflow;
+    const { overflow, scrollbarGutter } = root.style;
+    // Keep the scrollbar's room so the page does not shift sideways under the lock.
+    root.style.scrollbarGutter = "stable";
     root.style.overflow = "hidden";
-    const wide = window.matchMedia("(min-width: 1024px)");
+    // 64rem is Tailwind's lg, where the sidebar shows, whatever the browser's font size.
+    const wide = window.matchMedia("(min-width: 64rem)");
     const onWide = () => wide.matches && onClose();
     wide.addEventListener("change", onWide);
     return () => {
       root.style.overflow = overflow;
+      root.style.scrollbarGutter = scrollbarGutter;
       wide.removeEventListener("change", onWide);
     };
   }, [open, onClose]);

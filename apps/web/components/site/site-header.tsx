@@ -38,7 +38,9 @@ export function SiteHeader() {
       return;
     }
     const root = document.documentElement;
-    const overflow = root.style.overflow;
+    const { overflow, scrollbarGutter } = root.style;
+    // Keep the scrollbar's room so the page does not shift sideways under the lock.
+    root.style.scrollbarGutter = "stable";
     root.style.overflow = "hidden";
     const self = header.current;
     const page = [...(self?.parentElement?.children ?? [])].filter(
@@ -54,12 +56,31 @@ export function SiteHeader() {
         menuButton.current?.focus();
       }
     };
-    const wide = window.matchMedia("(min-width: 1024px)");
-    const onWide = () => wide.matches && setOpen(false);
+    // 64rem is Tailwind's lg, where the menu hides, whatever the browser's font size.
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const onWide = () => {
+      if (!wide.matches) {
+        return;
+      }
+      // The menu and its button hide at this width. The browser may already
+      // have dropped focus from them to the body, so check for that too.
+      const active = document.activeElement;
+      const focusLost =
+        !active ||
+        active === document.body ||
+        active === menuButton.current ||
+        document.getElementById("site-menu")?.contains(active);
+      setOpen(false);
+      if (focusLost) {
+        // The bar's own section links take over from the menu.
+        self?.querySelector<HTMLElement>('nav[aria-label="Sections"] a')?.focus();
+      }
+    };
     window.addEventListener("keydown", closeAndRefocus);
     wide.addEventListener("change", onWide);
     return () => {
       root.style.overflow = overflow;
+      root.style.scrollbarGutter = scrollbarGutter;
       for (const element of page) {
         element.inert = false;
       }
@@ -147,7 +168,7 @@ export function SiteHeader() {
       <div
         id="site-menu"
         hidden={!open}
-        className="absolute inset-x-0 top-full max-h-[calc(100svh-4rem)] overflow-y-auto overscroll-contain border-y border-site-line-weak bg-site-canvas pb-[env(safe-area-inset-bottom)] shadow-[0_24px_48px_-12px_rgb(0_0_0/0.35)] motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 lg:hidden"
+        className="absolute inset-x-0 top-full max-h-[calc(100svh_-_4rem_-_env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-y border-site-line-weak bg-site-canvas shadow-[0_24px_48px_-12px_rgb(0_0_0/0.35)] motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 lg:hidden"
       >
         <nav aria-label="Sections" className="site-container flex flex-col py-3">
           {SECTIONS.map((section) => (
