@@ -91,10 +91,17 @@ export function SiteHeader() {
           </button>
         </div>
       </div>
+      {/* The menu hangs below the bar and covers the page instead of pushing it down. */}
+      <div
+        aria-hidden
+        hidden={!open}
+        onClick={() => setOpen(false)}
+        className="absolute inset-x-0 top-full h-svh bg-black/40 motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in-0 lg:hidden"
+      />
       <div
         id="site-menu"
         hidden={!open}
-        className="border-t border-site-line-weak bg-site-canvas lg:hidden"
+        className="absolute inset-x-0 top-full max-h-[calc(100svh-4rem)] overflow-y-auto border-y border-site-line-weak bg-site-canvas shadow-[0_24px_48px_-12px_rgb(0_0_0/0.35)] motion-safe:animate-in motion-safe:duration-200 motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 lg:hidden"
       >
         <nav aria-label="Sections" className="site-container flex flex-col py-3">
           {SECTIONS.map((section) => (
