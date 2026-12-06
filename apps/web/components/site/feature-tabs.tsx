@@ -320,7 +320,7 @@ function TakesMedia() {
         {takes.map((take, index) => (
           <div
             key={take.name}
-            className="relative overflow-hidden rounded-[4px] ring-1 ring-white/10"
+            className="relative basis-0 overflow-hidden rounded-[4px] ring-1 ring-white/10"
             style={{ flexGrow: take.width }}
           >
             <div className="flex h-full">
