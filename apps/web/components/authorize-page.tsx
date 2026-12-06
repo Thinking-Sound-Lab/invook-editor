@@ -8,12 +8,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@invook/ui/components/button";
 import { useHydrated } from "@/hooks/use-hydrated";
+import { useSignInCheck } from "@/hooks/use-sign-in-check";
 import {
   ApiError,
   approveAuthorization,
   denyAuthorization,
   describeAuthorization,
-  signInIsValid,
   type AuthorizationRequest,
 } from "@/lib/api";
 import { useSession, writeSession } from "@/lib/session";
@@ -50,17 +50,8 @@ export function AuthorizePage() {
     }
   }, [hydrated, session, router]);
 
-  // A stored sign-in the API no longer accepts goes back through sign-in.
-  const token = session?.token ?? null;
-  useEffect(() => {
-    if (token) {
-      void signInIsValid(token).then((valid) => {
-        if (valid === false) {
-          writeSession(null);
-        }
-      });
-    }
-  }, [token]);
+  // Renews an expired Supabase sign-in; one the API no longer accepts goes back through sign-in.
+  const ready = useSignInCheck(session?.token ?? null);
 
   useEffect(() => {
     if (!request) {
@@ -111,7 +102,7 @@ export function AuthorizePage() {
     }
   };
 
-  if (!hydrated || !session || loaded.state === "loading") {
+  if (!hydrated || !session || !ready || loaded.state === "loading") {
     return (
       <div className="grid place-items-center py-10">
         <span className="sr-only">Loading</span>

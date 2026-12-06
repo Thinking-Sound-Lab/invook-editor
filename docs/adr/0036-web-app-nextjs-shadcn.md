@@ -26,7 +26,7 @@ The Cut composer holds an attached video above the text box, with the send and a
 
 `packages/ui` holds the shadcn theme, `globals.css`, and the components the shadcn CLI adds. Components are imported by path, as in `@invook/ui/components/button`. Both packages carry a `components.json`, so `pnpm dlx shadcn@latest add <component>` run in `apps/web` writes shared components into `packages/ui`.
 
-The preset's fonts, Inter and Geist Mono, are self-hosted from the Fontsource packages with `next/font/local`. The build does not call Google Fonts. The browser variables are `NEXT_PUBLIC_INVOOK_ORIGIN`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+The preset's fonts, Inter and Geist Mono, are self-hosted from the Fontsource packages with `next/font/local`. The build does not call Google Fonts. The browser variables are `NEXT_PUBLIC_INVOOK_ORIGIN`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or a legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY`, [ADR 0048](0048-sign-in-with-google.md)).
 
 ## Consequences
 

@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 
 const storageKey = "invook-session";
+const renewedKey = "invook-session-renewed";
 
 export type Session = {
   readonly token: string;
@@ -47,6 +48,7 @@ export function writeSession(session: Session | null): void {
     localStorage.setItem(storageKey, JSON.stringify(session));
   } else {
     localStorage.removeItem(storageKey);
+    localStorage.removeItem(renewedKey);
     localStorage.removeItem("invook-cuts-project");
   }
   for (const listener of listeners) {
@@ -73,11 +75,39 @@ export function useSession(): Session | null {
   return useSyncExternalStore(subscribeSession, readSession, () => null);
 }
 
-export function supabaseAuth(): { readonly url: string; readonly anonKey: string } | null {
+/**
+ * The token to send for this sign-in. A Supabase sign-in gets a new access
+ * token every hour (ADR 0048). The session keeps its first token as its name,
+ * so pages that load data for it do not reload, and requests send the newest.
+ */
+export function currentToken(token: string): string {
+  if (typeof window === "undefined") {
+    return token;
+  }
+  try {
+    const renewed = JSON.parse(localStorage.getItem(renewedKey) ?? "null") as {
+      session?: unknown;
+      token?: unknown;
+    } | null;
+    return renewed?.session === token && typeof renewed.token === "string" ? renewed.token : token;
+  } catch {
+    return token;
+  }
+}
+
+/** Remembers a renewed access token for the session named by `token`. */
+export function saveRenewedToken(token: string, renewed: string): void {
+  localStorage.setItem(renewedKey, JSON.stringify({ session: token, token: renewed }));
+}
+
+/** This build's Supabase project, when it signs people in with Supabase. */
+export function supabaseAuth(): { readonly url: string; readonly key: string } | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
+  // The publishable key (sb_publishable_…), or a project's legacy anon key.
+  const key =
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) {
     return null;
   }
-  return { url, anonKey };
+  return { url: url.replace(/\/+$/, ""), key };
 }

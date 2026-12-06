@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { serve } from "@hono/node-server";
+import { createRemoteSupabaseVerifier } from "@invook/auth-supabase";
 import { createApp } from "./app.js";
-import { createServiceApp } from "./services.js";
+import { createServiceApp, localSupabaseVerifier } from "./services.js";
 
 export function listenOptions(
   port: number,
@@ -19,7 +20,14 @@ export async function start(port: number): Promise<ReturnType<typeof serve>> {
   if (process.env.INVOOK_LOCAL === "1") {
     const origin = process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
     const webOrigin = process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
-    const app = createApp({ dev: true, origin, webOrigin });
+    // With SUPABASE_URL set, people can also sign in with Supabase (Google, email).
+    const supabase = localSupabaseVerifier();
+    const app = createApp({
+      dev: true,
+      origin,
+      webOrigin,
+      ...(supabase ? { tokenVerifier: createRemoteSupabaseVerifier(supabase) } : {}),
+    });
     return serve({ fetch: app.fetch, port });
   }
   const { app } = await createServiceApp();

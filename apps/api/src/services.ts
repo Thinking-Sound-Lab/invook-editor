@@ -44,6 +44,25 @@ export function serviceConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Serv
   };
 }
 
+/**
+ * How the local API checks Supabase sign-ins (ADR 0048), when SUPABASE_URL
+ * names a project: against the project's published keys, for user tokens,
+ * whose audience is "authenticated".
+ */
+export function localSupabaseVerifier(
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly issuer: string; readonly audience: string; readonly jwksUrl: string } | null {
+  const url = env.SUPABASE_URL?.trim().replace(/\/+$/, "");
+  if (!url) {
+    return null;
+  }
+  return {
+    issuer: `${url}/auth/v1`,
+    audience: env.INVOOK_JWT_AUDIENCE ?? "authenticated",
+    jwksUrl: env.INVOOK_SUPABASE_JWKS_URL ?? `${url}/auth/v1/.well-known/jwks.json`,
+  };
+}
+
 export async function createServiceRuntime(config: ServiceConfig): Promise<{
   openPlatform(actor: RequestActor): Platform;
   close(): Promise<void>;

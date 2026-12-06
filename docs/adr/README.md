@@ -40,3 +40,4 @@ A later change to a port, the project document schema, the public tool contract,
 | [0045-editable-layers](0045-editable-layers.md)                                       | Editable layers on the timeline, starting with captions and zooms      |
 | [0046-tracks-and-items](0046-tracks-and-items.md)                                     | Generic tracks and items, with presets as data                         |
 | [0047-text-motion-and-templates](0047-text-motion-and-templates.md)                   | Text, motion code and templates                                        |
+| [0048-sign-in-with-google](0048-sign-in-with-google.md)                               | Sign in with Google through Supabase                                   |

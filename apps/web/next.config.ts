@@ -33,14 +33,21 @@ const nextConfig: NextConfig = {
   },
 };
 
-/** Same-origin and the API only: no other site can be reached from the editor or its workers. */
+/**
+ * Same-origin and the API only: no other site can be reached from the editor or
+ * its workers. A build that signs in with Supabase also reaches that one
+ * project, which renews the sign-in (ADR 0048).
+ */
 function editorPolicy(): string {
   const api = new URL(process.env.NEXT_PUBLIC_INVOOK_ORIGIN || "http://127.0.0.1:3000").origin;
+  const auth = process.env.NEXT_PUBLIC_SUPABASE_URL
+    ? ` ${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin}`
+    : "";
   return [
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' blob:",
     "worker-src 'self' blob:",
-    `connect-src 'self' ${api} blob: data:`,
+    `connect-src 'self' ${api}${auth} blob: data:`,
     `img-src 'self' ${api} blob: data:`,
     `media-src 'self' ${api} blob: data:`,
     "font-src 'self' data:",

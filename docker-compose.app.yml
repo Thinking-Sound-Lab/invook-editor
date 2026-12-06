@@ -3,8 +3,10 @@
 
 # The whole app in Docker: the API with ffmpeg, and the web app.
 #   docker compose -f docker-compose.app.yml up --build
-# Keys come from .env (see .env.example). Projects and uploads live in the API's
-# memory, so stopping it forgets them. Both ports are published on 127.0.0.1
+# Keys come from .env (see .env.example). With SUPABASE_URL and
+# SUPABASE_PUBLISHABLE_KEY there, people sign in with Google or an email through
+# Supabase (ADR 0048); without them, with a local display name. Projects and
+# uploads live in the API's memory, so stopping it forgets them. Both ports are published on 127.0.0.1
 # only, which is why the API may trust the container network for dev sign-in.
 name: invook
 
@@ -33,6 +35,9 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_INVOOK_ORIGIN: http://127.0.0.1:${API_PORT:-3000}
+        # Read from .env when Compose starts; the browser needs them at build time.
+        NEXT_PUBLIC_SUPABASE_URL: ${SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
     ports:
       - "127.0.0.1:${WEB_PORT:-5174}:3000"
     depends_on:

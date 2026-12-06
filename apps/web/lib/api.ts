@@ -3,14 +3,14 @@
 
 import type { LayerItem, LayerTrack } from "@invook/schema/layer-math";
 import { InvookClient } from "@invook/sdk";
-import { writeSession } from "./session";
+import { currentToken, writeSession } from "./session";
 
 export function apiOrigin(): string {
   return process.env.NEXT_PUBLIC_INVOOK_ORIGIN || "http://127.0.0.1:3000";
 }
 
 export function authedClient(token: string): InvookClient {
-  return new InvookClient({ baseUrl: apiOrigin(), apiKey: token });
+  return new InvookClient({ baseUrl: apiOrigin(), apiKey: currentToken(token) });
 }
 
 export type VideoProject = {
@@ -177,7 +177,7 @@ async function apiJson<T>(
   const response = await fetch(new URL(path, apiOrigin()), {
     method,
     headers: {
-      ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+      ...(options.token ? { authorization: `Bearer ${currentToken(options.token)}` } : {}),
       ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
@@ -234,7 +234,7 @@ export async function disconnectApp(token: string, clientId: string): Promise<vo
 export async function signInIsValid(token: string): Promise<boolean | null> {
   try {
     const response = await fetch(new URL("/v1/whoami", apiOrigin()), {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${currentToken(token)}` },
     });
     if (response.status === 401) {
       return false;

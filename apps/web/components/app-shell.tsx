@@ -30,9 +30,9 @@ import { SiteButton } from "@/components/site/site-button";
 import { REPOSITORY } from "@/components/site/site-links";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { signInIsValid } from "@/lib/api";
+import { useSignInCheck } from "@/hooks/use-sign-in-check";
 import { signOut } from "@/lib/auth";
-import { useSession, writeSession } from "@/lib/session";
+import { useSession } from "@/lib/session";
 
 type NavItem = {
   readonly href: string;
@@ -75,33 +75,11 @@ export function AppShell(props: { readonly children: ReactNode }) {
     }
   }, [hydrated, session, router]);
 
-  // A stored sign-in can outlive the API's memory of it (a local API forgets every
-  // sign-in when it restarts). Check it on load and when the tab comes back.
+  // Renews an expired Supabase sign-in before the pages use it, and drops one the
+  // API no longer knows (a local API forgets every sign-in when it restarts).
   const token = session?.token ?? null;
-  useEffect(() => {
-    if (!token) {
-      return;
-    }
-    let cancel = false;
-    const check = () => {
-      void signInIsValid(token).then((valid) => {
-        if (!cancel && valid === false) {
-          writeSession(null);
-        }
-      });
-    };
-    check();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        check();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancel = true;
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [token]);
+  const ready = useSignInCheck(token);
+  const signedIn = hydrated && session !== null && ready;
 
   const editing = pathname.startsWith("/edit");
   useEffect(() => {
@@ -129,7 +107,7 @@ export function AppShell(props: { readonly children: ReactNode }) {
   if (editing) {
     return (
       <div className="min-h-svh bg-background text-foreground">
-        {hydrated && session ? props.children : <ShellLoading />}
+        {signedIn ? props.children : <ShellLoading />}
       </div>
     );
   }
@@ -199,7 +177,7 @@ export function AppShell(props: { readonly children: ReactNode }) {
 
         <div className="lg:pr-2 lg:pb-2">
           <div className="flex min-h-[calc(100svh-3.5rem)] flex-col bg-site-panel lg:min-h-[calc(100svh-4rem)] lg:rounded-xl lg:shadow-[0_0_0_1px_var(--site-line),0_1px_2px_rgb(0_0_0/0.03)]">
-            <div className="flex-1">{hydrated && session ? props.children : <ShellLoading />}</div>
+            <div className="flex-1">{signedIn ? props.children : <ShellLoading />}</div>
             <footer className="hidden items-center justify-between gap-4 border-t border-site-line px-6 py-3 text-[13px] text-site-weak lg:flex">
               <span>Made for people who talk to camera</span>
               <span className="flex items-center gap-5">

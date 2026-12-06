@@ -17,6 +17,7 @@ Always use Docker to run the application. Do not start it on the host with `pnpm
 - Keys come from `.env` (see `.env.example`) when the containers start. Never copy `.env` into an image.
 - The API image has its own ffmpeg, so the host does not need ffmpeg to run the app.
 - The API keeps projects, uploads, and chats in memory, so stopping the containers forgets them.
+- Sign-in: with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`, people sign in with Google or an email through Supabase ([ADR 0048](docs/adr/0048-sign-in-with-google.md)); without them, with a local display name.
 
 Checks are not the application. `pnpm test`, `pnpm typecheck`, `pnpm lint`, and the other check scripts still run on the host.
 

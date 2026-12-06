@@ -22,7 +22,7 @@ import { SiteActionButton, SiteButton } from "@/components/site/site-button";
 import { ThemeChoice } from "@/components/theme-toggle";
 import { apiOrigin, authedClient } from "@/lib/api";
 import { authMode, signOut } from "@/lib/auth";
-import { useSession, writeSession } from "@/lib/session";
+import { currentToken, useSession, writeSession } from "@/lib/session";
 
 type Pairing = { readonly state: "working" | "done" | "failed"; readonly message: string };
 
@@ -109,7 +109,7 @@ export function ProfilePage() {
 
   const signedOutWords =
     authMode() === "hosted"
-      ? "You can sign back in with your email."
+      ? "You can sign back in with Google or your email."
       : "This browser forgets the local profile.";
 
   return (
@@ -273,7 +273,7 @@ function Row(props: {
 async function confirmPairing(token: string, code: string): Promise<string> {
   const response = await fetch(
     new URL(`/v1/pairing/${encodeURIComponent(code)}/confirm`, apiOrigin()),
-    { method: "POST", headers: { authorization: `Bearer ${token}` } },
+    { method: "POST", headers: { authorization: `Bearer ${currentToken(token)}` } },
   );
   if (response.ok || response.status === 409) {
     return `Confirmed pairing code ${code}. Return to the terminal.`;

@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { apiOrigin, authedClient } from "./api";
-import { supabaseAuth, writeSession, type Session } from "./session";
+import { apiOrigin, authedClient, signInIsValid } from "./api";
+import { currentToken, supabaseAuth, writeSession, type Session } from "./session";
+import { expiresSoon, nameForUser, oauthFailure } from "./sign-in-details";
 
 /**
- * Sign-in for both setups. With Supabase configured, people use an email and
- * password. Without it, a local API issues a key for a display name.
+ * Sign-in for both setups (ADR 0048). With a Supabase project, people continue
+ * with Google or use an email and password. Without one, a local API issues a
+ * key for a display name.
  */
 export type AuthMode = "hosted" | "local";
 
@@ -18,18 +20,24 @@ export type SignUpResult =
   | { readonly kind: "signed-in"; readonly session: Session }
   | { readonly kind: "confirm-email"; readonly email: string };
 
+/** The Supabase SDK, loaded only by builds that sign in with Supabase. */
+const supabase = () => import("./supabase");
+
+/** Where Google and emailed links bring the person back, and where to go after. */
+const CALLBACK = "/auth/callback";
+const NEXT_KEY = "invook-sign-in-next";
+
 export async function signIn(input: {
   readonly email: string;
   readonly password: string;
   readonly displayName: string;
 }): Promise<Session> {
-  const hosted = supabaseAuth();
-  if (!hosted) {
-    return startSession(await localToken(requireName(input.displayName)), input.displayName);
+  if (authMode() === "local") {
+    const name = requireName(input.displayName);
+    return startSession(await localToken(name), name);
   }
-  const token = await passwordToken(hosted, input.email, input.password);
-  const name = await currentName(token);
-  return startSession(token, name ?? input.email.split("@")[0] ?? "You", false);
+  const auth = await (await supabase()).passwordSignIn(input.email, input.password);
+  return startSupabaseSession(auth);
 }
 
 export async function signUp(input: {
@@ -37,36 +45,76 @@ export async function signUp(input: {
   readonly password: string;
   readonly displayName: string;
 }): Promise<SignUpResult> {
-  const name = requireName(input.displayName);
-  const hosted = supabaseAuth();
-  if (!hosted) {
+  if (authMode() === "local") {
+    const name = requireName(input.displayName);
     return { kind: "signed-in", session: await startSession(await localToken(name), name) };
   }
-  const response = await fetch(`${hosted.url.replace(/\/$/, "")}/auth/v1/signup`, {
-    method: "POST",
-    headers: authHeaders(hosted.anonKey),
-    body: JSON.stringify({
-      email: input.email,
-      password: input.password,
-      data: { display_name: name },
-    }),
-  });
-  const body = (await response.json().catch(() => ({}))) as {
-    access_token?: string;
-    error_description?: string;
-    msg?: string;
-  };
-  if (!response.ok) {
-    throw new Error(body.error_description || body.msg || "Sign-up was refused.");
-  }
-  if (!body.access_token) {
+  const auth = await (await supabase()).passwordSignUp(input.email, input.password, callbackUrl());
+  if (!auth) {
     return { kind: "confirm-email", email: input.email };
   }
-  return { kind: "signed-in", session: await startSession(body.access_token, name) };
+  return { kind: "signed-in", session: await startSupabaseSession(auth) };
+}
+
+/** Sends the person to Google through Supabase. They come back to the callback page. */
+export async function signInWithGoogle(next: string): Promise<void> {
+  const url = await (await supabase()).startGoogle(callbackUrl());
+  try {
+    sessionStorage.setItem(NEXT_KEY, next);
+  } catch {
+    // Without session storage the person lands on Home instead.
+  }
+  window.location.assign(url);
+}
+
+/**
+ * Finishes a Google sign-in, or an emailed confirmation link, on the callback
+ * page. Returns the same-site path to go to next.
+ */
+export async function finishSignIn(params: URLSearchParams): Promise<string> {
+  const failure = oauthFailure(params);
+  if (failure) {
+    throw new Error(failure);
+  }
+  const code = params.get("code");
+  if (!code) {
+    throw new Error("This sign-in link has no code. Start again from sign in.");
+  }
+  await startSupabaseSession(await (await supabase()).finishCode(code));
+  let next: string | null = null;
+  try {
+    next = sessionStorage.getItem(NEXT_KEY);
+    sessionStorage.removeItem(NEXT_KEY);
+  } catch {
+    // Go to Home.
+  }
+  return safeNext(next);
+}
+
+/**
+ * Makes the sign-in named by `token` usable: a Supabase token that has expired
+ * is renewed. True when it can be used, false when it is gone, null when that
+ * could not be found out. Local keys do not expire.
+ */
+export async function renewSignIn(token: string): Promise<boolean | null> {
+  if (authMode() === "local") {
+    return true;
+  }
+  if (!expiresSoon(currentToken(token), Date.now())) {
+    // Start the client so it renews the token before it expires.
+    void supabase().then((module) => module.supabaseClient());
+    return true;
+  }
+  return (await supabase()).renew(token);
 }
 
 export function signOut(): void {
   writeSession(null);
+  if (authMode() === "hosted") {
+    void supabase()
+      .then((module) => module.forget())
+      .catch(() => undefined);
+  }
 }
 
 /** Only same-site paths are followed after sign-in, never another origin. */
@@ -75,6 +123,35 @@ export function safeNext(next: string | null): string {
     return next;
   }
   return "/dashboard";
+}
+
+function callbackUrl(): string {
+  return new URL(CALLBACK, window.location.origin).toString();
+}
+
+/**
+ * A Supabase session becomes an Invook one. The API keeps the person's name;
+ * someone new starts with the name on their Google account or their email's
+ * first part, and can change it in Settings.
+ */
+async function startSupabaseSession(auth: {
+  readonly access_token: string;
+  readonly user: Parameters<typeof nameForUser>[0];
+}): Promise<Session> {
+  const token = auth.access_token;
+  const accepted = await signInIsValid(token);
+  if (accepted !== true) {
+    void supabase()
+      .then((module) => module.forget())
+      .catch(() => undefined);
+    throw new Error(
+      accepted === false
+        ? "Invook's API did not accept this sign-in. Its SUPABASE_URL must name the same project."
+        : "Invook's API cannot be reached. Try again in a moment.",
+    );
+  }
+  const saved = await currentName(token);
+  return startSession(token, saved ?? nameForUser(auth.user), saved === null);
 }
 
 async function startSession(token: string, displayName: string, saveName = true) {
@@ -119,36 +196,4 @@ async function localToken(displayName: string): Promise<string> {
     throw new Error(body.error?.message ?? "Local sign-in is not available. Is the API running?");
   }
   return body.token;
-}
-
-async function passwordToken(
-  hosted: { readonly url: string; readonly anonKey: string },
-  email: string,
-  password: string,
-): Promise<string> {
-  const response = await fetch(
-    `${hosted.url.replace(/\/$/, "")}/auth/v1/token?grant_type=password`,
-    {
-      method: "POST",
-      headers: authHeaders(hosted.anonKey),
-      body: JSON.stringify({ email, password }),
-    },
-  );
-  const body = (await response.json().catch(() => ({}))) as {
-    access_token?: string;
-    error_description?: string;
-    msg?: string;
-  };
-  if (!response.ok || !body.access_token) {
-    throw new Error(body.error_description || body.msg || "Sign-in was refused.");
-  }
-  return body.access_token;
-}
-
-function authHeaders(anonKey: string): Record<string, string> {
-  return {
-    apikey: anonKey,
-    authorization: `Bearer ${anonKey}`,
-    "content-type": "application/json",
-  };
 }

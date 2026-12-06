@@ -84,6 +84,8 @@ Do not add cloud account credentials to the repository.
 
 Keys come from `.env` when the containers start and are never copied into an image. The web app is at <http://127.0.0.1:5174> and the API at <http://127.0.0.1:3000>; both listen on loopback only. Projects and uploads live in the API's memory, so `pnpm docker:down` forgets them. After editing `.env`, run `pnpm docker:up` again to restart with the new keys.
 
+Sign-in uses a local display name until `.env` names a Supabase project. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, turn on the Google provider in the project, and add `http://127.0.0.1:5174/auth/callback` to its redirect URLs; sign-in and sign-up then start with Google, with email and password below ([ADR 0048](docs/adr/0048-sign-in-with-google.md)).
+
 ## Connect an AI agent
 
 Add Invook to your AI with the MCP address, `<api>/mcp` (`http://127.0.0.1:3000/mcp` in the Docker stack). claude.ai, ChatGPT, and Claude Code sign you in through Invook ([ADR 0040](docs/adr/0040-mcp-sign-in.md)). They open the consent page in the web app, you choose Allow, and they can edit your videos. For example:
