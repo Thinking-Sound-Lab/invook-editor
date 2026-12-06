@@ -132,17 +132,26 @@ const VLOG: Kind = {
   style: "plain",
 };
 
-/** From 640 px: two rows of four, each row as tall as the breakpoint allows. */
+/** From 768 px: two rows of four, each row as tall as the breakpoint sets. */
 const ROWS_WIDE: readonly (readonly Kind[])[] = [
   [YOUTUBE, UGC, LESSON, FOUNDER],
   [PODCAST, REVIEW, SALES, VLOG],
 ];
 
-/**
- * On phones: shorter rows that fill the width, each tile in its own shape, so
- * nothing scrolls sideways. The 9:16 videos share a row. Product review, a
- * second 16:9, would need a row of its own, so phones leave it out.
+/*
+ * Under 768 px the rows fill the width with each tile in its own shape, so
+ * nothing scrolls sideways and the row is as tall as the shapes make it. The
+ * 9:16 videos share a row. Product review, a second 16:9, would need a row of
+ * its own, so these widths leave it out.
  */
+
+/** From 640 px to 767 px: two rows. */
+const ROWS_MID: readonly (readonly Kind[])[] = [
+  [YOUTUBE, PODCAST, VLOG],
+  [UGC, FOUNDER, SALES, LESSON],
+];
+
+/** On phones: three rows. */
 const ROWS_PHONE: readonly (readonly Kind[])[] = [
   [YOUTUBE, PODCAST],
   [UGC, FOUNDER, SALES],
@@ -161,11 +170,14 @@ export function VideoKinds() {
           {ROWS_PHONE.map((kinds, index) => (
             <KindRow key={`phone-${index}`} kinds={kinds} className="sm:hidden" />
           ))}
+          {ROWS_MID.map((kinds, index) => (
+            <KindRow key={`mid-${index}`} kinds={kinds} className="max-sm:hidden md:hidden" />
+          ))}
           {ROWS_WIDE.map((kinds, index) => (
             <KindRow
               key={`wide-${index}`}
               kinds={kinds}
-              className="max-sm:hidden sm:h-[200px] md:h-[220px] lg:h-[260px]"
+              className="max-md:hidden md:h-[220px] lg:h-[260px]"
             />
           ))}
         </div>
@@ -224,7 +236,7 @@ function KindCaption(props: { readonly kind: Kind }) {
       className={cn(
         "absolute inset-x-3 bottom-4 text-center leading-tight text-balance text-white [text-shadow:0_1px_10px_rgb(0_0_0/0.45)]",
         props.kind.style === "bold"
-          ? "font-title text-[15px] font-semibold md:text-[17px] lg:text-[19px]"
+          ? "font-title text-[15px] font-semibold max-[360px]:text-[13px] md:text-[17px] lg:text-[19px]"
           : "text-[12px] font-medium md:text-[13px]",
         props.kind.aspect > 1.2 && "right-6 left-auto max-w-[46%] text-right",
       )}
