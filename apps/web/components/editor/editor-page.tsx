@@ -117,6 +117,7 @@ import {
   type EditorState,
   type ExportedVideo,
   type Filmstrip,
+  type StoryNote,
 } from "@/lib/api";
 import {
   BLOCK_GAP_PX,
@@ -126,8 +127,9 @@ import {
   frameSeconds,
   gapLabel,
   isUncut,
+  layoutCut,
   moveEdge,
-  moveSource,
+  moveStretch,
   outputToSource,
   placeCut,
   removeSpan,
@@ -135,6 +137,8 @@ import {
   sameCut,
   sourceToOutput,
   stepFrames,
+  stretchPlace,
+  stretchesOf,
   type Cut,
   type Span,
 } from "@/lib/cut-model";
@@ -171,7 +175,7 @@ type Layers = readonly LayerTrack[];
 /** One undo step: the cut and its layers together. */
 type Snapshot = { readonly cut: Cut; readonly layers: Layers };
 
-const EMPTY_CUT: Cut = { order: [], kept: {} };
+const EMPTY_CUT: Cut = { pieces: [], order: [], kept: {} };
 const NO_LAYERS: Layers = [];
 const STRONGEST_ZOOM = 1.6;
 const SOFTEST_ZOOM = 1.05;
@@ -204,6 +208,8 @@ export function EditorPage() {
   const [save, setSave] = useState<Save>("saved");
   const [exporting, setExporting] = useState<Exporting>({ state: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
+  /** What the rough cut's language model made of the takes, until dismissed. */
+  const [story, setStory] = useState<StoryNote | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
@@ -271,7 +277,9 @@ export function EditorPage() {
     const seconds = removed
       ? state.sources.reduce((total, source) => total + source.durationSeconds, 0)
       : cutDuration(nextCut);
-    const gaps = Math.max(0, state.sources.length - 1) * BLOCK_GAP_PX;
+    // One break between each stretch on the strip, as layoutCut draws them.
+    const gaps =
+      Math.max(0, layoutCut(nextCut, state.sources, 1, removed).blocks.length - 1) * BLOCK_GAP_PX;
     if (seconds > 0) {
       setZoom(clampZoom((width - gaps) / seconds));
     }
@@ -292,14 +300,17 @@ export function EditorPage() {
       }
       engine.current?.pause();
       setCutting({ state: "running", videos: targets.length });
+      setStory(null);
       try {
+        const notes: StoryNote[] = [];
         if (targets.length === state.sources.length) {
-          await roughCut(token, projectId);
+          notes.push(await roughCut(token, projectId));
         } else {
           for (const source of targets) {
-            await roughCut(token, projectId, source.id);
+            notes.push(await roughCut(token, projectId, source.id));
           }
         }
+        setStory([...notes].reverse().find((note) => note.summary || note.failure) ?? null);
         const fresh = await fetchEditor(token, projectId);
         adopt(fresh);
         fitZoom(fresh, cutFromClips(fresh.sources, fresh.clips), true);
@@ -811,6 +822,28 @@ export function EditorPage() {
     [commit, pieces],
   );
 
+  /** Play the selected piece's stretch one place earlier or later, keeping the piece selected. */
+  const moveSelected = useCallback(
+    (sourceId: string, index: number, step: -1 | 1) => {
+      const before = committedRef.current;
+      const span = before.kept[sourceId]?.[index];
+      const next = moveStretch(before, sourceId, index, step);
+      if (!span || next === before) {
+        return;
+      }
+      // Moving can join the piece to a neighbour from the same take, which renumbers it.
+      const middle = (span.start + span.end) / 2;
+      const at = (next.kept[sourceId] ?? []).findIndex(
+        (item) => middle >= item.start && middle <= item.end,
+      );
+      commit(next, at === -1 ? null : { kind: "kept", sourceId, index: at });
+      const placed = placeCut(next);
+      engine.current?.setCut(placed);
+      engine.current?.seek(sourceToOutput(placed, sourceId, span.start));
+    },
+    [commit],
+  );
+
   const restore = useCallback(
     (sourceId: string, gap: Span) => {
       const next = restoreGap(committedRef.current, sourceId, gap);
@@ -1098,7 +1131,8 @@ export function EditorPage() {
   const aspect = first?.width && first.height ? `${first.width} / ${first.height}` : "9 / 16";
   const busy = cutting.state === "running";
   const addHref = `/upload?project=${encodeURIComponent(projectId)}&then=edit`;
-  const takes = editor?.sources.length ?? 0;
+  /** Stretches of one take that play in a row: each video, unless the order mixes them. */
+  const stretches = stretchesOf(committed).length;
 
   return (
     <div className="dark flex h-svh flex-col overflow-hidden bg-background text-foreground">
@@ -1161,10 +1195,23 @@ export function EditorPage() {
             </button>
           </Toast>
         ) : null}
-        {editor && editor.transcribes && !editor.findsRetakes ? (
+        {story ? (
+          <Toast tone="info" onClose={() => setStory(null)}>
+            {story.failure ?? (
+              <>
+                {story.summary ? (
+                  <span className="block text-foreground">{story.summary}</span>
+                ) : null}
+                {story.order ? <span className="block">Order: {story.order}</span> : null}
+              </>
+            )}
+          </Toast>
+        ) : null}
+        {editor && editor.transcribes && !editor.readsStory ? (
           <Toast tone="info">
-            No language model is set on the server, so lines said twice stay in. Set OPENAI_API_KEY
-            or ANTHROPIC_API_KEY on the API to cut retakes too.
+            No language model is set on the server, so lines said twice stay in and the takes play
+            in the order you recorded them. Set ANTHROPIC_API_KEY or OPENAI_API_KEY on the API to
+            cut retakes and put the story in order.
           </Toast>
         ) : null}
         {editor && !editor.transcribes ? (
@@ -1284,8 +1331,8 @@ export function EditorPage() {
           <div className="absolute inset-0 grid place-items-center bg-background/85 backdrop-blur-sm">
             <p className="flex items-center gap-2 px-4 text-center text-sm font-medium">
               <LoaderCircle className="size-4 shrink-0 animate-spin" />
-              {editor?.findsRetakes
-                ? "Cutting silences, filler words, pauses and retakes"
+              {editor?.readsStory
+                ? "Cutting silences, filler words, pauses and retakes, and putting the story in order"
                 : "Cutting silences, filler words and pauses"}
               {cutting.videos > 1 ? ` from ${cutting.videos} videos` : ""}…
             </p>
@@ -1391,19 +1438,21 @@ export function EditorPage() {
                 label="Delete"
                 onClick={() => removePiece(selection.sourceId, selection.index)}
               />
-              {takes > 1 ? (
+              {stretches > 1 ? (
                 <>
                   <Tool
                     icon={ArrowLeft}
-                    label="Take earlier"
-                    disabled={committed.order[0] === selection.sourceId}
-                    onClick={() => commit(moveSource(committed, selection.sourceId, -1))}
+                    label="Earlier"
+                    disabled={stretchPlace(committed, selection.sourceId, selection.index) <= 0}
+                    onClick={() => moveSelected(selection.sourceId, selection.index, -1)}
                   />
                   <Tool
                     icon={ArrowRight}
-                    label="Take later"
-                    disabled={committed.order.at(-1) === selection.sourceId}
-                    onClick={() => commit(moveSource(committed, selection.sourceId, 1))}
+                    label="Later"
+                    disabled={
+                      stretchPlace(committed, selection.sourceId, selection.index) >= stretches - 1
+                    }
+                    onClick={() => moveSelected(selection.sourceId, selection.index, 1)}
                   />
                 </>
               ) : null}

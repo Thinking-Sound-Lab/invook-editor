@@ -25,17 +25,17 @@ Use the cheapest tool that answers the question:
 - Picture: find_scenes finds shot changes; contact_sheet shows a stretch in one image; look shows exact frames.
 
 ## Making a rough cut
-A good rough cut sounds like the speaker on their best day: every sentence they meant to say, nothing they didn't.
-- Remove dead air at the start and end, pauses that drag, and filler (um, uh, you know, I mean, a filler "like").
-- Remove false starts, stumbles and repeated takes. When a line is said twice, keep the last clean delivery unless an earlier one is clearly better, and say which you kept.
-- Keep pauses and asides that carry meaning or personality.
-- Never cut inside a word. Cut in the silence between words, about 0.06s clear of speech; get_transcript with detail=words gives exact times.
-- Do not remove or reorder anything the user did not ask about.
+A good rough cut sounds like the speaker on their best day: every sentence they meant to say, nothing they didn't, in the order that makes the most sense.
+- Remove dead air at the start and end, every pause, and filler (um, uh, you know, I mean, a filler "like"). The first pass is tight: each phrase starts as the last one ends.
+- Remove false starts, stumbles and repeated takes, in one recording or across several. When a line is said twice, keep the last clean delivery unless an earlier one is clearly better, and say which you kept.
+- Understand what the speaker is telling the viewer, and keep the recorded order unless there is a clear reason to move something: takes recorded out of order, a hook said late, a point that relies on one explained after it, or a call to action said before the end.
+- Never cut inside a word. Cut in the silence between words, about 0.02s before a word and 0.04s after one (the sound crossfades 25 ms either side of every join); get_transcript with detail=words gives exact times.
+- After the rough cut, do not remove or reorder anything the user did not ask about.
 
-rough_cut does the mechanical part, for one source or, without sourceId, for every source at once. When the server has a language model (list_sources says so) it also drops retakes and false starts, keeping the last clean take. Otherwise read the transcript for lines said twice and remove them with edit_timeline. Then read the cut back with get_timeline and check every join before rendering.
+rough_cut does this for one source or, without sourceId, for every source at once. When the server has a language model (list_sources says so) it reads every transcript together: it drops retakes across takes and puts the pieces in story order, and its reply says what the video is about and what it moved. Otherwise read the transcripts for lines said twice and for the order, and fix them with edit_timeline. Then read the cut back with get_timeline and check every join before rendering.
 
 ## Several sources
-Sources play in the order they were added. Use edit_timeline with set_clips to reorder or interleave them.
+Sources play in the order they were added until rough_cut or set_clips orders them. Use edit_timeline with set_clips to reorder or interleave them.
 
 ## Layers: captions, zooms, text and motion
 Layer tracks sit over the cut in layer order, and get_timeline lists every track and item by id. Items are pinned to source time, so they follow their words through later cuts.

@@ -2,7 +2,7 @@
   "name": "@invook/ai-models",
   "version": "0.0.0",
   "private": true,
-  "description": "Word times from speech (Deepgram or OpenAI) and retakes from a language model (Claude or GPT), through the Vercel AI SDK, chosen by which keys are set.",
+  "description": "Word times from speech (Deepgram or OpenAI), and a language model (Claude or GPT) that reads every take for retakes and story order, through the Vercel AI SDK, chosen by which keys are set.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,

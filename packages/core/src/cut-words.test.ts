@@ -19,8 +19,8 @@ describe("first draft from word times", () => {
       5,
     );
     expect(draft.spans).toEqual([
-      { start: 0.94, end: 1.46 },
-      { start: 3.54, end: 4.06 },
+      { start: 0.98, end: 1.44 },
+      { start: 3.58, end: 4.04 },
     ]);
   });
 
@@ -42,7 +42,7 @@ describe("first draft from word times", () => {
       ],
     };
     const retakes = [{ from: 0, to: 3, note: "said again" }];
-    expect(planFirstDraft(transcript, 5, { retakes }).spans).toEqual([{ start: 2.14, end: 4.06 }]);
+    expect(planFirstDraft(transcript, 5, { retakes }).spans).toEqual([{ start: 2.18, end: 4.04 }]);
     const tokens = labelSpeech(transcript, retakes);
     expect(tokens.filter((token) => token.retake).map((token) => token.text)).toEqual([
       "so",
@@ -51,6 +51,28 @@ describe("first draft from word times", () => {
       "want",
     ]);
     expect(tokens[4]?.retake).toBeUndefined();
+  });
+
+  it("closes every pause over 0.12s, so the next word starts as the last one ends", () => {
+    const draft = planFirstDraft(
+      {
+        words: [
+          { text: "one", start: 0.5, end: 0.8 },
+          // 0.1s: the breath inside a sentence stays.
+          { text: "two.", start: 0.9, end: 1.3 },
+          // 0.3s between sentences: down to 0.06s of air at the join.
+          { text: "Three", start: 1.6, end: 2.0 },
+        ],
+      },
+      3,
+    );
+    expect(draft.spans).toEqual([
+      { start: 0.48, end: 1.34 },
+      { start: 1.58, end: 2.04 },
+    ]);
+    const [first, second] = draft.spans;
+    // At the join the air is the tail of "two." (0.04s) and the lead of "Three" (0.02s).
+    expect(Math.round((first!.end - 1.3 + (1.6 - second!.start)) * 1000) / 1000).toBe(0.06);
   });
 
   it("keeps like when it sits inside a tight phrase", () => {
@@ -64,7 +86,7 @@ describe("first draft from word times", () => {
       },
       1.5,
     );
-    expect(draft.spans).toEqual([{ start: 0.14, end: 1.16 }]);
+    expect(draft.spans).toEqual([{ start: 0.18, end: 1.14 }]);
   });
 
   it("keeps a tight leading like and a tight trailing like", () => {
@@ -77,7 +99,7 @@ describe("first draft from word times", () => {
       },
       1.2,
     );
-    expect(leading.spans).toEqual([{ start: 0.14, end: 0.96 }]);
+    expect(leading.spans).toEqual([{ start: 0.18, end: 0.94 }]);
 
     const trailing = planFirstDraft(
       {
@@ -88,7 +110,7 @@ describe("first draft from word times", () => {
       },
       1,
     );
-    expect(trailing.spans).toEqual([{ start: 0.14, end: 0.76 }]);
+    expect(trailing.spans).toEqual([{ start: 0.18, end: 0.74 }]);
   });
 
   it("drops like when a pause sets it apart from the words on both sides", () => {
@@ -103,8 +125,8 @@ describe("first draft from word times", () => {
       2.6,
     );
     expect(draft.spans).toEqual([
-      { start: 0.04, end: 0.46 },
-      { start: 1.94, end: 2.36 },
+      { start: 0.08, end: 0.44 },
+      { start: 1.98, end: 2.34 },
     ]);
   });
 
@@ -119,24 +141,24 @@ describe("first draft from word times", () => {
       3,
     );
     expect(draft.spans).toEqual([
-      { start: 0.14, end: 0.56 },
-      { start: 1.94, end: 2.46 },
+      { start: 0.18, end: 0.54 },
+      { start: 1.98, end: 2.44 },
     ]);
   });
 
   it("keeps the content word when one token mixes a filler with speech", () => {
     const draft = planFirstDraft({ words: [{ text: "um hello", start: 0.2, end: 1.2 }] }, 1.5);
-    expect(draft.spans).toEqual([{ start: 0.7, end: 1.26 }]);
+    expect(draft.spans).toEqual([{ start: 0.7, end: 1.24 }]);
   });
 
   it("keeps a non-Latin transcript as speech", () => {
     const draft = planFirstDraft({ words: [{ text: "नमस्ते", start: 0.4, end: 1.0 }] }, 1.5);
-    expect(draft.spans).toEqual([{ start: 0.34, end: 1.06 }]);
+    expect(draft.spans).toEqual([{ start: 0.38, end: 1.04 }]);
   });
 
   it("drops the silence after the last word", () => {
     const draft = planFirstDraft({ words: [{ text: "hello", start: 0, end: 0.5 }] }, 2);
-    expect(draft.spans).toEqual([{ start: 0, end: 0.56 }]);
+    expect(draft.spans).toEqual([{ start: 0, end: 0.54 }]);
   });
 
   it("refuses a transcript that is only filler", () => {

@@ -3,7 +3,7 @@
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { labelSpeech, type RetakeCut, type SpeechToken, type Transcript } from "@invook/core";
+import { labelSpeech, type SpeechToken, type StoryPlan, type Transcript } from "@invook/core";
 import {
   audioPeaks,
   contactSheet,
@@ -47,15 +47,27 @@ export function createAnalysisCache(): AnalysisCache {
 /** Waveform values per second of source time, for drawing a source's sound. */
 export const PEAKS_PER_SECOND = 50;
 
+/** The shortest drop in the sound found as a pause, so a cut without word times stays tight. */
+const QUIET_SECONDS = 0.25;
+
 export type MediaWorkspaceOptions = {
   readonly runner: FfmpegRunner;
   /** Folder for renders. It must exist or be creatable. */
   readonly workDir: string;
   /** Word times for a source, or null when no speech service is configured. */
   readonly transcribe: ((source: MediaSource) => Promise<Transcript>) | null;
-  /** Reads a source's words for retakes, or null when no language model is configured. */
-  readonly findRetakes?:
-    ((source: MediaSource, words: readonly SpeechToken[]) => Promise<readonly RetakeCut[]>) | null;
+  /**
+   * Reads several sources' words together as an editor would, or null when no
+   * language model is configured.
+   */
+  readonly readStory?:
+    | ((
+        recordings: readonly {
+          readonly source: MediaSource;
+          readonly words: readonly SpeechToken[];
+        }[],
+      ) => Promise<StoryPlan>)
+    | null;
   /** Keeps a rendered file: stores it and says where the client can fetch it. */
   readonly publish: (render: {
     readonly path: string;
@@ -82,7 +94,7 @@ export class MediaWorkspace implements EditorWorkspace {
   private readonly items: MediaSource[] = [];
   private current: Timeline | null;
   private readonly transcripts = new Map<string, Promise<Transcript>>();
-  private readonly retakeCuts = new Map<string, Promise<readonly RetakeCut[]>>();
+  private readonly stories = new Map<string, Promise<StoryPlan>>();
   private readonly analysis: AnalysisCache;
   private renders = 0;
   private lastRender: RenderedCut | null = null;
@@ -165,18 +177,25 @@ export class MediaWorkspace implements EditorWorkspace {
     return cached(this.transcripts, sourceId, () => transcribe(source));
   }
 
-  canFindRetakes(): boolean {
-    return this.canTranscribe() && Boolean(this.options.findRetakes);
+  canReadStory(): boolean {
+    return this.canTranscribe() && Boolean(this.options.readStory);
   }
 
-  retakes(sourceId: string): Promise<readonly RetakeCut[]> {
-    const source = this.find(sourceId);
-    const find = this.options.findRetakes;
-    if (!find) {
+  story(sourceIds: readonly string[]): Promise<StoryPlan> {
+    const sources = sourceIds.map((id) => this.find(id));
+    const read = this.options.readStory;
+    if (!read) {
       return Promise.reject(new Error("No language model is configured on the server."));
     }
-    return cached(this.retakeCuts, sourceId, async () =>
-      find(source, labelSpeech(await this.transcript(sourceId))),
+    return cached(this.stories, sourceIds.join(","), async () =>
+      read(
+        await Promise.all(
+          sources.map(async (source) => ({
+            source,
+            words: labelSpeech(await this.transcript(source.id)),
+          })),
+        ),
+      ),
     );
   }
 
@@ -189,6 +208,7 @@ export class MediaWorkspace implements EditorWorkspace {
       detectSilences(this.options.runner, {
         path: source.path,
         durationSeconds: source.durationSeconds,
+        minSeconds: QUIET_SECONDS,
       }),
     );
   }

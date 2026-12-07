@@ -14,6 +14,8 @@ import {
   planRender,
   probeMediaFile,
   renderClips,
+  soundArgs,
+  soundPieces,
 } from "./timeline.js";
 
 const runner = createProcessFfmpegRunner();
@@ -44,71 +46,82 @@ function counting(): { runner: FfmpegRunner; parts: () => number } {
   };
 }
 
+/** A real render runs several ffmpeg processes: the parts, the sound, then the join. */
+const RENDER_TIMEOUT_MS = 30_000;
+
 describe("timeline render", () => {
-  it("joins clips from a tall video with sound and a wide video without sound", async () => {
-    const tall = await sample("tall.mp4", "320x568", true, 4);
-    const wide = await sample("wide.mp4", "480x270", false, 3);
-    const sources = [
-      { id: "tall", path: tall, info: await probeMediaFile(runner, tall) },
-      { id: "wide", path: wide, info: await probeMediaFile(runner, wide) },
-    ];
-    const output = join(directory, "out.mp4");
-    const info = await renderClips(runner, {
-      sources,
-      clips: [
-        { sourceId: "tall", in: 0, out: 1 },
-        { sourceId: "wide", in: 1, out: 2 },
-        { sourceId: "tall", in: 3, out: 4 },
-      ],
-      outputPath: output,
-    });
-    expect(info.durationSeconds).toBeGreaterThan(2.9);
-    expect(info.durationSeconds).toBeLessThan(3.15);
-    expect(info.width).toBe(320);
-    expect(info.height).toBe(568);
-    expect(info.hasAudio).toBe(true);
+  it(
+    "joins clips from a tall video with sound and a wide video without sound",
+    { timeout: RENDER_TIMEOUT_MS },
+    async () => {
+      const tall = await sample("tall.mp4", "320x568", true, 4);
+      const wide = await sample("wide.mp4", "480x270", false, 3);
+      const sources = [
+        { id: "tall", path: tall, info: await probeMediaFile(runner, tall) },
+        { id: "wide", path: wide, info: await probeMediaFile(runner, wide) },
+      ];
+      const output = join(directory, "out.mp4");
+      const info = await renderClips(runner, {
+        sources,
+        clips: [
+          { sourceId: "tall", in: 0, out: 1 },
+          { sourceId: "wide", in: 1, out: 2 },
+          { sourceId: "tall", in: 3, out: 4 },
+        ],
+        outputPath: output,
+      });
+      expect(info.durationSeconds).toBeGreaterThan(2.9);
+      expect(info.durationSeconds).toBeLessThan(3.15);
+      expect(info.width).toBe(320);
+      expect(info.height).toBe(568);
+      expect(info.hasAudio).toBe(true);
 
-    const frame = await extractFrame(runner, { path: output, time: 1.5, maxHeight: 200 });
-    expect([...frame.slice(0, 2)]).toEqual([0xff, 0xd8]);
-  });
+      const frame = await extractFrame(runner, { path: output, time: 1.5, maxHeight: 200 });
+      expect([...frame.slice(0, 2)]).toEqual([0xff, 0xd8]);
+    },
+  );
 
-  it("keeps rendered parts, so a second render only joins and an edit re-renders one part", async () => {
-    const talk = await sample("talk.mp4", "320x568", true, 8);
-    const sources = [{ id: "s1", path: talk, info: await probeMediaFile(runner, talk) }];
-    const cache = createPartCache(join(directory, "parts"));
-    const clips = [
-      { sourceId: "s1", in: 0.5, out: 1.5 },
-      { sourceId: "s1", in: 5, out: 6 },
-    ];
-    const first = counting();
-    await renderClips(first.runner, {
-      sources,
-      clips,
-      outputPath: join(directory, "a.mp4"),
-      cache,
-    });
-    expect(first.parts()).toBe(2);
+  it(
+    "keeps rendered parts, so a second render only joins and an edit re-renders one part",
+    { timeout: RENDER_TIMEOUT_MS },
+    async () => {
+      const talk = await sample("talk.mp4", "320x568", true, 8);
+      const sources = [{ id: "s1", path: talk, info: await probeMediaFile(runner, talk) }];
+      const cache = createPartCache(join(directory, "parts"));
+      const clips = [
+        { sourceId: "s1", in: 0.5, out: 1.5 },
+        { sourceId: "s1", in: 5, out: 6 },
+      ];
+      const first = counting();
+      await renderClips(first.runner, {
+        sources,
+        clips,
+        outputPath: join(directory, "a.mp4"),
+        cache,
+      });
+      expect(first.parts()).toBe(2);
 
-    const again = counting();
-    const info = await renderClips(again.runner, {
-      sources,
-      clips,
-      outputPath: join(directory, "b.mp4"),
-      cache,
-    });
-    expect(again.parts()).toBe(0);
-    expect(info.durationSeconds).toBeGreaterThan(1.95);
-    expect(info.durationSeconds).toBeLessThan(2.1);
+      const again = counting();
+      const info = await renderClips(again.runner, {
+        sources,
+        clips,
+        outputPath: join(directory, "b.mp4"),
+        cache,
+      });
+      expect(again.parts()).toBe(0);
+      expect(info.durationSeconds).toBeGreaterThan(1.95);
+      expect(info.durationSeconds).toBeLessThan(2.1);
 
-    const edited = counting();
-    await renderClips(edited.runner, {
-      sources,
-      clips: [clips[0]!, { sourceId: "s1", in: 5, out: 6.5 }],
-      outputPath: join(directory, "c.mp4"),
-      cache,
-    });
-    expect(edited.parts()).toBe(1);
-  });
+      const edited = counting();
+      await renderClips(edited.runner, {
+        sources,
+        clips: [clips[0]!, { sourceId: "s1", in: 5, out: 6.5 }],
+        outputPath: join(directory, "c.mp4"),
+        cache,
+      });
+      expect(edited.parts()).toBe(1);
+    },
+  );
 
   it("plans parts on the frame grid, seeking past long gaps", () => {
     const info = { durationSeconds: 120, width: 2160, height: 3840, hasAudio: true, fps: 29.97 };
@@ -145,9 +158,44 @@ describe("timeline render", () => {
     ]);
     const graph = args[args.indexOf("-filter_complex") + 1]!;
     expect(graph).toContain("trim=start=2.200:end=3.000");
-    expect(graph).toContain("atrim=end_sample=72000");
-    expect(graph).toContain("concat=n=2:v=1:a=1[v][a]");
+    expect(graph).toContain("concat=n=2:v=1:a=0[v]");
+    expect(args).toContain("-an");
+    expect(soundPieces(plan).map((piece) => [piece.sourceId, piece.in, piece.samples])).toEqual([
+      ["a", 1, 72000],
+      ["a", 3.2, 38400],
+      ["a", 9, 48000],
+      ["b", 0, 48000],
+    ]);
     expect(() => planRender([], [], "1080p")).toThrow("nothing on the timeline");
+  });
+
+  it("crossfades the sound over every join, centred on the cut", () => {
+    const info = { durationSeconds: 60, width: 1080, height: 1920, hasAudio: true, fps: 30 };
+    const sources = [
+      { id: "a", path: "/a.mov", info },
+      { id: "b", path: "/b.mov", info: { ...info, hasAudio: false } },
+    ];
+    const pieces = [
+      { sourceId: "a", in: 0.01, samples: 4800 },
+      { sourceId: "a", in: 2, samples: 4800 },
+      { sourceId: "b", in: 5, samples: 4800 },
+    ];
+    const args = soundArgs(pieces, sources, { lead: true, tail: false }, "/sound.wav");
+    // Only the source with sound is read, once, split between its pieces.
+    expect(args.filter((arg) => arg === "-i")).toHaveLength(1);
+    const graph = args[args.indexOf("-filter_complex") + 1]!;
+    expect(graph).toContain("asplit=2[s0_0][s0_1]");
+    // 25 ms either side of each cut; the first piece starts before the source, so it is padded.
+    expect(graph).toContain(
+      "[s0_0]atrim=start=0.000000:end=0.185000,asetpts=PTS-STARTPTS,adelay=delays=720S:all=1,apad=whole_len=7200,atrim=end_sample=7200[p0]",
+    );
+    expect(graph).toContain("[s0_1]atrim=start=1.975000:end=2.175000");
+    // The last piece has no sound of its own and no tail, so it fades out at the very end.
+    expect(graph).toContain(
+      "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=end_sample=6000,afade=t=out:st=0.113000:d=0.012000[p2]",
+    );
+    expect(graph).toContain("[p0][p1]acrossfade=ns=2400:c1=qsin:c2=qsin[x1]");
+    expect(graph).toContain("[x1][p2]acrossfade=ns=2400:c1=qsin:c2=qsin[sound]");
   });
 
   it("caps the export's short side, keeping the shape", () => {

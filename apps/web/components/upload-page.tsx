@@ -213,7 +213,8 @@ export function UploadPage() {
         </span>
         <span className="text-sm text-muted-foreground">
           mp4 or mov, up to {Math.round(PHONE_VIDEO_BYTES / 1024 ** 3)} GB and 15 minutes each.
-          Several takes play in name order; you can reorder them in the editor.
+          Several takes start in name order, and the rough cut puts them in story order when the
+          server has a language model. You can move them in the editor.
         </span>
       </button>
       <input

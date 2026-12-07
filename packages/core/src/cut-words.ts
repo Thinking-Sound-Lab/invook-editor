@@ -52,10 +52,19 @@ const FILLER_PHRASES: readonly (readonly string[])[] = [
 const LIKE_PAUSE_SECONDS = 0.25;
 /** Words further apart than this are not the filler phrase they spell. */
 const PHRASE_GAP_SECONDS = 0.4;
-/** Keep a little audio around a word so a consonant is not clipped. */
-const WORD_PAD_SECONDS = 0.06;
-/** A gap between kept words longer than this is an air gap and is dropped. */
-const AIR_GAP_SECONDS = 0.4;
+/**
+ * Audio kept before a word. The exports and the preview also crossfade 25 ms
+ * either side of every cut, so the sound just before this still fades in.
+ */
+export const LEAD_PAD_SECONDS = 0.02;
+/** Audio kept after a word: endings trail off, and word times tend to end early. */
+export const TAIL_PAD_SECONDS = 0.04;
+/**
+ * A gap between kept words longer than this is cut down to the padding, so
+ * the next word starts straight after the last one ends (0.06 s apart, with
+ * the sound of the two crossfading over the join).
+ */
+const AIR_GAP_SECONDS = 0.12;
 
 type Piece = {
   readonly token: string;
@@ -256,8 +265,8 @@ function contentSpans(
       continue;
     }
     previousPiece = piece;
-    let start = Math.max(0, piece.start - WORD_PAD_SECONDS);
-    let end = Math.min(durationSeconds, piece.end + WORD_PAD_SECONDS);
+    let start = Math.max(0, piece.start - LEAD_PAD_SECONDS);
+    let end = Math.min(durationSeconds, piece.end + TAIL_PAD_SECONDS);
     for (const span of fillerSpans) {
       if (span.end <= start || span.start >= end) {
         continue;

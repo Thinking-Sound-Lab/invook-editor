@@ -30,12 +30,15 @@ import {
 import { captionFonts, drawOverlays, loadCaptionFonts } from "./caption-draw";
 import { MotionRunner } from "./motion-runner";
 import {
+  EDGE_FADE_SECONDS,
+  JOIN_CROSSFADE_SECONDS,
+  SoundMixer,
   exportDimensions,
   exportFps,
   planExport,
+  shapeEnds,
   textureCoordinate,
   type ExportClip,
-  type ExportPiece,
   type ExportSize,
 } from "./export-plan";
 
@@ -68,8 +71,6 @@ export class BrowserExportUnavailable extends Error {
   override readonly name = "BrowserExportUnavailable";
 }
 
-/** A fade this long at each end of a clip removes the click where two clips join (as on the server). */
-const JOIN_FADE_SECONDS = 0.012;
 const CHANNELS = 2;
 
 type OpenSource = {
@@ -199,22 +200,36 @@ export async function exportInBrowser(options: {
     };
 
     let done = 0;
-    for (const piece of pieces) {
+    const sound = new SoundMixer(CHANNELS);
+    for (const [position, piece] of pieces.entries()) {
       options.signal?.throwIfAborted();
       const source = opened.get(piece.sourceId)!;
       // The piece's sound goes in first, so the file writer never waits on it.
-      const sound = await pieceSound(source, piece, fps, sampleRate);
-      const soundSample = new AudioSample({
-        data: sound,
-        format: "f32-planar",
-        numberOfChannels: CHANNELS,
+      const length = Math.round((piece.frames * sampleRate) / fps);
+      const half = Math.round((JOIN_CROSSFADE_SECONDS / 2) * sampleRate);
+      const before = position > 0 ? half : 0;
+      const after = position < pieces.length - 1 ? half : 0;
+      const stretch = await sourceSound(
+        source,
+        piece.in - before / sampleRate,
+        length + before + after,
         sampleRate,
-        timestamp: piece.outputStart,
-      });
-      try {
-        await audioOut.add(soundSample);
-      } finally {
-        soundSample.close();
+      );
+      shapeEnds(stretch, CHANNELS, before, after, Math.round(EDGE_FADE_SECONDS * sampleRate));
+      const ready = sound.add(stretch, before, length, after);
+      if (ready) {
+        const soundSample = new AudioSample({
+          data: ready.data,
+          format: "f32-planar",
+          numberOfChannels: CHANNELS,
+          sampleRate,
+          timestamp: ready.start / sampleRate,
+        });
+        try {
+          await audioOut.add(soundSample);
+        } finally {
+          soundSample.close();
+        }
       }
       // One source frame per output frame: the one on screen at the middle of it.
       const times = Array.from(
@@ -325,26 +340,25 @@ async function addFrame(
 }
 
 /**
- * The piece's sound as planar stereo at the export's sample rate, exactly as
- * long as its frames, with a short fade at each end. Silence where the source
- * has no sound.
+ * `frames` samples of a source's sound from source time `from`, as planar
+ * stereo at the export's sample rate. Silence before the source starts, after
+ * it ends, or when it has no sound.
  */
-async function pieceSound(
+async function sourceSound(
   source: OpenSource,
-  piece: ExportPiece,
-  fps: number,
+  from: number,
+  frames: number,
   sampleRate: number,
 ): Promise<Float32Array> {
-  const frames = Math.round((piece.frames * sampleRate) / fps);
   const out = new Float32Array(frames * CHANNELS);
   if (!source.audio) {
     return out;
   }
-  const start = source.offset + piece.in;
+  const start = source.offset + from;
   const end = start + frames / sampleRate;
   // Gather the decoded sound around the piece, then read it at the export's rate.
   const chunks: { timestamp: number; rate: number; channels: Float32Array[] }[] = [];
-  for await (const sample of source.audio.samples(start, end + 0.05)) {
+  for await (const sample of source.audio.samples(Math.max(0, start), end + 0.05)) {
     const length = sample.numberOfFrames;
     const channels: Float32Array[] = [];
     for (let channel = 0; channel < Math.min(CHANNELS, sample.numberOfChannels); channel += 1) {
@@ -382,12 +396,6 @@ async function pieceSound(
       const above = Math.min(total - 1, below + 1);
       const mix = position - below;
       plane[index] = joined[below]! * (1 - mix) + joined[above]! * mix;
-    }
-    const fade = Math.min(Math.round(JOIN_FADE_SECONDS * sampleRate), Math.floor(frames / 4));
-    for (let index = 0; index < fade; index += 1) {
-      const gain = index / fade;
-      plane[index]! *= gain;
-      plane[frames - 1 - index]! *= gain;
     }
   }
   return out;

@@ -12,7 +12,7 @@ import {
   isUncut,
   layoutCut,
   moveEdge,
-  moveSource,
+  moveStretch,
   outputToSource,
   outputToX,
   placeCut,
@@ -21,6 +21,8 @@ import {
   segmentAt,
   sourceToOutput,
   stepFrames,
+  stretchPlace,
+  stretchesOf,
   type CutSource,
 } from "./cut-model";
 
@@ -111,8 +113,9 @@ describe("cut model", () => {
     expect(restored.kept["s1"]).toEqual([{ start: 1, end: 9 }]);
     const removed = removeSpan(roughCut, "s1", 0);
     expect(removed.kept["s1"]).toEqual([{ start: 4, end: 9 }]);
-    expect(moveSource(roughCut, "s2", -1).order).toEqual(["s2", "s1"]);
-    expect(moveSource(roughCut, "s2", 1)).toBe(roughCut);
+    // In recorded order each video is one stretch, so moving a piece moves its video.
+    expect(moveStretch(roughCut, "s2", 0, -1).order).toEqual(["s2", "s1"]);
+    expect(moveStretch(roughCut, "s2", 0, 1)).toBe(roughCut);
   });
 
   it("lays the strip out to scale, folding removed parts when they are hidden", () => {
@@ -125,5 +128,95 @@ describe("cut model", () => {
     expect(segmentAt(folded, 15)).toMatchObject({ kind: "kept", index: 0 });
     expect(outputToX(folded, 0)).toBe(FOLDED_GAP_PX);
     expect(outputToX(folded, 2.5)).toBe(2 * FOLDED_GAP_PX + 25);
+  });
+
+  describe("in story order", () => {
+    // The rough cut moved 6-8s of the talk (a hook) to the front.
+    const story = cutFromClips(sources, [
+      { sourceId: "s1", in: 6, out: 8 },
+      { sourceId: "s1", in: 1, out: 3 },
+      { sourceId: "s1", in: 4, out: 5.5 },
+      { sourceId: "s2", in: 0, out: 4 },
+    ]);
+
+    it("keeps the order, never plays a sound twice, and joins pieces that continue", () => {
+      expect(clipsFromCut(story).map((clip) => clip.in)).toEqual([6, 1, 4, 0]);
+      expect(story.kept["s1"]).toEqual([
+        { start: 1, end: 3 },
+        { start: 4, end: 5.5 },
+        { start: 6, end: 8 },
+      ]);
+      const twice = cutFromClips(sources, [
+        { sourceId: "s1", in: 2, out: 6 },
+        { sourceId: "s1", in: 0, out: 3 },
+        { sourceId: "s1", in: 6, out: 7 },
+      ]);
+      // 0-3 loses the 2-3 already played; 6-7 continues 2-6 but does not play next to it.
+      expect(clipsFromCut(twice).map((clip) => [clip.in, clip.out])).toEqual([
+        [2, 6],
+        [0, 2],
+        [6, 7],
+      ]);
+      const next = cutFromClips(sources, [
+        { sourceId: "s1", in: 2, out: 6 },
+        { sourceId: "s1", in: 6, out: 7 },
+      ]);
+      expect(clipsFromCut(next)).toEqual([{ sourceId: "s1", in: 2, out: 7 }]);
+    });
+
+    it("maps time through pieces that play out of order", () => {
+      const placed = placeCut(story);
+      expect(placed.map((span) => span.index)).toEqual([2, 0, 1, 0]);
+      expect(sourceToOutput(placed, "s1", 7)).toBe(1);
+      expect(sourceToOutput(placed, "s1", 2)).toBe(3);
+      // Removed time resumes where the video's next span plays, wherever that is.
+      expect(sourceToOutput(placed, "s1", 5.8)).toBe(0);
+      expect(sourceToOutput(placed, "s1", 9)).toBe(2);
+    });
+
+    it("splits the strip into stretches, each removed part beside the piece it follows", () => {
+      expect(stretchesOf(story).map((stretch) => stretch.length)).toEqual([1, 2, 1]);
+      const layout = layoutCut(story, sources, 10, true);
+      expect(layout.blocks.map((block) => [block.sourceId, block.take])).toEqual([
+        ["s1", 1],
+        ["s1", 1],
+        ["s2", 2],
+      ]);
+      const parts = (index: number) =>
+        layout.blocks[index]!.segments.map((segment) => `${segment.kind} ${segment.start}`);
+      expect(parts(0)).toEqual(["kept 6", "gap 8"]);
+      expect(parts(1)).toEqual(["gap 0", "kept 1", "gap 3", "kept 4", "gap 5.5"]);
+      expect(layout.blocks[1]!.x).toBe(20 + 20 + 16);
+    });
+
+    it("trims up to the video's neighbouring spans and restores beside the piece before", () => {
+      // The end of 4-5.5 stops at the hook, which plays elsewhere, without joining it.
+      const trimmed = moveEdge(story, talk, 1, "end", 7);
+      expect(trimmed.kept["s1"]).toEqual([
+        { start: 1, end: 3 },
+        { start: 4, end: 6 },
+        { start: 6, end: 8 },
+      ]);
+      expect(clipsFromCut(trimmed)).toHaveLength(4);
+      const restored = restoreGap(story, "s1", { start: 5.5, end: 6 });
+      expect(clipsFromCut(restored).map((clip) => [clip.in, clip.out])).toEqual([
+        [6, 8],
+        [1, 3],
+        [4, 6],
+        [0, 4],
+      ]);
+    });
+
+    it("moves a stretch, and lays out a video that plays nothing at the end", () => {
+      const hookLater = moveStretch(story, "s1", 2, 1);
+      expect(clipsFromCut(hookLater).map((clip) => clip.in)).toEqual([1, 4, 6, 0]);
+      expect(stretchPlace(hookLater, "s1", 2)).toBe(0);
+      expect(stretchesOf(hookLater)).toHaveLength(2);
+      const dropped = cutFromClips(sources, [{ sourceId: "s2", in: 0, out: 4 }]);
+      const layout = layoutCut(dropped, sources, 10, true);
+      expect(layout.blocks.map((block) => block.sourceId)).toEqual(["s2", "s1"]);
+      expect(layout.blocks[1]!.segments).toMatchObject([{ kind: "gap", start: 0, end: 10 }]);
+      expect(restoreGap(dropped, "s1", { start: 0, end: 10 }).order).toEqual(["s2", "s1"]);
+    });
   });
 });

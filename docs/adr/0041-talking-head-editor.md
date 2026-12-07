@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0041: A talking-head editor in the web app
 
-- Status: accepted. Exports moved to the device, with the server as the fallback, in [ADR 0043](0043-export-on-the-device.md).
+- Status: accepted. Exports moved to the device, with the server as the fallback, in [ADR 0043](0043-export-on-the-device.md). The rough cut became tight and the editor keeps pieces in story order in [ADR 0049](0049-tight-first-pass-in-story-order.md).
 - Date: 2026-12-01
 
 ## Context

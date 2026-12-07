@@ -19,6 +19,8 @@ export type {
   Transcript,
   TranscriptWord,
 } from "./cut-words.js";
+export { planStoryCut } from "./story.js";
+export type { StoryClip, StoryCut, StoryPlan, StorySource, StoryStart } from "./story.js";
 export { callOperation } from "./dispatch.js";
 export {
   ACCESS_TOKEN_SECONDS,

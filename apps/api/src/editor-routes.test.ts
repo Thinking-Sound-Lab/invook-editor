@@ -22,7 +22,7 @@ describe("the web editor's routes", () => {
       origin,
       uploadSecret: "secret",
       speech: null,
-      retakes: null,
+      story: null,
     });
     const key = (await (
       await app.request("/v1/dev/keys", {
@@ -221,7 +221,7 @@ describe("the web editor's routes", () => {
     expect((await app.request(`/v1/projects/${projectId}/editor`)).status).toBe(401);
   });
 
-  it("drops a retake with the language model once, and marks its words for the editor", async () => {
+  it("reads the story with the language model once, and marks retakes for the editor", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     let reads = 0;
     const app = createApp({
@@ -242,11 +242,12 @@ describe("the web editor's routes", () => {
           ],
         }),
       },
-      retakes: {
+      story: {
         model: "test:reader",
-        find: async (words) => {
+        read: async (recordings) => {
           reads += 1;
-          expect(words.map((word) => word.text)).toEqual([
+          expect(recordings.map((recording) => recording.id)).toEqual(["s1"]);
+          expect(recordings[0]!.words.map((word) => word.text)).toEqual([
             "so",
             "today",
             "so",
@@ -254,7 +255,12 @@ describe("the web editor's routes", () => {
             "we",
             "start.",
           ]);
-          return [{ from: 0, to: 1, note: "said again at 2.6s" }];
+          return {
+            summary: "Where we start.",
+            changes: "Kept the recorded order.",
+            cuts: { s1: [{ from: 0, to: 1, note: "said again at 2.6s" }] },
+            order: [],
+          };
         },
       },
     });
@@ -300,7 +306,7 @@ describe("the web editor's routes", () => {
       (await (
         await app.request(`/v1/projects/${projectId}/editor`, { headers: auth })
       ).json()) as EditorState;
-    expect((await editor()).findsRetakes).toBe(true);
+    expect((await editor()).readsStory).toBe(true);
 
     const cut = async () =>
       (await (
@@ -313,8 +319,9 @@ describe("the web editor's routes", () => {
     const first = await cut();
     expect(first.text).toContain("Draft for s1 from word times, without retakes");
     expect(first.text).toContain('retake: "so today"');
+    expect(first.text).toContain("What it says: Where we start.");
     const state = await editor();
-    expect(state.clips).toEqual([{ sourceId: "s1", in: 2.54, out: 3.5 }]);
+    expect(state.clips).toEqual([{ sourceId: "s1", in: 2.58, out: 3.49 }]);
     expect(state.sources[0]!.words!.map((word) => Boolean(word.retake))).toEqual([
       true,
       true,

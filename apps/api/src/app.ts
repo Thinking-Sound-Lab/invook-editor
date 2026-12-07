@@ -6,10 +6,10 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { cors } from "hono/cors";
 import { Hono, type Context } from "hono";
 import {
-  retakeFinderFromEnv,
   speechServiceFromEnv,
-  type RetakeFinder,
+  storyReaderFromEnv,
   type SpeechService,
+  type StoryReader,
 } from "@invook/ai-models";
 import { matchRest } from "@invook/contract";
 import { editingTool } from "@invook/editor";
@@ -55,8 +55,11 @@ export interface AppOptions {
   readonly uploadSecret?: string;
   /** Word times for the editing tools. Read from the environment when omitted; null turns them off. */
   readonly speech?: SpeechService | null;
-  /** Finds retakes for the rough cut. Read from the environment when omitted; null turns it off. */
-  readonly retakes?: RetakeFinder | null;
+  /**
+   * Reads the transcripts for the rough cut: retakes across takes, and the
+   * order. Read from the environment when omitted; null turns it off.
+   */
+  readonly story?: StoryReader | null;
   /** Signs links that play a render without signing in. Defaults to the upload secret. */
   readonly mediaSecret?: string;
   /**
@@ -189,8 +192,7 @@ export function createApp(options: AppOptions = {}): Hono {
     },
   };
   const speech = options.speech === undefined ? speechServiceFromEnv(process.env) : options.speech;
-  const retakes =
-    options.retakes === undefined ? retakeFinderFromEnv(process.env) : options.retakes;
+  const story = options.story === undefined ? storyReaderFromEnv(process.env) : options.story;
   const mediaSecret =
     options.mediaSecret ??
     acceptUploadSecret(process.env.INVOOK_MEDIA_SECRET) ??
@@ -208,7 +210,7 @@ export function createApp(options: AppOptions = {}): Hono {
     options.projectWorkspaces ??
     new ProjectWorkspaces({
       speech,
-      retakes,
+      story,
       watchUrl: (assetId) => {
         const expires = Date.now() + MEDIA_LINK_MS;
         const query = new URLSearchParams({

@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { labelSpeech, planFirstDraft, type RetakeCut, type SpeechToken } from "@invook/core";
+import {
+  labelSpeech,
+  planStoryCut,
+  type RetakeCut,
+  type SpeechToken,
+  type StoryClip,
+  type StoryPlan,
+  type Transcript,
+} from "@invook/core";
 import {
   CAPTION_POSITIONS,
   DEFAULT_ZOOM_SCALE,
@@ -19,6 +27,7 @@ import {
   planZooms,
   timelineDuration,
   timelineEditSchema,
+  videoClips,
   zoomItems,
   type LayerItem,
   type PlayedSpan,
@@ -42,9 +51,9 @@ const MAX_LISTED_ITEMS = 30;
 const MAX_LISTED_SPANS = 80;
 const MAX_CLIP_TEXT = 180;
 /** Without word times, pauses at least this long come out of the rough cut. */
-const SILENCE_CUT_SECONDS = 0.5;
-/** Without word times, this much of each pause stays so speech is not clipped. */
-const SILENCE_PAD_SECONDS = 0.12;
+const SILENCE_CUT_SECONDS = 0.25;
+/** Without word times, this much of each pause stays on each side so speech is not clipped. */
+const SILENCE_PAD_SECONDS = 0.03;
 
 export type ToolImage = { readonly label: string; readonly jpeg: Uint8Array };
 
@@ -139,6 +148,18 @@ function sourcesOnTimeline(workspace: EditorWorkspace): SourceVideo[] {
   return order;
 }
 
+/**
+ * Every source: those on the timeline in the order they first play, then any
+ * the cut leaves out, in the order they were added.
+ */
+function everySource(workspace: EditorWorkspace): SourceVideo[] {
+  const playing = sourcesOnTimeline(workspace);
+  return [
+    ...playing,
+    ...workspace.sources().filter((video) => !playing.some((item) => item.id === video.id)),
+  ];
+}
+
 /** The cut's clips as they play, for placing layers. */
 function playedSpans(timeline: Timeline): PlayedSpan[] {
   return placeClips(timeline).map((clip) => ({
@@ -188,60 +209,186 @@ const LAYERS_NOT_RENDERED =
 
 type Draft = {
   readonly video: SourceVideo;
-  readonly kept: { start: number; end: number }[];
+  /** The spans kept, in source order. */
+  readonly kept: readonly { start: number; end: number }[];
   readonly removed: Removal[];
   readonly method: string;
+  /** Whether this source's clips are replaced. False leaves them as they were. */
+  readonly replace: boolean;
 };
 
-/**
- * The automatic cut of one source: from word times when there are any, else
- * from the sound level. With a language model it also drops retakes.
- */
-async function draftFor(
-  workspace: EditorWorkspace,
-  video: SourceVideo,
-  findRetakes: boolean,
-): Promise<Draft> {
-  let transcript: Awaited<ReturnType<EditorWorkspace["transcript"]>> | null = null;
-  let failure = "";
-  if (workspace.canTranscribe() && video.hasAudio) {
-    try {
-      transcript = await workspace.transcript(video.id);
-    } catch (error) {
-      failure = error instanceof Error ? error.message : "the speech service failed";
-    }
+/** Clips that take the place of some sources' clips on the timeline, as one block. */
+type Block = { readonly sourceIds: readonly string[]; readonly clips: readonly StoryClip[] };
+
+type Heard = {
+  readonly video: SourceVideo;
+  readonly transcript: Transcript | null;
+  /** Why there are no word times, when the speech service failed. */
+  readonly failure: string;
+};
+
+async function hear(workspace: EditorWorkspace, video: SourceVideo): Promise<Heard> {
+  if (!workspace.canTranscribe() || !video.hasAudio) {
+    return { video, transcript: null, failure: "" };
   }
-  if (transcript && labelSpeech(transcript).length > 0) {
-    let retakes: readonly RetakeCut[] = [];
-    let note = "";
-    if (findRetakes && workspace.canFindRetakes()) {
-      try {
-        retakes = await workspace.retakes(video.id);
-        note = retakes.length > 0 ? ", without retakes" : ", no retakes found";
-      } catch (error) {
-        note = ` (retakes not checked: ${error instanceof Error ? error.message : "the model failed"})`;
-      }
-    }
-    const kept = [...planFirstDraft(transcript, video.durationSeconds, { retakes }).spans];
+  try {
+    return { video, transcript: await workspace.transcript(video.id), failure: "" };
+  } catch (error) {
     return {
       video,
-      kept,
-      removed: removedSpans(kept, video.durationSeconds, labelSpeech(transcript, retakes)),
-      method: `from word times${note}`,
+      transcript: null,
+      failure: error instanceof Error ? error.message : "the speech service failed",
     };
   }
-  const quiet = await workspace.silences(video.id);
-  const kept = keepBetweenSilences(quiet, video.durationSeconds);
+}
+
+function speaks(heard: Heard): heard is Heard & { readonly transcript: Transcript } {
+  return heard.transcript !== null && labelSpeech(heard.transcript).length > 0;
+}
+
+/**
+ * The automatic cut of some sources. Sources with words are cut tight from
+ * them and, with a language model, read together as one story: retakes across
+ * every take come out and the pieces play in the order that makes the most
+ * sense. They play as one block. Each source without words is cut from its
+ * sound level and stays in its place.
+ */
+async function roughCutOf(
+  workspace: EditorWorkspace,
+  videos: readonly SourceVideo[],
+  options: { readonly retakes: boolean; readonly reorder: boolean },
+): Promise<{ drafts: Draft[]; blocks: Block[]; story: string[] }> {
+  // Each source is transcribed or measured at the same time.
+  const heard = await Promise.all(videos.map((video) => hear(workspace, video)));
+  // Takes in the order they play now, and in the order they were added: the
+  // recorded order the model is told about.
+  const playing = heard.filter(speaks);
+  const added = workspace.sources().map((item) => item.id);
+  const recorded = [...playing].sort(
+    (left, right) => added.indexOf(left.video.id) - added.indexOf(right.video.id),
+  );
+  const story: string[] = [];
+  let plan: StoryPlan | null = null;
+  if (playing.length > 0 && (options.retakes || options.reorder) && workspace.canReadStory()) {
+    try {
+      plan = await workspace.story(recorded.map((item) => item.video.id));
+    } catch (error) {
+      story.push(
+        `The language model did not read the story (${error instanceof Error ? error.message : "it failed"}), so no retakes were cut and the takes keep their order.`,
+      );
+    }
+  }
+  const retakesOf = (id: string): readonly RetakeCut[] =>
+    options.retakes ? (plan?.cuts[id] ?? []) : [];
+  // With the model's order, pieces play in it; without one, the takes keep the
+  // order they play in now, which the person or an agent may have set.
+  const ordered = options.reorder && plan !== null && plan.order.length > 0;
+  const cut = planStoryCut(
+    (ordered ? recorded : playing).map((item) => ({
+      id: item.video.id,
+      transcript: item.transcript,
+      durationSeconds: item.video.durationSeconds,
+      retakes: retakesOf(item.video.id),
+    })),
+    ordered ? plan!.order : [],
+  );
+  if (plan) {
+    if (plan.summary) {
+      story.push(`What it says: ${plan.summary}`);
+    }
+    story.push(
+      ...(cut.reordered
+        ? [
+            `Order: ${plan.changes || "Moved pieces so the story reads in order."}`,
+            "The clips now play out of recorded order; get_timeline lists them.",
+          ]
+        : ["Order: the recorded order."]),
+    );
+  }
+  const drafts: Draft[] = [];
+  const blocks: Block[] = [];
+  const told: string[] = [];
+  for (const item of heard) {
+    const { video } = item;
+    if (speaks(item)) {
+      const retakes = retakesOf(video.id);
+      const kept = cut.kept[video.id] ?? [];
+      const note =
+        !plan || !options.retakes
+          ? ""
+          : retakes.length > 0
+            ? ", without retakes"
+            : ", no retakes found";
+      drafts.push({
+        video,
+        kept,
+        removed: removedSpans(kept, video.durationSeconds, labelSpeech(item.transcript, retakes)),
+        method: `from word times${note}`,
+        // A take the model dropped as a whole comes off the timeline.
+        replace: kept.length > 0 || retakes.length > 0,
+      });
+      told.push(video.id);
+      continue;
+    }
+    const kept = keepBetweenSilences(await workspace.silences(video.id), video.durationSeconds);
+    drafts.push({
+      video,
+      kept,
+      removed: removedSpans(kept, video.durationSeconds, []),
+      method: item.failure
+        ? `from the sound level (word times failed: ${item.failure})`
+        : item.transcript
+          ? "from the sound level (no speech was found)"
+          : "from the sound level (no word times)",
+      replace: kept.length > 0,
+    });
+    blocks.push({
+      sourceIds: [video.id],
+      clips: kept.map((span) => ({ sourceId: video.id, ...span })),
+    });
+  }
+  const replaced = new Set(drafts.filter((draft) => draft.replace).map((draft) => draft.video.id));
+  const storyIds = told.filter((id) => replaced.has(id));
+  if (storyIds.length > 0) {
+    blocks.unshift({ sourceIds: storyIds, clips: cut.clips });
+  }
   return {
-    video,
-    kept,
-    removed: removedSpans(kept, video.durationSeconds, []),
-    method: failure
-      ? `from the sound level (word times failed: ${failure})`
-      : transcript
-        ? "from the sound level (no speech was found)"
-        : "from the sound level (no word times)",
+    drafts,
+    blocks: blocks.filter((block) => block.sourceIds.every((id) => replaced.has(id))),
+    story,
   };
+}
+
+/**
+ * The timeline's clips with each block in the place of the first clip of its
+ * sources. Other sources' clips stay where they are.
+ */
+function placeBlocks(
+  timeline: Timeline,
+  blocks: readonly Block[],
+): { sourceId: string; in: number; out: number }[] {
+  const placed = new Set<Block>();
+  const result: { sourceId: string; in: number; out: number }[] = [];
+  const put = (block: Block) => {
+    placed.add(block);
+    result.push(
+      ...block.clips.map((clip) => ({ sourceId: clip.sourceId, in: clip.start, out: clip.end })),
+    );
+  };
+  for (const clip of videoClips(timeline)) {
+    const block = blocks.find((item) => item.sourceIds.includes(clip.sourceId));
+    if (!block) {
+      result.push({ sourceId: clip.sourceId, in: clip.in, out: clip.out });
+    } else if (!placed.has(block)) {
+      put(block);
+    }
+  }
+  for (const block of blocks) {
+    if (!placed.has(block)) {
+      put(block);
+    }
+  }
+  return result;
 }
 
 export const editingTools: readonly EditingTool[] = [
@@ -269,9 +416,9 @@ export const editingTools: readonly EditingTool[] = [
           workspace.canTranscribe()
             ? "Word times: available through get_transcript."
             : "Word times: not configured. Use find_silences for pauses and look or contact_sheet for the picture.",
-          workspace.canFindRetakes()
-            ? "Retakes: rough_cut finds them with the server's language model."
-            : "Retakes: no language model on the server; read the transcript for lines said twice.",
+          workspace.canReadStory()
+            ? "Story: rough_cut reads every transcript with the server's language model, drops retakes across takes and puts the pieces in the order that makes the most sense."
+            : "Story: no language model on the server; read the transcripts for lines said twice and for the order.",
           `Timeline revision ${timeline.revision}: ${clock(timelineDuration(timeline))} long, ${placeClips(timeline).length} clips.`,
         ].join("\n"),
       );
@@ -390,28 +537,25 @@ export const editingTools: readonly EditingTool[] = [
     name: "rough_cut",
     title: "Make a rough cut",
     description:
-      "Make the automatic first draft. With word times it keeps the spoken words and drops leading and trailing silence, filler (um, uh, you know, I mean, a set-apart 'like') and pauses over 0.4s. " +
-      "When the server has a language model (list_sources says so) it also drops retakes: earlier attempts at a line the speaker said again, false starts and stumbles, keeping the last clean take. Set retakes=false to keep them. " +
+      "Make the automatic first draft, tight: with word times it keeps the spoken words and drops silence, filler (um, uh, you know, I mean, a set-apart 'like') and every pause over 0.12s, so each phrase starts as the last one ends; the sound crossfades over every join. " +
+      "When the server has a language model (list_sources says so) it reads every transcript together, as an editor: it drops retakes (lines said again, in the same take or another one, keeping the best delivery), false starts and stumbles, and puts the pieces in the order that makes the most sense, such as a hook said late moved to the front or takes recorded out of order. It keeps the recorded order unless there is a clear reason. " +
+      "Set retakes=false to keep every take, or reorder=false to keep the recorded order. " +
       `Without word times it drops pauses of ${SILENCE_CUT_SECONDS}s or more found from the sound level. ` +
-      "Give sourceId to cut one source; leave it out to cut every source on the timeline at once, keeping their order. " +
-      "With apply=true it replaces those sources' clips on the timeline in one revision. It lists every removed span with what it held, so you can restore any that should stay. Read the cut back afterwards: the model can miss a retake or take one too many.",
+      "Give sourceId to cut one source; leave it out to cut every source at once, including any the cut left out, so a take dropped as a retake is read again. " +
+      "With apply=true it replaces those sources' clips on the timeline in one revision. It lists every removed span with what it held, so you can restore any that should stay. Read the cut back afterwards with get_timeline: the model can miss a retake, take one too many, or move something that should stay.",
     input: z.object({
       sourceId: sourceId.optional(),
       apply: z.boolean().default(true),
       retakes: z.boolean().default(true),
+      reorder: z.boolean().default(true),
     }),
     readOnly: false,
     run: async (workspace, input) => {
-      const videos = input.sourceId
-        ? [source(workspace, input.sourceId)]
-        : sourcesOnTimeline(workspace);
+      const videos = input.sourceId ? [source(workspace, input.sourceId)] : everySource(workspace);
       if (videos.length === 0) {
         return text(`There is no video to cut. ${workspace.noSourcesHint()}`);
       }
-      // Each source is transcribed or measured at the same time.
-      const drafts = await Promise.all(
-        videos.map((video) => draftFor(workspace, video, input.retakes)),
-      );
+      const { drafts, blocks, story } = await roughCutOf(workspace, videos, input);
       const lines: string[] = [];
       for (const { video, kept, removed, method } of drafts) {
         const total = kept.reduce((sum, span) => sum + (span.end - span.start), 0);
@@ -430,28 +574,27 @@ export const editingTools: readonly EditingTool[] = [
           lines.push(`… and ${removed.length - MAX_LISTED_SPANS} more.`);
         }
       }
-      const edits = drafts
-        .filter((draft) => draft.kept.length > 0)
-        .map((draft) => ({
-          op: "keep_source_spans" as const,
-          sourceId: draft.video.id,
-          spans: draft.kept,
-        }));
-      if (!input.apply || edits.length === 0) {
+      lines.push(...story);
+      const clips = blocks.flatMap((block) => block.clips);
+      if (!input.apply || clips.length === 0) {
         return text(
-          [...lines, edits.length === 0 ? "Nothing to keep, so not applied." : "Not applied."].join(
+          [...lines, clips.length === 0 ? "Nothing to keep, so not applied." : "Not applied."].join(
             "\n",
           ),
         );
       }
-      const skipped = drafts.filter((draft) => draft.kept.length === 0);
+      const skipped = drafts.filter((draft) => !draft.replace);
       if (skipped.length > 0) {
         lines.push(
           `Nothing to keep in ${skipped.map((draft) => draft.video.id).join(", ")}, so those stay as they were.`,
         );
       }
       const before = workspace.timeline();
-      const next = applyTimelineEdits(before, edits, workspace.sources());
+      const next = applyTimelineEdits(
+        before,
+        [{ op: "set_clips", clips: placeBlocks(before, blocks) }],
+        workspace.sources(),
+      );
       return text([...lines, await save(workspace, next, before)].join("\n"));
     },
   }),
@@ -476,7 +619,7 @@ export const editingTools: readonly EditingTool[] = [
       "It goes on trackId, or a track named trackName, or the kind's own track. " +
       "update_item changes an item's settings by id (for motion, changes.values sets params by key); remove_items removes items by id; move_track sets a track's place in the layer order (0 is the bottom); remove_track removes a track and its items; set_track replaces a whole track. " +
       "set_caption_text replaces the caption words said in a source span (fix a misheard word; empty text hides them). Zooms move the picture under every layer; when zooms overlap, the one that starts last applies. " +
-      "Times are seconds. Do not cut inside a word: use word times from get_transcript and leave about 0.06s around words.",
+      "Times are seconds. Do not cut inside a word: use word times from get_transcript and leave about 0.02s before a word and 0.04s after one; the sound crossfades 25 ms either side of every join.",
     input: z.object({
       edits: z.array(timelineEditSchema).min(1).max(50),
     }),
