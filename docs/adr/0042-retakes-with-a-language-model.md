@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0042: Cut retakes with a language model
 
-- Status: accepted
+- Status: superseded by [ADR 0049](0049-tight-first-pass-in-story-order.md), which reads every take in one call, cuts retakes across takes and puts the pieces in story order. The models and `INVOOK_EDIT_MODEL` stay.
 - Date: 2026-12-01
 
 ## Context

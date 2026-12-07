@@ -21,7 +21,7 @@ The probe also read a phone's portrait video as landscape. Phones store portrait
 - The browser's WebCodecs decoder and encoder do the video work, using the hardware where there is some, such as VideoToolbox on a Mac.
 - A WebGL2 pass turns each frame upright, scales it to the export size and adds black bars where needed. It uses mipmaps, so 4K scales down cleanly to 1080p.
 - [Mediabunny](https://mediabunny.dev) (MPL-2.0) reads the uploads by byte range, so only the parts the cut uses are fetched. It also writes the mp4.
-- The export follows the server's plan: the first clip's frame rate, clip edges on the frame grid, each clip's sound exactly as long as its picture, and a 12 ms fade at every join.
+- The export follows the server's plan: the first clip's frame rate, clip edges on the frame grid, each clip's sound exactly as long as its picture, and a 12 ms fade at every join. [ADR 0049](0049-tight-first-pass-in-story-order.md) replaced that fade with a 50 ms crossfade centred on the cut.
 - Sound is AAC where the browser can encode it, otherwise Opus.
 - The file stays in the browser for the person to download; nothing is uploaded.
 - If the browser has no WebCodecs, cannot decode a take, or cannot encode H.264 at that size, the editor falls back to the server and says why.

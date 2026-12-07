@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { StoryPlan } from "@invook/core";
 import {
   captionsItem,
   createTimeline,
@@ -22,15 +23,26 @@ const source: SourceVideo = {
   hasAudio: true,
 };
 
+type Words = readonly { text: string; start: number; end: number }[];
+
 function workspace(options: {
   readonly sources?: readonly SourceVideo[];
-  readonly words?: readonly { text: string; start: number; end: number }[];
+  readonly words?: Words;
+  /** Words for each source, in place of `words`. */
+  readonly wordsBy?: Readonly<Record<string, Words>>;
   readonly transcribeFails?: boolean;
-  readonly retakes?: readonly { from: number; to: number; note: string }[];
-}): { workspace: EditorWorkspace; current: () => Timeline; saves: () => number } {
+  /** What the language model reads, or the error it fails with. */
+  readonly story?: StoryPlan | Error;
+}): {
+  workspace: EditorWorkspace;
+  current: () => Timeline;
+  saves: () => number;
+  storyCalls: () => readonly (readonly string[])[];
+} {
   const sources = options.sources ?? [source];
   let timeline: Timeline | null = sources.length > 0 ? createTimeline(sources) : null;
   let saves = 0;
+  const storyCalls: (readonly string[])[] = [];
   const read = (): Timeline => {
     if (!timeline) {
       throw new Error("No video has been added yet.");
@@ -40,18 +52,25 @@ function workspace(options: {
   return {
     current: read,
     saves: () => saves,
+    storyCalls: () => storyCalls,
     workspace: {
       sources: () => sources,
       noSourcesHint: () => "Upload one at https://example.test/upload.",
-      canTranscribe: () => options.words !== undefined,
-      transcript: async () => {
+      canTranscribe: () => options.words !== undefined || options.wordsBy !== undefined,
+      transcript: async (sourceId) => {
         if (options.transcribeFails) {
           throw new Error("The audio is over the 25 MB limit.");
         }
-        return { words: options.words ?? [] };
+        return { words: options.wordsBy?.[sourceId] ?? options.words ?? [] };
       },
-      canFindRetakes: () => options.retakes !== undefined,
-      retakes: async () => options.retakes ?? [],
+      canReadStory: () => options.story !== undefined,
+      story: async (sourceIds) => {
+        storyCalls.push(sourceIds);
+        if (!options.story || options.story instanceof Error) {
+          throw options.story ?? new Error("No language model.");
+        }
+        return options.story;
+      },
       silences: async () => [{ start: 2, end: 4 }],
       scenes: async () => [],
       frame: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
@@ -124,14 +143,83 @@ describe("editing tools", () => {
         { text: "we", start: 2.85, end: 3.0 },
         { text: "start.", start: 3.05, end: 3.5 },
       ],
-      retakes: [{ from: 0, to: 1, note: "said again at 2.2s" }],
+      story: {
+        summary: "Where to start.",
+        changes: "Kept the recorded order.",
+        cuts: { s1: [{ from: 0, to: 1, note: "said again at 2.2s" }] },
+        order: [],
+      },
     });
     const result = await editingTool("rough_cut")!.run(ws, {});
     expect(result.text).toContain("Draft for s1 from word times, without retakes");
     expect(result.text).toContain('retake: "so today"');
-    expect(videoClips(current())).toEqual([{ id: "c1", sourceId: "s1", in: 2.14, out: 3.56 }]);
+    expect(result.text).toContain("What it says: Where to start.\nOrder: the recorded order.");
+    expect(videoClips(current())).toEqual([{ id: "c1", sourceId: "s1", in: 2.18, out: 3.54 }]);
     const kept = await editingTool("rough_cut")!.run(ws, { retakes: false, apply: false });
     expect(kept.text).toContain("Draft for s1 from word times:");
+  });
+
+  it("read every take as one story: drop the weaker take and move the hook to the front", async () => {
+    const take2: SourceVideo = { ...source, id: "s2", filename: "take2.mov", durationSeconds: 5 };
+    const body = [
+      { text: "Grind", start: 0.5, end: 0.8 },
+      { text: "the", start: 0.85, end: 0.95 },
+      { text: "beans.", start: 1.0, end: 1.4 },
+    ];
+    const {
+      workspace: ws,
+      current,
+      storyCalls,
+    } = workspace({
+      sources: [source, take2],
+      wordsBy: {
+        s1: body,
+        s2: [
+          ...body,
+          { text: "Want", start: 2.0, end: 2.3 },
+          { text: "better", start: 2.35, end: 2.7 },
+          { text: "coffee?", start: 2.75, end: 3.2 },
+        ],
+      },
+      story: {
+        summary: "How to make better coffee.",
+        changes: "Moved the question to the front as the hook.",
+        cuts: { s1: [{ from: 0, to: 2, note: "better take in s2" }] },
+        order: [
+          { sourceId: "s2", word: 3 },
+          { sourceId: "s2", word: 0 },
+        ],
+      },
+    });
+    const result = await editingTool("rough_cut")!.run(ws, {});
+    expect(storyCalls()).toEqual([["s1", "s2"]]);
+    expect(result.text).toContain('retake: "Grind the beans."');
+    expect(result.text).toContain("What it says: How to make better coffee.");
+    expect(result.text).toContain("Order: Moved the question to the front as the hook.");
+    // Take 1 comes off the timeline; take 2 opens on its question.
+    expect(
+      videoClips(current()).map(({ sourceId, in: from, out }) => [sourceId, from, out]),
+    ).toEqual([
+      ["s2", 1.98, 3.24],
+      ["s2", 0.48, 1.44],
+    ]);
+    const inOrder = await editingTool("rough_cut")!.run(ws, { reorder: false, apply: false });
+    expect(inOrder.text).toContain("Order: the recorded order.");
+  });
+
+  it("keep the recorded order and every take when the language model fails", async () => {
+    const { workspace: ws, current } = workspace({
+      words: [
+        { text: "one.", start: 0.5, end: 0.9 },
+        { text: "two.", start: 2.0, end: 2.4 },
+      ],
+      story: new Error("the model is busy"),
+    });
+    const result = await editingTool("rough_cut")!.run(ws, {});
+    expect(result.text).toContain(
+      "The language model did not read the story (the model is busy), so no retakes were cut and the recorded order stays.",
+    );
+    expect(videoClips(current()).map((clip) => clip.in)).toEqual([0.48, 1.98]);
   });
 
   it("fall back to the sound level when the speech service fails", async () => {

@@ -3,11 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  acceptRetakes,
-  retakeFinderFromEnv,
-  retakePrompt,
+  acceptStory,
   speechServiceFromEnv,
-  type RetakeWord,
+  storyPrompt,
+  storyReaderFromEnv,
+  type StoryWord,
 } from "./index.js";
 
 describe("@invook/ai-models", () => {
@@ -25,57 +25,104 @@ describe("@invook/ai-models", () => {
     );
   });
 
-  it("reads retakes with Claude when its key is set, else GPT, else not at all", () => {
-    expect(retakeFinderFromEnv({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" })?.model).toBe(
+  it("reads the story with Claude when its key is set, else GPT, else not at all", () => {
+    expect(storyReaderFromEnv({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" })?.model).toBe(
       "anthropic:claude-sonnet-5-5",
     );
-    expect(retakeFinderFromEnv({ OPENAI_API_KEY: "o" })?.model).toBe("openai:gpt-6.2-sol");
-    expect(retakeFinderFromEnv({ DEEPGRAM_API_KEY: "d" })).toBeNull();
+    expect(storyReaderFromEnv({ OPENAI_API_KEY: "o" })?.model).toBe("openai:gpt-6.2-sol");
+    expect(storyReaderFromEnv({ DEEPGRAM_API_KEY: "d" })).toBeNull();
     expect(
-      retakeFinderFromEnv({ OPENAI_API_KEY: "o", INVOOK_EDIT_MODEL: "openai:gpt-6-luna" })?.model,
+      storyReaderFromEnv({ OPENAI_API_KEY: "o", INVOOK_EDIT_MODEL: "openai:gpt-6-luna" })?.model,
     ).toBe("openai:gpt-6-luna");
-    expect(retakeFinderFromEnv({ OPENAI_API_KEY: "o", INVOOK_EDIT_MODEL: "off" })).toBeNull();
+    expect(storyReaderFromEnv({ OPENAI_API_KEY: "o", INVOOK_EDIT_MODEL: "off" })).toBeNull();
     // A named model whose provider has no key is not used.
     expect(
-      retakeFinderFromEnv({ OPENAI_API_KEY: "o", INVOOK_EDIT_MODEL: "anthropic:claude-haiku-5-5" }),
+      storyReaderFromEnv({ OPENAI_API_KEY: "o", INVOOK_EDIT_MODEL: "anthropic:claude-haiku-5-5" }),
     ).toBeNull();
   });
 
-  it("writes the transcript as indexed words, a line per phrase, filler in braces", () => {
-    const words: RetakeWord[] = [
+  it("writes each recording as indexed words, a line per phrase, filler in braces", () => {
+    const words: StoryWord[] = [
       { text: "So", start: 0.5, end: 0.7, filler: false },
       { text: "um", start: 0.8, end: 1.0, filler: true },
       { text: "today.", start: 1.1, end: 1.5, filler: false },
       { text: "So", start: 1.6, end: 1.8, filler: false },
       { text: "today", start: 2.6, end: 3.0, filler: false },
     ];
-    expect(retakePrompt(words)).toBe(
-      "Transcript:\n0.5s 0:So 1:{um} 2:today.\n1.6s 3:So\n2.6s 4:today",
+    expect(
+      storyPrompt([
+        { id: "s1", words },
+        { id: "s2", words: [] },
+      ]),
+    ).toBe(
+      "Recording s1:\n0.5s 0:So 1:{um} 2:today.\n1.6s 3:So\n2.6s 4:today\n\nRecording s2:\n(no speech)",
     );
   });
 
-  it("keeps sensible ranges, merges neighbours, and refuses to cut most of the speech", () => {
-    const words: RetakeWord[] = Array.from({ length: 10 }, (_, index) => ({
-      text: `w${index}`,
-      start: index,
-      end: index + 0.5,
-      filler: false,
-    }));
-    expect(
-      acceptRetakes(
-        [
-          { from: 3, to: 2, note: "reversed" },
-          { from: 4, to: 4, note: "touching" },
-          { from: 8, to: 99, note: "past the end" },
+  it("keeps sensible cuts and order, merges neighbours, and drops what points nowhere", () => {
+    const story = acceptStory(
+      {
+        summary: " How to brew coffee. ",
+        changes: "Moved the hook to the start.",
+        cuts: [
+          { recording: "s1", from: 3, to: 2, kind: "retake", note: "reversed" },
+          { recording: "s1", from: 4, to: 4, kind: "stumble", note: "touching" },
+          { recording: "s1", from: 8, to: 99, kind: "aside", note: "past the end" },
+          { recording: "s7", from: 0, to: 1, kind: "retake", note: "no such recording" },
         ],
-        words,
-      ),
-    ).toEqual([
-      { from: 2, to: 4, note: "reversed" },
-      { from: 8, to: 9, note: "past the end" },
-    ]);
-    expect(() => acceptRetakes([{ from: 0, to: 6, note: "too much" }], words)).toThrow(
+        order: [
+          { recording: "s1", start: 5 },
+          { recording: "s1", start: 0 },
+          { recording: "s1", start: 40 },
+          { recording: "s9", start: 0 },
+        ],
+      },
+      [{ id: "s1", words: words(10) }],
+    );
+    expect(story).toEqual({
+      summary: "How to brew coffee.",
+      changes: "Moved the hook to the start.",
+      cuts: {
+        s1: [
+          { from: 2, to: 4, note: "reversed" },
+          { from: 8, to: 9, note: "past the end" },
+        ],
+      },
+      order: [
+        { sourceId: "s1", word: 5 },
+        { sourceId: "s1", word: 0 },
+      ],
+    });
+  });
+
+  it("lets a second take replace the first, but never cut more than one take's worth", () => {
+    const takes = [
+      { id: "s1", words: words(10) },
+      { id: "s2", words: words(10) },
+    ];
+    const cut = (recording: string, from: number, to: number) => ({
+      recording,
+      from,
+      to,
+      kind: "retake" as const,
+      note: "better take",
+    });
+    const base = { summary: "", changes: "", order: [] };
+    expect(acceptStory({ ...base, cuts: [cut("s1", 0, 9)] }, takes).cuts["s1"]).toHaveLength(1);
+    expect(() => acceptStory({ ...base, cuts: [cut("s1", 0, 9), cut("s2", 0, 6)] }, takes)).toThrow(
       "most of the speech",
     );
+    expect(() =>
+      acceptStory({ ...base, cuts: [cut("s1", 0, 6)] }, [{ id: "s1", words: words(10) }]),
+    ).toThrow("most of the speech");
   });
 });
+
+function words(count: number): StoryWord[] {
+  return Array.from({ length: count }, (_, index) => ({
+    text: `w${index}`,
+    start: index,
+    end: index + 0.5,
+    filler: false,
+  }));
+}

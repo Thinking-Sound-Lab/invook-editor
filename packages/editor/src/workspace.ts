@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { RetakeCut, Transcript } from "@invook/core";
+import type { StoryPlan, Transcript } from "@invook/core";
 import type { RenderSize } from "@invook/renderer";
 import type { Timeline } from "@invook/schema";
 
@@ -40,13 +40,15 @@ export interface EditorWorkspace {
   canTranscribe(): boolean;
   /** Word times for one source. Throws when no speech service is configured. */
   transcript(sourceId: string): Promise<Transcript>;
-  /** Whether a language model can read a transcript for retakes and false starts. */
-  canFindRetakes(): boolean;
+  /** Whether a language model can read the transcripts as an editor would. */
+  canReadStory(): boolean;
   /**
-   * What the speaker would not keep: earlier attempts at a line said again,
-   * false starts and stumbles, as ranges of `labelSpeech(transcript)` indexes.
+   * What a language model makes of these sources' transcripts, read together:
+   * what the video says, the words the speaker would not keep (retakes across
+   * every take, false starts, stumbles), and the order the pieces should play
+   * in. Cuts and starts are `labelSpeech(transcript)` indexes.
    */
-  retakes(sourceId: string): Promise<readonly RetakeCut[]>;
+  story(sourceIds: readonly string[]): Promise<StoryPlan>;
   /** Spans where the sound drops below speech level, from the audio alone. */
   silences(sourceId: string): Promise<readonly QuietSpan[]>;
   /** Source times where the picture cuts to a new shot. */

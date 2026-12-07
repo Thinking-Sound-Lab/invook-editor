@@ -41,3 +41,4 @@ A later change to a port, the project document schema, the public tool contract,
 | [0046-tracks-and-items](0046-tracks-and-items.md)                                     | Generic tracks and items, with presets as data                         |
 | [0047-text-motion-and-templates](0047-text-motion-and-templates.md)                   | Text, motion code and templates                                        |
 | [0048-sign-in-with-google](0048-sign-in-with-google.md)                               | Sign in with Google through Supabase                                   |
+| [0049-tight-first-pass-in-story-order](0049-tight-first-pass-in-story-order.md)       | A tight first pass, in story order                                     |

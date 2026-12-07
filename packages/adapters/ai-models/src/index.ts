@@ -8,9 +8,9 @@ import { Output, generateText, transcribe, type LanguageModel } from "ai";
 import { z } from "zod";
 
 /**
- * Word times and retakes for the editing tools, through the Vercel AI SDK. A
- * service is used only when its key is set; keys are read from the
- * environment and never logged.
+ * Word times, and a language model that reads them as an editor would, for
+ * the editing tools, through the Vercel AI SDK. A service is used only when
+ * its key is set; keys are read from the environment and never logged.
  */
 
 export const packageId = "@invook/ai-models" as const;
@@ -92,20 +92,35 @@ function key(env: Env, name: string): string | undefined {
 }
 
 /** One spoken word as the rough cut reads it, marked when it is filler. */
-export type RetakeWord = {
+export type StoryWord = {
   readonly text: string;
   readonly start: number;
   readonly end: number;
   readonly filler: boolean;
 };
 
-/** Words to drop, as indexes into the words given, `from` to `to` inclusive. */
-export type FoundRetake = { readonly from: number; readonly to: number; readonly note: string };
+/** One recording made for the video, such as `s1`, with its words in time order. */
+export type StoryRecording = { readonly id: string; readonly words: readonly StoryWord[] };
 
-export type RetakeFinder = {
+/** Words to drop from one recording, as indexes into its words, `from` to `to` inclusive. */
+export type FoundCut = { readonly from: number; readonly to: number; readonly note: string };
+
+/** What the model made of the recordings: what they say, what to cut, and the order to play. */
+export type FoundStory = {
+  /** What the video tells the viewer, in a sentence or two. */
+  readonly summary: string;
+  /** What was moved and why, or that the recorded order stays. */
+  readonly changes: string;
+  /** Words to drop, by recording. */
+  readonly cuts: Readonly<Record<string, readonly FoundCut[]>>;
+  /** Where each piece starts, in playing order: a recording and the index of a word in it. */
+  readonly order: readonly { readonly sourceId: string; readonly word: number }[];
+};
+
+export type StoryReader = {
   /** `provider:model`, so a stored result says what made it. */
   readonly model: string;
-  find(words: readonly RetakeWord[]): Promise<FoundRetake[]>;
+  read(recordings: readonly StoryRecording[]): Promise<FoundStory>;
 };
 
 /** The model each provider uses unless INVOOK_EDIT_MODEL names another. */
@@ -121,45 +136,84 @@ const PROVIDER_KEYS: Record<Provider, string> = {
   openai: "OPENAI_API_KEY",
 };
 
-/** Longest a model may take over one video's transcript. */
-const RETAKE_TIMEOUT_MS = 120_000;
+/** Longest a model may take over the recordings for one video. */
+const STORY_TIMEOUT_MS = 180_000;
+/** Room for the thinking, the cuts and an order of several hundred lines. */
+const STORY_MAX_OUTPUT_TOKENS = 32_000;
 /** A gap this long starts a new line of the transcript the model reads. */
 const LINE_PAUSE_SECONDS = 0.5;
-/** A model that would remove more than this share of the spoken words is not trusted. */
-const MOST_SPEECH = 0.6;
+/** An edit that keeps less than this share of the longest recording's words is not trusted. */
+const LEAST_KEPT = 0.4;
 
-export const RETAKE_INSTRUCTIONS = `You edit talking-head videos. You get the transcript of one recording: one line per phrase, starting with its time, then every word as index:word. Words in {braces} are filler words that are cut already.
+export const STORY_INSTRUCTIONS = `You edit talking-head videos. You get the transcripts of every recording made for one video, in the order they were recorded: s1, then s2, and so on. A recording has one line per phrase: the time the line starts, then each word as index:word. Indexes count from 0 in each recording. Words in {braces} are filler words that are cut already.
 
-Find what a careful editor removes so the video plays as the speaker meant it:
-- retake: a sentence or phrase the speaker said, then said again, often after a pause and sometimes with small changes. Keep the last complete, fluent delivery and remove the earlier attempts. If an earlier attempt is complete and clearly better than the later one, keep it and remove the later one instead.
+First, understand what the speaker is telling the viewer: the point of the video, and the steps that lead to it.
+
+Then edit it as a careful editor would.
+
+1. Cut what the speaker would not keep:
+- retake: a sentence or passage said and then said again, in the same recording or in another one, sometimes with small changes. Keep the last complete, fluent delivery and cut the others. If an earlier one is complete and clearly better, keep it and cut the later one instead.
 - false_start: a sentence that starts, is abandoned, and starts again ("So the main thing, so the main idea is").
 - stumble: a word or two fumbled and corrected at once ("the the", "we can, we could").
-- aside: words about the recording itself ("let me say that again", "okay, one more time", "cut that") next to a retake.
+- aside: words about the recording itself ("let me say that again", "okay, one more time", "cut that").
+Keep everything else, even when it is weak or off topic: anything said once, repetition on purpose ("never, never give up"), and a list, callback or summary that repeats a point on purpose.
 
-Keep everything else:
-- anything said only once, even when it is weak or off topic;
-- repetition on purpose, for emphasis or rhythm ("never, never give up");
-- a list, a callback, or a summary that repeats an earlier point on purpose.
+2. Put what is left in the order that makes the most sense to a viewer. Usually that is the order it was said, so keep it unless there is a clear reason to move something:
+- the recordings were made out of order, such as an introduction recorded last;
+- a hook, question or promise that should open the video was said later;
+- a point depends on something that is only explained after it;
+- a closing line or call to action was said before the end.
+Move whole lines, and keep the lines of one sentence together.
 
-Return inclusive word index ranges. A range covers a whole attempt, from its first word to its last, and never cuts a word of the take that stays. When nothing should go, return no cuts. When unsure, keep it.`;
+Return:
+- summary: what the video tells the viewer, in one or two sentences.
+- cuts: inclusive word ranges in one recording. A range covers a whole attempt, from its first word to its last, and never cuts a word of the take that stays.
+- order: every line that still has words to keep, each once, in the order they should play, as its recording and the index of its first word. Leave out lines that are cut completely.
+- changes: one sentence on what you moved and why, or "Kept the recorded order."
+When unsure, keep the words and keep the recorded order.`;
 
-const retakeSchema = z.object({
+const storySchema = z.object({
+  summary: z.string().describe("What the video tells the viewer, in one or two sentences."),
   cuts: z.array(
     z.object({
+      recording: z.string().describe("The recording the words are in, such as s1."),
       from: z.number().int().describe("Index of the first word to remove."),
       to: z.number().int().describe("Index of the last word to remove, inclusive."),
       kind: z.enum(["retake", "false_start", "stumble", "aside"]),
-      note: z.string().describe("Under twelve words on why, such as 'said again at 14.2s'."),
+      note: z
+        .string()
+        .describe(
+          "Under twelve words on why, such as 'said again at 14.2s' or 'better take in s2'.",
+        ),
     }),
   ),
+  order: z.array(
+    z.object({
+      recording: z.string().describe("The recording the line is in, such as s1."),
+      start: z.number().int().describe("Index of the line's first word."),
+    }),
+  ),
+  changes: z
+    .string()
+    .describe("One sentence on what was moved and why, or 'Kept the recorded order.'"),
 });
+
+type StoryOutput = z.infer<typeof storySchema>;
+
+/** What a reader returns when there is too little speech to edit. */
+const NOTHING_TO_READ: FoundStory = {
+  summary: "",
+  changes: "Kept the recorded order.",
+  cuts: {},
+  order: [],
+};
 
 /**
  * Claude when ANTHROPIC_API_KEY is set, else GPT when OPENAI_API_KEY is set,
  * else null. INVOOK_EDIT_MODEL picks another model as `provider:model`, or
- * turns retakes off with `off`.
+ * turns the reading off with `off`.
  */
-export function retakeFinderFromEnv(env: Env): RetakeFinder | null {
+export function storyReaderFromEnv(env: Env): StoryReader | null {
   const chosen = chooseEditModel(env);
   if (!chosen) {
     return null;
@@ -167,26 +221,28 @@ export function retakeFinderFromEnv(env: Env): RetakeFinder | null {
   const { provider, name, apiKey } = chosen;
   const model: LanguageModel =
     provider === "anthropic" ? createAnthropic({ apiKey })(name) : createOpenAI({ apiKey })(name);
-  // Low effort: the task is reading, not solving, and the editor waits on it.
+  // Medium effort: following an argument across takes is more than spotting a
+  // repeated line, and the editor still waits on the answer.
   const providerOptions =
     provider === "anthropic"
-      ? { anthropic: { effort: "low" } satisfies AnthropicLanguageModelOptions }
-      : { openai: { reasoningEffort: "low" } satisfies OpenAILanguageModelResponsesOptions };
+      ? { anthropic: { effort: "medium" } satisfies AnthropicLanguageModelOptions }
+      : { openai: { reasoningEffort: "medium" } satisfies OpenAILanguageModelResponsesOptions };
   return {
     model: `${provider}:${name}`,
-    async find(words) {
-      if (words.filter((word) => !word.filler).length < 4) {
-        return [];
+    async read(recordings) {
+      if (spokenCount(recordings.flatMap((recording) => recording.words)) < 4) {
+        return NOTHING_TO_READ;
       }
       const { output } = await generateText({
         model,
-        instructions: RETAKE_INSTRUCTIONS,
-        prompt: retakePrompt(words),
-        output: Output.object({ schema: retakeSchema }),
+        instructions: STORY_INSTRUCTIONS,
+        prompt: storyPrompt(recordings),
+        output: Output.object({ schema: storySchema }),
         providerOptions,
-        timeout: RETAKE_TIMEOUT_MS,
+        maxOutputTokens: STORY_MAX_OUTPUT_TOKENS,
+        timeout: STORY_TIMEOUT_MS,
       });
-      return acceptRetakes(output.cuts, words);
+      return acceptStory(output, recordings);
     },
   };
 }
@@ -216,8 +272,17 @@ function chooseEditModel(
   return null;
 }
 
-/** The transcript as the model reads it: a line per phrase, each word with its index. */
-export function retakePrompt(words: readonly RetakeWord[]): string {
+/** The recordings as the model reads them: each a line per phrase, every word with its index. */
+export function storyPrompt(recordings: readonly StoryRecording[]): string {
+  return recordings
+    .map((recording) => `Recording ${recording.id}:\n${transcriptLines(recording.words)}`)
+    .join("\n\n");
+}
+
+function transcriptLines(words: readonly StoryWord[]): string {
+  if (words.length === 0) {
+    return "(no speech)";
+  }
   const lines: string[] = [];
   let line: string[] = [];
   let lineStart = 0;
@@ -238,17 +303,59 @@ export function retakePrompt(words: readonly RetakeWord[]): string {
   if (line.length > 0) {
     lines.push(`${lineStart.toFixed(1)}s ${line.join(" ")}`);
   }
-  return `Transcript:\n${lines.join("\n")}`;
+  return lines.join("\n");
 }
 
 /**
- * Keep the model's ranges that make sense: inside the transcript, in order,
- * merged where they touch. Throws when they would remove most of the speech.
+ * Keep the parts of the model's edit that make sense: cuts inside their
+ * recording, in order and merged where they touch, and order entries that
+ * point at a word. Throws when the edit would keep less than LEAST_KEPT of
+ * the longest recording's words: several takes of one script lose most of
+ * their words, but never more than one full take's worth.
  */
-export function acceptRetakes(
+export function acceptStory(
+  output: StoryOutput,
+  recordings: readonly StoryRecording[],
+): FoundStory {
+  const cuts: Record<string, FoundCut[]> = {};
+  let kept = 0;
+  let longest = 0;
+  for (const recording of recordings) {
+    const own = acceptCuts(
+      output.cuts.filter((cut) => cut.recording.trim() === recording.id),
+      recording.words,
+    );
+    cuts[recording.id] = own;
+    const spoken = spokenCount(recording.words);
+    const removed = own.reduce(
+      (total, cut) => total + spokenCount(recording.words.slice(cut.from, cut.to + 1)),
+      0,
+    );
+    kept += spoken - removed;
+    longest = Math.max(longest, spoken);
+  }
+  if (longest > 0 && kept < longest * LEAST_KEPT) {
+    throw new Error("the model wanted to cut most of the speech, so its edit was not used");
+  }
+  const order = output.order.flatMap((entry) => {
+    const recording = recordings.find((item) => item.id === entry.recording.trim());
+    return recording && entry.start >= 0 && entry.start < recording.words.length
+      ? [{ sourceId: recording.id, word: entry.start }]
+      : [];
+  });
+  return {
+    summary: output.summary.trim().slice(0, 600),
+    changes: output.changes.trim().slice(0, 300),
+    cuts,
+    order,
+  };
+}
+
+/** Ranges inside the recording, in order, merged where they touch. */
+function acceptCuts(
   cuts: readonly { readonly from: number; readonly to: number; readonly note: string }[],
-  words: readonly RetakeWord[],
-): FoundRetake[] {
+  words: readonly StoryWord[],
+): FoundCut[] {
   const last = words.length - 1;
   const ranges = cuts
     .map((cut) => ({
@@ -267,14 +374,9 @@ export function acceptRetakes(
       merged.push({ ...range });
     }
   }
-  const spoken = words.filter((word) => !word.filler).length;
-  const removed = merged.reduce(
-    (total, range) =>
-      total + words.slice(range.from, range.to + 1).filter((word) => !word.filler).length,
-    0,
-  );
-  if (spoken > 0 && removed / spoken > MOST_SPEECH) {
-    throw new Error("the model wanted to cut most of the speech, so its retakes were not used");
-  }
   return merged;
+}
+
+function spokenCount(words: readonly StoryWord[]): number {
+  return words.filter((word) => !word.filler).length;
 }

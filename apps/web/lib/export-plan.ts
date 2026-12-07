@@ -23,6 +23,27 @@ export type ExportPiece = {
   readonly outputStart: number;
 };
 
+/**
+ * The sound of two pieces overlaps this long at every join, centred on the
+ * cut, as in the server's render (packages/renderer): the piece before plays
+ * on past its out point while fading out, and the piece after starts before
+ * its in point while fading in, on equal-power curves. The picture still cuts
+ * on the frame, so the length and sync do not change. The preview does the same.
+ */
+export const JOIN_CROSSFADE_SECONDS = 0.05;
+
+/** The very start and end of the video fade this fast, so they do not click (as on the server). */
+export const EDGE_FADE_SECONDS = 0.012;
+
+/**
+ * Gains for a crossfade at `position` (0 at its start, 1 at its end), on
+ * quarter-sine curves: their powers add up to one, so a join keeps its loudness.
+ */
+export function crossfadeGains(position: number): { readonly out: number; readonly in: number } {
+  const at = Math.min(1, Math.max(0, position));
+  return { out: Math.cos((at * Math.PI) / 2), in: Math.sin((at * Math.PI) / 2) };
+}
+
 export function exportFps(fps: number | null): number {
   return Math.round(fps ?? 30) || 30;
 }
@@ -87,4 +108,100 @@ export function textureCoordinate(
 
 function even(value: number): number {
   return Math.max(2, Math.round(value / 2) * 2);
+}
+
+/**
+ * Fade a piece's planar sound in and out, in place: over a whole crossfade on
+ * a side where it has `before` or `after` samples of extra sound, else over
+ * `edge` samples, for the very start and end of the video.
+ */
+export function shapeEnds(
+  planar: Float32Array,
+  channels: number,
+  before: number,
+  after: number,
+  edge: number,
+): void {
+  const total = planar.length / channels;
+  const quick = Math.min(edge, Math.floor(total / 4));
+  const fadeIn = before > 0 ? Math.min(total, before * 2) : quick;
+  const fadeOut = after > 0 ? Math.min(total, after * 2) : quick;
+  for (let channel = 0; channel < channels; channel += 1) {
+    const plane = planar.subarray(channel * total, (channel + 1) * total);
+    for (let index = 0; index < fadeIn; index += 1) {
+      plane[index]! *= before > 0 ? crossfadeGains(index / fadeIn).in : index / fadeIn;
+    }
+    // Sample for sample, the fade-out is the complement of the next piece's fade-in.
+    for (let index = 0; index < fadeOut; index += 1) {
+      const at = total - fadeOut + index;
+      plane[at]! *=
+        after > 0 ? crossfadeGains(index / fadeOut).out : (fadeOut - 1 - index) / fadeOut;
+    }
+  }
+}
+
+/**
+ * Overlap-adds each piece's planar sound, with its extra sound either side,
+ * and hands out finished sound in order: everything before the point where
+ * the next piece's extra sound starts.
+ */
+export class SoundMixer {
+  /** Mixed sound not handed out yet, a plane per channel, from sample `start` of the export. */
+  private pending: Float32Array[];
+  private start = 0;
+  /** Where the next piece's own sound starts, in samples. */
+  private cursor = 0;
+
+  constructor(private readonly channels: number) {
+    this.pending = Array.from({ length: channels }, () => new Float32Array(0));
+  }
+
+  /**
+   * Add a piece: `before` extra samples, `length` of its own, then `after`
+   * extra samples, as planar sound. Returns the sound now finished, as planar
+   * data and the export sample it starts at, or null when there is none yet.
+   */
+  add(
+    planar: Float32Array,
+    before: number,
+    length: number,
+    after: number,
+  ): { readonly data: Float32Array; readonly start: number } | null {
+    const total = before + length + after;
+    const at = this.cursor - before;
+    for (let channel = 0; channel < this.channels; channel += 1) {
+      const plane = planar.subarray(channel * total, (channel + 1) * total);
+      let held = this.pending[channel]!;
+      if (at + total - this.start > held.length) {
+        const grown = new Float32Array(at + total - this.start);
+        grown.set(held);
+        held = grown;
+        this.pending[channel] = held;
+      }
+      for (let index = 0; index < total; index += 1) {
+        const target = at + index - this.start;
+        if (target >= 0) {
+          held[target]! += plane[index]!;
+        }
+      }
+    }
+    this.cursor += length;
+    return this.take(this.cursor - after);
+  }
+
+  private take(until: number): { readonly data: Float32Array; readonly start: number } | null {
+    const count = until - this.start;
+    if (count <= 0) {
+      return null;
+    }
+    const data = new Float32Array(count * this.channels);
+    for (let channel = 0; channel < this.channels; channel += 1) {
+      const held = this.pending[channel]!;
+      data.set(held.subarray(0, count), channel * count);
+      this.pending[channel] = held.slice(count);
+    }
+    const start = this.start;
+    this.start = until;
+    return { data, start };
+  }
 }

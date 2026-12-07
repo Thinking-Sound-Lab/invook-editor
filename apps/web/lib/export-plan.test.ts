@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { exportDimensions, exportFps, planExport, textureCoordinate } from "./export-plan";
+import {
+  crossfadeGains,
+  exportDimensions,
+  exportFps,
+  planExport,
+  shapeEnds,
+  SoundMixer,
+  textureCoordinate,
+} from "./export-plan";
 
 describe("export plan", () => {
   it("caps the short side and keeps the shape", () => {
@@ -39,5 +47,38 @@ describe("export plan", () => {
     expect(textureCoordinate(0, 0, 180, false)).toEqual([1, 1]);
     expect(textureCoordinate(0.25, 0.5, 0, false)).toEqual([0.25, 0.5]);
     expect(textureCoordinate(0.25, 0.5, 0, true)).toEqual([0.75, 0.5]);
+  });
+});
+
+describe("sound over a join", () => {
+  it("crossfades at equal power, so a join keeps its loudness", () => {
+    for (const position of [0, 0.25, 0.5, 0.9, 1]) {
+      const gains = crossfadeGains(position);
+      expect(gains.in ** 2 + gains.out ** 2).toBeCloseTo(1, 10);
+    }
+    expect(crossfadeGains(0)).toEqual({ out: 1, in: 0 });
+  });
+
+  it("overlaps each piece's extra sound with the next, keeping the total length", () => {
+    // Two one-channel pieces of 10 samples, sharing a crossfade of 4 (2 extra each side).
+    const half = 2;
+    const first = new Float32Array(10 + half).fill(1);
+    const second = new Float32Array(half + 10).fill(1);
+    shapeEnds(first, 1, 0, half, 0);
+    shapeEnds(second, 1, half, 0, 0);
+    const mixer = new SoundMixer(1);
+    const a = mixer.add(first, 0, 10, half);
+    const b = mixer.add(second, half, 10, 0);
+    // The first eight samples are finished before the second piece arrives.
+    expect(a?.start).toBe(0);
+    expect(a?.data.length).toBe(8);
+    expect(b?.start).toBe(8);
+    expect((a?.data.length ?? 0) + (b?.data.length ?? 0)).toBe(20);
+    // Over the crossfade the two pieces' gains are each other's complement.
+    for (let index = 0; index < 4; index += 1) {
+      const gains = crossfadeGains(index / 4);
+      expect(b!.data[index]).toBeCloseTo(gains.out + gains.in, 6);
+    }
+    expect([...b!.data.slice(4)]).toEqual(new Array(8).fill(1));
   });
 });

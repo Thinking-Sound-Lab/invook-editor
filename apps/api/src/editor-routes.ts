@@ -29,7 +29,7 @@ export type EditorSource = {
         readonly start: number;
         readonly end: number;
         readonly filler: boolean;
-        /** Part of an attempt the rough cut dropped as a retake. */
+        /** Part of an attempt the rough cut dropped as a retake, in this take or another. */
         readonly retake?: boolean;
       }[]
     | null;
@@ -43,8 +43,11 @@ export type EditorState = {
   readonly revision: number;
   /** Whether the server can make word times. Without them cuts come from the sound level. */
   readonly transcribes: boolean;
-  /** Whether the rough cut also drops retakes, with a language model. */
-  readonly findsRetakes: boolean;
+  /**
+   * Whether a language model reads the transcripts for the rough cut: it drops
+   * retakes across takes and puts the pieces in story order.
+   */
+  readonly readsStory: boolean;
   readonly sources: readonly EditorSource[];
   readonly clips: readonly {
     readonly sourceId: string;
@@ -104,7 +107,7 @@ export function editorRoutes(
           fps: source.info.fps,
           hasAudio: source.hasAudio,
           mediaUrl: workspaces.mediaUrl(asset.id),
-          words: await workspaces.storedWords(platform, asset),
+          words: await workspaces.storedWords(platform, asset, source.id),
         });
       }
       const timeline = workspace.hasTimeline() ? workspace.timeline() : null;
@@ -113,7 +116,7 @@ export function editorRoutes(
         name: project.name,
         revision: timeline?.revision ?? 0,
         transcribes: workspaces.canTranscribe(),
-        findsRetakes: workspaces.canFindRetakes(),
+        readsStory: workspaces.canReadStory(),
         sources,
         clips: timeline
           ? videoClips(timeline).map((clip) => ({

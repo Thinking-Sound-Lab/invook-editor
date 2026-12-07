@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The web editor's cut: which spans of each uploaded video play, and the order
- * the videos play in. It is the timeline's clips in a shape that is easy to
- * draw and edit, because each video keeps its spans in source order. The
- * functions here are pure; the editor keeps each result for undo.
+ * The web editor's cut: which spans of each uploaded video play, in the order
+ * they play. Pieces can play out of the order they were recorded in, as the
+ * rough cut's story order puts them. The functions here are pure; the editor
+ * keeps each result for undo.
  */
 
 export type Span = { readonly start: number; readonly end: number };
@@ -16,10 +16,15 @@ export type CutSource = {
   readonly fps: number | null;
 };
 
+/** A span of one video that plays. */
+export type Piece = Span & { readonly sourceId: string };
+
 export type Cut = {
-  /** Every video, in the order they play. A video with no kept spans plays nothing. */
+  /** What plays, in order. Two pieces of one video never overlap. */
+  readonly pieces: readonly Piece[];
+  /** Every video: the ones that play, in the order they first play, then the rest. */
   readonly order: readonly string[];
-  /** Each video's kept spans, in source order, apart from each other. */
+  /** Each video's kept spans, in source order: its pieces, sorted. */
   readonly kept: Readonly<Record<string, readonly Span[]>>;
 };
 
@@ -41,37 +46,24 @@ const TOUCH_SECONDS = 0.001;
 const MIN_GAP_SECONDS = 0.01;
 
 export function cutFromClips(sources: readonly CutSource[], clips: readonly CutClip[]): Cut {
-  const known = new Set(sources.map((source) => source.id));
-  const order: string[] = [];
-  for (const clip of clips) {
-    if (known.has(clip.sourceId) && !order.includes(clip.sourceId)) {
-      order.push(clip.sourceId);
-    }
-  }
-  for (const source of sources) {
-    if (!order.includes(source.id)) {
-      order.push(source.id);
-    }
-  }
-  const kept: Record<string, Span[]> = {};
-  for (const source of sources) {
-    kept[source.id] = merge(
-      clips
-        .filter((clip) => clip.sourceId === source.id)
-        .map((clip) => ({ start: clip.in, end: Math.min(clip.out, source.durationSeconds) })),
-    );
-  }
-  return { order, kept };
+  const durations = new Map(sources.map((source) => [source.id, source.durationSeconds]));
+  return makeCut(
+    sources.map((source) => source.id),
+    clips.flatMap((clip) => {
+      const duration = durations.get(clip.sourceId);
+      return duration === undefined
+        ? []
+        : [{ sourceId: clip.sourceId, start: clip.in, end: Math.min(clip.out, duration) }];
+    }),
+  );
 }
 
 export function clipsFromCut(cut: Cut): CutClip[] {
-  return cut.order.flatMap((sourceId) =>
-    (cut.kept[sourceId] ?? []).map((span) => ({
-      sourceId,
-      in: round3(span.start),
-      out: round3(span.end),
-    })),
-  );
+  return cut.pieces.map((piece) => ({
+    sourceId: piece.sourceId,
+    in: round3(piece.start),
+    out: round3(piece.end),
+  }));
 }
 
 /** Whether a video still plays in full, as uploaded, so the rough cut has not run on it. */
@@ -101,19 +93,22 @@ export type PlacedSpan = Span & {
 /** Every kept span in playing order, with where it starts and ends in the finished video. */
 export function placeCut(cut: Cut): PlacedSpan[] {
   let cursor = 0;
-  const placed: PlacedSpan[] = [];
-  for (const sourceId of cut.order) {
-    (cut.kept[sourceId] ?? []).forEach((span, index) => {
-      const outputStart = cursor;
-      cursor += span.end - span.start;
-      placed.push({ ...span, sourceId, index, outputStart, outputEnd: cursor });
-    });
-  }
-  return placed;
+  return cut.pieces.map((piece) => {
+    const outputStart = cursor;
+    cursor += piece.end - piece.start;
+    return {
+      start: piece.start,
+      end: piece.end,
+      sourceId: piece.sourceId,
+      index: keptIndex(cut, piece),
+      outputStart,
+      outputEnd: cursor,
+    };
+  });
 }
 
 export function cutDuration(cut: Cut): number {
-  return placeCut(cut).reduce((total, span) => total + (span.end - span.start), 0);
+  return cut.pieces.reduce((total, piece) => total + (piece.end - piece.start), 0);
 }
 
 /** The video and source time shown at a time in the finished video, or null past its end. */
@@ -137,14 +132,15 @@ export function outputToSource(
 
 /**
  * Where a source time lands in the finished video. A time in a removed part
- * lands where playing resumes after it.
+ * lands where the video's next kept span (in source time) starts to play.
  */
 export function sourceToOutput(
   placed: readonly PlacedSpan[],
   sourceId: string,
   time: number,
 ): number {
-  let resume: number | null = null;
+  let resume: PlacedSpan | null = null;
+  let latest: PlacedSpan | null = null;
   for (const span of placed) {
     if (span.sourceId !== sourceId) {
       continue;
@@ -152,20 +148,14 @@ export function sourceToOutput(
     if (time >= span.start && time <= span.end) {
       return span.outputStart + (time - span.start);
     }
-    if (span.start > time && resume === null) {
-      resume = span.outputStart;
+    if (span.start > time && (resume === null || span.start < resume.start)) {
+      resume = span;
+    }
+    if (latest === null || span.end > latest.end) {
+      latest = span;
     }
   }
-  if (resume !== null) {
-    return resume;
-  }
-  let end = 0;
-  for (const span of placed) {
-    if (span.sourceId === sourceId) {
-      end = span.outputEnd;
-    }
-  }
-  return end;
+  return resume?.outputStart ?? latest?.outputEnd ?? 0;
 }
 
 /** The parts of a video the cut leaves out. */
@@ -185,9 +175,10 @@ export function gapsOf(cut: Cut, source: CutSource): Span[] {
 }
 
 /**
- * Move one edge of a kept span to a source time. It stops at the neighbouring
- * span and the ends of the video, and never makes the span shorter than
- * MIN_SPAN_SECONDS. An edge moved onto its neighbour joins the two.
+ * Move one edge of a kept span to a source time. It stops at the video's
+ * neighbouring spans and its ends, and never makes the span shorter than
+ * MIN_SPAN_SECONDS. An edge moved onto the span that plays next to it joins
+ * the two.
  */
 export function moveEdge(
   cut: Cut,
@@ -210,10 +201,12 @@ export function moveEdge(
           start: span.start,
           end: clamp(time, span.start + MIN_SPAN_SECONDS, next?.start ?? source.durationSeconds),
         };
-  return withSpans(
+  const at = pieceAt(cut, source.id, index);
+  return withPieces(
     cut,
-    source.id,
-    spans.map((item, at) => (at === index ? moved : item)),
+    cut.pieces.map((piece, position) =>
+      position === at ? { sourceId: source.id, ...moved } : piece,
+    ),
   );
 }
 
@@ -227,31 +220,84 @@ export function frameSeconds(source: CutSource): number {
   return 1 / (source.fps && source.fps > 0 ? source.fps : 30);
 }
 
-/** Put a removed part back. */
+/**
+ * Put a removed part back: it plays after the piece that ends where it
+ * starts, or before the piece that starts where it ends. A video that plays
+ * nothing plays again from the end of the cut.
+ */
 export function restoreGap(cut: Cut, sourceId: string, gap: Span): Cut {
-  return withSpans(cut, sourceId, [...(cut.kept[sourceId] ?? []), gap]);
+  const pieces = [...cut.pieces];
+  const before = pieces.findIndex(
+    (piece) => piece.sourceId === sourceId && Math.abs(piece.end - gap.start) <= TOUCH_SECONDS,
+  );
+  const after = pieces.findIndex(
+    (piece) => piece.sourceId === sourceId && Math.abs(piece.start - gap.end) <= TOUCH_SECONDS,
+  );
+  if (before !== -1) {
+    pieces[before] = { ...pieces[before]!, end: gap.end };
+  } else if (after !== -1) {
+    pieces[after] = { ...pieces[after]!, start: gap.start };
+  } else {
+    pieces.push({ sourceId, start: gap.start, end: gap.end });
+  }
+  return withPieces(cut, pieces);
 }
 
 /** Take one kept span out of the cut. */
 export function removeSpan(cut: Cut, sourceId: string, index: number): Cut {
-  return withSpans(
-    cut,
-    sourceId,
-    (cut.kept[sourceId] ?? []).filter((_, at) => at !== index),
-  );
+  const at = pieceAt(cut, sourceId, index);
+  return at === -1
+    ? cut
+    : withPieces(
+        cut,
+        cut.pieces.filter((_, position) => position !== at),
+      );
 }
 
-/** Play a video one place earlier (-1) or later (+1). */
-export function moveSource(cut: Cut, sourceId: string, step: -1 | 1): Cut {
-  const from = cut.order.indexOf(sourceId);
+/**
+ * Pieces that play one after another from one video, each later in it than
+ * the one before: a stretch of one take. When nothing plays out of order,
+ * each video is one stretch.
+ */
+export function stretchesOf(cut: Cut): Piece[][] {
+  const stretches: Piece[][] = [];
+  for (const piece of cut.pieces) {
+    const stretch = stretches.at(-1);
+    const last = stretch?.at(-1);
+    if (stretch && last && last.sourceId === piece.sourceId && piece.start >= last.end) {
+      stretch.push(piece);
+    } else {
+      stretches.push([piece]);
+    }
+  }
+  return stretches;
+}
+
+/**
+ * Play the stretch that holds a kept span one stretch earlier (-1) or later
+ * (+1). In a cut in recorded order that moves the whole video.
+ */
+export function moveStretch(cut: Cut, sourceId: string, index: number, step: -1 | 1): Cut {
+  const stretches = stretchesOf(cut);
+  const span = cut.kept[sourceId]?.[index];
+  const from = stretches.findIndex((stretch) =>
+    stretch.some((piece) => piece.sourceId === sourceId && piece.start === span?.start),
+  );
   const to = from + step;
-  if (from === -1 || to < 0 || to >= cut.order.length) {
+  if (from === -1 || to < 0 || to >= stretches.length) {
     return cut;
   }
-  const order = [...cut.order];
-  order.splice(from, 1);
-  order.splice(to, 0, sourceId);
-  return { ...cut, order };
+  const moved = [...stretches];
+  [moved[from], moved[to]] = [moved[to]!, moved[from]!];
+  return withPieces(cut, moved.flat());
+}
+
+/** Where the stretch holding a kept span plays among the stretches, or -1. */
+export function stretchPlace(cut: Cut, sourceId: string, index: number): number {
+  const span = cut.kept[sourceId]?.[index];
+  return stretchesOf(cut).findIndex((stretch) =>
+    stretch.some((piece) => piece.sourceId === sourceId && piece.start === span?.start),
+  );
 }
 
 /** A short name for what a removed part held: a retake, the filler said, the words, or a pause. */
@@ -296,8 +342,8 @@ export type Segment = {
 
 export type Block = {
   readonly sourceId: string;
-  /** 1-based place in the playing order. */
-  readonly place: number;
+  /** Which take this is: the video's 1-based place among the uploads. */
+  readonly take: number;
   readonly x: number;
   readonly width: number;
   readonly segments: readonly Segment[];
@@ -307,13 +353,16 @@ export type Layout = { readonly blocks: readonly Block[]; readonly width: number
 
 /** Width of a removed part when cut parts are hidden: a mark wide enough to tap. */
 export const FOLDED_GAP_PX = 12;
-/** Space between two videos on the strip. */
+/** Space between two stretches on the strip. */
 export const BLOCK_GAP_PX = 16;
 
 /**
- * Where everything sits on the timeline strip: each video in playing order,
- * its kept spans and removed parts side by side in source order. Removed parts
- * are drawn to scale when shown, or folded to a thin marker.
+ * Where everything sits on the timeline strip: each stretch in playing order,
+ * its kept spans with the removed parts beside them. A removed part sits
+ * after the piece that ends where it starts, or before the piece that starts
+ * where it ends, so a cut in recorded order shows each video whole. Removed
+ * parts are drawn to scale when shown, or folded to a thin marker. A video
+ * that plays nothing comes last, as one removed part.
  */
 export function layoutCut(
   cut: Cut,
@@ -324,42 +373,94 @@ export function layoutCut(
   const placed = placeCut(cut);
   const blocks: Block[] = [];
   let x = 0;
-  cut.order.forEach((sourceId, place) => {
-    const source = sources.find((item) => item.id === sourceId);
-    if (!source) {
-      return;
-    }
-    const pieces: { kind: "kept" | "gap"; index: number; span: Span }[] = [
-      ...(cut.kept[sourceId] ?? []).map((span, index) => ({ kind: "kept" as const, index, span })),
-      ...gapsOf(cut, source).map((span, index) => ({ kind: "gap" as const, index, span })),
-    ].sort((left, right) => left.span.start - right.span.start);
-    const segments: Segment[] = [];
+  /** Each video's removed parts, with the kept span each sits beside. */
+  const beside = new Map<
+    string,
+    { gap: Span; index: number; span: number; side: "before" | "after" }[]
+  >();
+  for (const source of sources) {
+    const kept = cut.kept[source.id] ?? [];
+    beside.set(
+      source.id,
+      gapsOf(cut, source).map((gap, index) => {
+        const after = kept.findIndex((span) => Math.abs(span.end - gap.start) <= TOUCH_SECONDS);
+        return after !== -1
+          ? { gap, index, span: after, side: "after" as const }
+          : {
+              gap,
+              index,
+              span: kept.findIndex((span) => Math.abs(span.start - gap.end) <= TOUCH_SECONDS),
+              side: "before" as const,
+            };
+      }),
+    );
+  }
+  const block = (sourceId: string, add: (push: Push) => void) => {
     const blockX = x;
-    for (const piece of pieces) {
-      const length = piece.span.end - piece.span.start;
-      const width = piece.kind === "kept" || showRemoved ? length * pixelsPerSecond : FOLDED_GAP_PX;
-      const outputStart =
-        piece.kind === "kept"
-          ? (placed.find((span) => span.sourceId === sourceId && span.index === piece.index)
-              ?.outputStart ?? 0)
-          : 0;
+    const segments: Segment[] = [];
+    add((kind, index, span, outputStart) => {
+      const length = span.end - span.start;
+      const width = kind === "kept" || showRemoved ? length * pixelsPerSecond : FOLDED_GAP_PX;
       segments.push({
-        kind: piece.kind,
+        kind,
         sourceId,
-        index: piece.index,
-        start: piece.span.start,
-        end: piece.span.end,
+        index,
+        start: span.start,
+        end: span.end,
         x,
         width,
         outputStart,
       });
       x += width;
-    }
-    blocks.push({ sourceId, place: place + 1, x: blockX, width: x - blockX, segments });
+    });
+    blocks.push({
+      sourceId,
+      take: sources.findIndex((source) => source.id === sourceId) + 1,
+      x: blockX,
+      width: x - blockX,
+      segments,
+    });
     x += BLOCK_GAP_PX;
-  });
+  };
+  let at = 0;
+  for (const stretch of stretchesOf(cut)) {
+    const sourceId = stretch[0]!.sourceId;
+    const pieces = placed.slice(at, at + stretch.length);
+    at += stretch.length;
+    if (!sources.some((source) => source.id === sourceId)) {
+      continue;
+    }
+    const parts = beside.get(sourceId) ?? [];
+    block(sourceId, (push) => {
+      for (const piece of pieces) {
+        for (const part of parts) {
+          if (part.span === piece.index && part.side === "before") {
+            push("gap", part.index, part.gap, 0);
+          }
+        }
+        push("kept", piece.index, piece, piece.outputStart);
+        for (const part of parts) {
+          if (part.span === piece.index && part.side === "after") {
+            push("gap", part.index, part.gap, 0);
+          }
+        }
+      }
+    });
+  }
+  for (const sourceId of cut.order) {
+    const parts = beside.get(sourceId) ?? [];
+    if ((cut.kept[sourceId] ?? []).length === 0 && parts.length > 0) {
+      block(sourceId, (push) => {
+        for (const part of parts) {
+          push("gap", part.index, part.gap, 0);
+        }
+      });
+    }
+  }
   return { blocks, width: Math.max(0, x - BLOCK_GAP_PX) };
 }
+
+type Push = (kind: "kept" | "gap", index: number, span: Span, outputStart: number) => void;
 
 /** The strip position of a time in the finished video. */
 export function outputToX(layout: Layout, time: number): number {
@@ -400,25 +501,83 @@ export function segmentTime(segment: Segment, x: number): number {
   return segment.start + clamp(fraction, 0, 1) * (segment.end - segment.start);
 }
 
-function withSpans(cut: Cut, sourceId: string, spans: readonly Span[]): Cut {
-  return { ...cut, kept: { ...cut.kept, [sourceId]: merge(spans) } };
+function withPieces(cut: Cut, pieces: readonly Piece[]): Cut {
+  return makeCut(cut.order, pieces);
 }
 
-function merge(spans: readonly Span[]): Span[] {
-  const ordered = spans
-    .filter((span) => span.end - span.start > 0)
-    .map((span) => ({ start: span.start, end: span.end }))
-    .sort((left, right) => left.start - right.start);
-  const merged: { start: number; end: number }[] = [];
-  for (const span of ordered) {
-    const last = merged.at(-1);
-    if (last && span.start <= last.end + TOUCH_SECONDS) {
-      last.end = Math.max(last.end, span.end);
-    } else {
-      merged.push(span);
+/**
+ * A cut from pieces in playing order. Sound already played is not played
+ * again: a piece loses the part an earlier piece of its video covers. Pieces
+ * that play one after the other and continue each other in the video join.
+ */
+function makeCut(videos: readonly string[], pieces: readonly Piece[]): Cut {
+  const covered = new Map<string, Span[]>();
+  const kept: Piece[] = [];
+  for (const piece of pieces) {
+    let parts: Span[] = [{ start: piece.start, end: piece.end }];
+    for (const span of covered.get(piece.sourceId) ?? []) {
+      parts = parts.flatMap((part) => subtract(part, span));
+    }
+    for (const part of parts.filter((item) => item.end - item.start > TOUCH_SECONDS)) {
+      const last = kept.at(-1);
+      if (
+        last &&
+        last.sourceId === piece.sourceId &&
+        Math.abs(part.start - last.end) <= TOUCH_SECONDS
+      ) {
+        kept[kept.length - 1] = { ...last, end: part.end };
+      } else {
+        kept.push({ sourceId: piece.sourceId, ...part });
+      }
+      covered.set(piece.sourceId, [...(covered.get(piece.sourceId) ?? []), part]);
     }
   }
-  return merged;
+  const order: string[] = [];
+  for (const piece of kept) {
+    if (!order.includes(piece.sourceId)) {
+      order.push(piece.sourceId);
+    }
+  }
+  for (const id of videos) {
+    if (!order.includes(id)) {
+      order.push(id);
+    }
+  }
+  const byVideo: Record<string, Span[]> = {};
+  for (const id of order) {
+    byVideo[id] = kept
+      .filter((piece) => piece.sourceId === id)
+      .map((piece) => ({ start: piece.start, end: piece.end }))
+      .sort((left, right) => left.start - right.start);
+  }
+  return { pieces: kept, order, kept: byVideo };
+}
+
+function subtract(part: Span, taken: Span): Span[] {
+  if (taken.end <= part.start || taken.start >= part.end) {
+    return [part];
+  }
+  return [
+    { start: part.start, end: Math.min(part.end, taken.start) },
+    { start: Math.max(part.start, taken.end), end: part.end },
+  ].filter((item) => item.end > item.start);
+}
+
+/** A piece's index among its video's kept spans. */
+function keptIndex(cut: Cut, piece: Piece): number {
+  return (cut.kept[piece.sourceId] ?? []).findIndex(
+    (span) => Math.abs(span.start - piece.start) <= 1e-9,
+  );
+}
+
+/** Where a video's kept span plays among the pieces, or -1. */
+function pieceAt(cut: Cut, sourceId: string, index: number): number {
+  const span = cut.kept[sourceId]?.[index];
+  return span
+    ? cut.pieces.findIndex(
+        (piece) => piece.sourceId === sourceId && Math.abs(piece.start - span.start) <= 1e-9,
+      )
+    : -1;
 }
 
 function clamp(value: number, low: number, high: number): number {

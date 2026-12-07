@@ -2,13 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { outputToSource, type PlacedSpan } from "./cut-model";
+import { JOIN_CROSSFADE_SECONDS, crossfadeGains } from "./export-plan";
+
+/** Half the crossfade: how far each side of a cut the two spans' sound overlaps. */
+const HALF_CROSSFADE = JOIN_CROSSFADE_SECONDS / 2;
+/**
+ * The next span starts this early, silent and hidden, so it is already
+ * playing when the join comes, however long the browser takes to start it.
+ */
+const PREROLL_SECONDS = 0.3;
+/**
+ * About how long a browser takes to start a paused, loaded video. A span at
+ * the very start of its file has nothing before it to play early, so it is
+ * started this long before the join instead.
+ */
+const START_DELAY_SECONDS = 0.06;
+/** Fastest the early span plays, silent, to catch up when the browser was slow to start it. */
+const CATCH_UP_RATE = 2;
 
 /**
  * Plays the cut straight from the uploaded files, with nothing rendered.
  *
  * Two video elements take turns. While one plays a kept span, the other is
- * parked on the first frame of the next span, so most joins switch without a
- * seek. A join the other element is not ready for seeks in place instead.
+ * parked a moment before the next span. Shortly before the join it starts,
+ * silent, and the two crossfade over the cut as the export does, so the sound
+ * runs on without a gap. A join the other element is not ready for switches
+ * at the end of the span instead.
  */
 export class PreviewEngine {
   private placed: readonly PlacedSpan[] = [];
@@ -28,6 +47,12 @@ export class PreviewEngine {
   /** The cut changed while holding that frame; `position` catches up on the next play. */
   private stale = false;
   private muted = false;
+  /** Index in `placed` of the span the standby element is already playing towards, or -1. */
+  private early = -1;
+  /** The element that played the last span, fading out past its end. */
+  private fading: { readonly video: HTMLVideoElement; readonly from: number } | null = null;
+  /** Whether the active element is still fading in after a crossfaded join. */
+  private rising = false;
 
   constructor(
     private readonly videos: readonly [HTMLVideoElement, HTMLVideoElement],
@@ -96,6 +121,12 @@ export class PreviewEngine {
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.videos[this.active].muted = muted;
+    if (this.early !== -1) {
+      this.videos[this.active === 0 ? 1 : 0].muted = muted;
+    }
+    if (this.fading) {
+      this.fading.video.muted = muted;
+    }
   }
 
   play(): void {
@@ -125,6 +156,11 @@ export class PreviewEngine {
     for (const video of this.videos) {
       video.pause();
     }
+    if (this.early !== -1 || this.fading) {
+      // The standby was started or is still fading out: park it again.
+      this.calm();
+      this.prepareStandby();
+    }
     this.onTime(this.time, false);
   }
 
@@ -142,6 +178,7 @@ export class PreviewEngine {
     if (!found) {
       return;
     }
+    this.calm();
     this.position = found.position;
     this.stale = false;
     this.holding = false;
@@ -162,6 +199,7 @@ export class PreviewEngine {
     if (this.playing) {
       this.pause();
     }
+    this.calm();
     this.holding = true;
     this.stale = true;
     this.load(this.videos[this.active], sourceId, time);
@@ -181,6 +219,7 @@ export class PreviewEngine {
     if (!this.playing) {
       return;
     }
+    this.fadeOut();
     const span = this.placed[this.position];
     const video = this.videos[this.active];
     if (!span) {
@@ -190,7 +229,58 @@ export class PreviewEngine {
     const halfFrame = 0.5 / (this.fps.get(span.sourceId) ?? 30);
     const waiting = this.pending.has(video);
     const now = video.currentTime;
-    if (!waiting && (now >= span.end - halfFrame || video.ended)) {
+    if (this.rising) {
+      // Finish the fade-in this span started before its cut.
+      const at = (now - (span.start - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS;
+      video.volume = crossfadeGains(at).in;
+      this.rising = at < 1;
+    }
+    const index = this.position + 1;
+    const next = this.placed[index];
+    const standby = this.videos[this.active === 0 ? 1 : 0];
+    // How early the next span can start: as far before it as it was parked.
+    const lead = next
+      ? Math.min(PREROLL_SECONDS, next.start - parkTime(next) + START_DELAY_SECONDS)
+      : 0;
+    if (
+      next &&
+      !waiting &&
+      this.early === -1 &&
+      !this.fading &&
+      now >= span.end - lead &&
+      this.isParked(index)
+    ) {
+      // Start the next span now, silent and hidden, so it is playing at the join.
+      standby.volume = 0;
+      standby.muted = this.muted;
+      void standby.play().catch(() => undefined);
+      this.early = index;
+    }
+    if (next && this.early === index) {
+      // Where the standby should be if it had started on time; catch up while silent.
+      const behind = next.start - (span.end - now) - standby.currentTime;
+      standby.playbackRate =
+        behind > 0.005 && now < span.end - HALF_CROSSFADE
+          ? Math.min(CATCH_UP_RATE, 1 + behind * 12)
+          : 1;
+      // Each side follows its own clock through the crossfade, centred on its cut.
+      video.volume = crossfadeGains(
+        (now - (span.end - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS,
+      ).out;
+      standby.volume = crossfadeGains(
+        (standby.currentTime - (next.start - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS,
+      ).in;
+      // The standby must really be moving: one parked right on its span has not started yet.
+      const arrived =
+        standby.currentTime >= next.start && standby.currentTime > parkTime(next) + 0.001;
+      if (arrived || now >= span.end + HALF_CROSSFADE || video.ended) {
+        this.handOver(span, next, index);
+      } else {
+        this.time =
+          span.outputStart + Math.min(Math.max(now - span.start, 0), span.end - span.start);
+        this.onTime(this.time, true);
+      }
+    } else if (!waiting && (now >= span.end - halfFrame || video.ended)) {
       this.advance();
     } else {
       const into = waiting ? 0 : Math.min(Math.max(now - span.start, 0), span.end - span.start);
@@ -202,6 +292,70 @@ export class PreviewEngine {
     }
   };
 
+  /** The early standby reached the join: show it, and let the last span fade out under it. */
+  private handOver(span: PlacedSpan, next: PlacedSpan, index: number): void {
+    const current = this.videos[this.active];
+    const standby = this.videos[this.active === 0 ? 1 : 0];
+    standby.playbackRate = 1;
+    this.fading = { video: current, from: span.end - HALF_CROSSFADE };
+    this.active = this.active === 0 ? 1 : 0;
+    this.show();
+    this.early = -1;
+    this.rising = true;
+    this.position = index;
+    this.time = next.outputStart;
+    this.onTime(this.time, true);
+    // The faded-out element is parked for the following span once its fade ends.
+    this.standbyFor = -1;
+  }
+
+  /** Fade the last span out by its own clock; once silent, park it for the next join. */
+  private fadeOut(): void {
+    const fading = this.fading;
+    if (!fading) {
+      return;
+    }
+    const at = (fading.video.currentTime - fading.from) / JOIN_CROSSFADE_SECONDS;
+    if (at >= 1 || fading.video.paused || fading.video.ended) {
+      fading.video.pause();
+      fading.video.volume = 1;
+      fading.video.muted = true;
+      this.fading = null;
+      this.prepareStandby();
+      return;
+    }
+    fading.video.volume = crossfadeGains(at).out;
+  }
+
+  /** Stop any join in progress: no early standby, nothing fading, every element at full volume. */
+  private calm(): void {
+    this.early = -1;
+    this.rising = false;
+    if (this.fading) {
+      this.fading.video.pause();
+      this.fading = null;
+    }
+    for (const video of this.videos) {
+      video.volume = 1;
+      video.playbackRate = 1;
+    }
+  }
+
+  /** Whether the standby element is parked, loaded, a moment before span `index`. */
+  private isParked(index: number): boolean {
+    const next = this.placed[index];
+    const standby = this.videos[this.active === 0 ? 1 : 0];
+    return (
+      next !== undefined &&
+      this.standbyFor === index &&
+      standby.dataset["source"] === next.sourceId &&
+      !this.pending.has(standby) &&
+      Math.abs(standby.currentTime - parkTime(next)) < 0.05 &&
+      standby.readyState >= 2
+    );
+  }
+
+  /** Switch at the end of a span, without a crossfade: the standby was not ready to start early. */
   private advance(): void {
     const index = this.position + 1;
     const next = this.placed[index];
@@ -212,13 +366,9 @@ export class PreviewEngine {
     }
     const current = this.videos[this.active];
     const standby = this.videos[this.active === 0 ? 1 : 0];
-    const parked =
-      this.standbyFor === index &&
-      standby.dataset["source"] === next.sourceId &&
-      !this.pending.has(standby) &&
-      Math.abs(standby.currentTime - next.start) < 0.05 &&
-      standby.readyState >= 2;
-    if (parked) {
+    this.calm();
+    if (this.isParked(index)) {
+      standby.currentTime = next.start;
       standby.muted = this.muted;
       void standby.play().catch(() => this.pause());
       current.pause();
@@ -241,11 +391,13 @@ export class PreviewEngine {
     const standby = this.videos[this.active === 0 ? 1 : 0];
     standby.pause();
     standby.muted = true;
+    standby.volume = 1;
+    standby.playbackRate = 1;
     if (!next) {
       this.standbyFor = -1;
       return;
     }
-    this.load(standby, next.sourceId, next.start);
+    this.load(standby, next.sourceId, parkTime(next));
     this.standbyFor = index;
   }
 
@@ -284,4 +436,9 @@ export class PreviewEngine {
       video.style.opacity = index === this.active ? "1" : "0";
     });
   }
+}
+
+/** Where the standby waits for a span: a moment before it, so it can start early. */
+function parkTime(span: PlacedSpan): number {
+  return Math.max(0, span.start - PREROLL_SECONDS);
 }
