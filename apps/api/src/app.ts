@@ -23,11 +23,16 @@ import {
   ownedAsset,
   pollPairing,
   principalFromApiKey,
+  requireAgents,
+  requireExportSize,
   startPairing,
+  type BillingConfig,
   type Platform,
 } from "@invook/core";
 import type { Principal, TokenVerifier } from "@invook/ports";
 import { permissions, type Permission } from "@invook/schema";
+import { billingFromEnv } from "./billing-config.js";
+import { billingRoutes } from "./billing-routes.js";
 import { composition } from "./composition.js";
 import { editorRoutes, sendFile } from "./editor-routes.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
@@ -67,6 +72,12 @@ export interface AppOptions {
   readonly oauthSecret?: string;
   /** Editing workspaces for the MCP and REST editing tools. Built from the options when omitted. */
   readonly projectWorkspaces?: ProjectWorkspaces;
+  /**
+   * Paid plans for the in-memory platform made here (ADR 0049). Read from the
+   * environment when omitted; null sells nothing and limits nothing. A given
+   * `platform` or `openPlatform` carries its own.
+   */
+  readonly billing?: BillingConfig | null;
 }
 
 /** How long a render link from the editing tools keeps working. */
@@ -151,6 +162,7 @@ const statuses: Record<string, number> = {
   E_FORBIDDEN: 403,
   E_NOT_FOUND: 404,
   E_CONFLICT: 409,
+  E_PAYMENT_REQUIRED: 402,
 };
 
 export function createApp(options: AppOptions = {}): Hono {
@@ -172,7 +184,12 @@ export function createApp(options: AppOptions = {}): Hono {
   const fallback =
     options.openPlatform === undefined
       ? (options.platform ??
-        createLocalPlatform({ origin, webOrigin, uploadSecret: uploadSecret ?? "" }))
+        createLocalPlatform({
+          origin,
+          webOrigin,
+          uploadSecret: uploadSecret ?? "",
+          billing: options.billing === undefined ? billingFromEnv(process.env) : options.billing,
+        }))
       : options.platform;
   const use = (actor: RequestActor): Platform => {
     if (options.openPlatform) {
@@ -266,12 +283,13 @@ export function createApp(options: AppOptions = {}): Hono {
     if (!principal) {
       return unauthorized(context, origin);
     }
-    return handleMcp(
-      use({ kind: "user", userId: principal.userId }),
-      principal,
-      workspaces,
-      context.req.raw,
-    );
+    const platform = use({ kind: "user", userId: principal.userId });
+    try {
+      await requireAgents(platform, principal.userId);
+    } catch (error) {
+      return fail(context, error);
+    }
+    return handleMcp(platform, principal, workspaces, context.req.raw);
   });
 
   app.put("/v1/uploads/:assetId", async (context) => {
@@ -332,6 +350,8 @@ export function createApp(options: AppOptions = {}): Hono {
       return unauthorized(context, origin);
     }
     try {
+      // The CLI is an agent client: pairing it is part of the plans with agents.
+      await requireAgents(use({ kind: "user", userId: principal.userId }), principal.userId);
       return context.json(
         await confirmPairing(use({ kind: "system" }), principal, context.req.param("code")),
       );
@@ -352,9 +372,13 @@ export function createApp(options: AppOptions = {}): Hono {
     if (!principal) {
       return unauthorized(context, origin);
     }
-    return context.json(
-      await createApiKey(use({ kind: "user", userId: principal.userId }), principal),
-    );
+    try {
+      const platform = use({ kind: "user", userId: principal.userId });
+      await requireAgents(platform, principal.userId);
+      return context.json(await createApiKey(platform, principal));
+    } catch (error) {
+      return fail(context, error);
+    }
   });
 
   if (dev) {
@@ -475,8 +499,12 @@ export function createApp(options: AppOptions = {}): Hono {
       }
       requireEditingPermission(principal, tool);
       const platform = use({ kind: "user", userId: principal.userId });
+      const input = await readJson(context.req.raw);
+      if (tool.name === "render") {
+        await requireExportSize(platform, principal.userId, String(input.size ?? "1080p"));
+      }
       const workspace = await workspaces.open(platform, principal, context.req.param("projectId"));
-      const result = await tool.run(workspace, await readJson(context.req.raw));
+      const result = await tool.run(workspace, input);
       return context.json({
         text: result.text,
         images: (result.images ?? []).map((image) => ({
@@ -489,6 +517,13 @@ export function createApp(options: AppOptions = {}): Hono {
     } catch (error) {
       return fail(context, error);
     }
+  });
+
+  billingRoutes(app, {
+    use,
+    session: (header) => authenticate(use, verifier, oauth, header, false),
+    unauthorized: (context) => unauthorized(context, origin),
+    fail,
   });
 
   editorRoutes(app, {

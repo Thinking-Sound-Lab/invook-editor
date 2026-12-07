@@ -6,6 +6,7 @@
 import {
   ChevronsUpDown,
   CircleHelp,
+  CreditCard,
   Folder,
   House,
   LogOut,
@@ -32,12 +33,15 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useSignInCheck } from "@/hooks/use-sign-in-check";
 import { signOut } from "@/lib/auth";
+import { sellsPlans } from "@/lib/billing";
 import { useSession } from "@/lib/session";
 
 type NavItem = {
   readonly href: string;
   readonly label: string;
   readonly icon: LucideIcon;
+  /** Shown only on a server that sells plans (ADR 0049). */
+  readonly paid?: boolean;
 };
 
 /** The sidebar's groups, split by dashed lines. */
@@ -47,7 +51,10 @@ const NAV: readonly (readonly NavItem[])[] = [
     { href: "/projects", label: "Projects", icon: Folder },
   ],
   [{ href: "/connect", label: "Connect your AI", icon: Plug }],
-  [{ href: "/profile", label: "Settings", icon: Settings }],
+  [
+    { href: "/plans", label: "Plans", icon: CreditCard, paid: true },
+    { href: "/profile", label: "Settings", icon: Settings },
+  ],
 ];
 
 const HELP_HREF = `${REPOSITORY}#readme`;
@@ -80,6 +87,18 @@ export function AppShell(props: { readonly children: ReactNode }) {
   const token = session?.token ?? null;
   const ready = useSignInCheck(token);
   const signedIn = hydrated && session !== null && ready;
+
+  const [paid, setPaid] = useState(false);
+  useEffect(() => {
+    if (!token || !ready) {
+      return;
+    }
+    let cancel = false;
+    void sellsPlans(token).then((sells) => !cancel && setPaid(sells));
+    return () => {
+      cancel = true;
+    };
+  }, [token, ready]);
 
   const editing = pathname.startsWith("/edit");
   useEffect(() => {
@@ -117,11 +136,17 @@ export function AppShell(props: { readonly children: ReactNode }) {
   return (
     <div className="min-h-svh bg-site-chrome font-sans text-site-strong">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[236px] flex-col px-2.5 pt-3 pb-2.5 lg:flex">
-        <Sidebar name={name} active={active} showConnect={showConnect} />
+        <Sidebar name={name} active={active} showConnect={showConnect} paid={paid} />
       </aside>
 
       <MenuDrawer open={menuOpen} onClose={closeMenu}>
-        <Sidebar name={name} active={active} showConnect={showConnect} onClose={closeMenu} />
+        <Sidebar
+          name={name}
+          active={active}
+          showConnect={showConnect}
+          paid={paid}
+          onClose={closeMenu}
+        />
       </MenuDrawer>
 
       <div className="lg:pl-[236px]">
@@ -215,6 +240,7 @@ function Sidebar(props: {
   readonly name: string;
   readonly active: (href: string) => boolean;
   readonly showConnect: boolean;
+  readonly paid: boolean;
   readonly onClose?: (() => void) | undefined;
 }) {
   return (
@@ -248,15 +274,17 @@ function Sidebar(props: {
                 "mt-2 border-t border-dashed border-black/[0.12] pt-2 dark:border-white/[0.1]",
             )}
           >
-            {group.map((item) => (
-              <SideLink key={item.href} item={item} active={props.active(item.href)} />
-            ))}
+            {group
+              .filter((item) => props.paid || !item.paid)
+              .map((item) => (
+                <SideLink key={item.href} item={item} active={props.active(item.href)} />
+              ))}
           </div>
         ))}
       </nav>
       <div className="mt-auto flex flex-col gap-2 pt-6">
         {props.showConnect ? <ConnectCard /> : null}
-        <AccountMenu name={props.name} />
+        <AccountMenu name={props.name} paid={props.paid} />
       </div>
     </>
   );
@@ -394,8 +422,8 @@ function Avatar(props: { readonly name: string }) {
   );
 }
 
-/** The person's name, opening Settings, the theme, help and sign out. */
-function AccountMenu(props: { readonly name: string }) {
+/** The person's name, opening Settings, plans, the theme, help and sign out. */
+function AccountMenu(props: { readonly name: string; readonly paid: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -450,6 +478,11 @@ function AccountMenu(props: { readonly name: string }) {
           <Link role="menuitem" href="/profile" className={item} onClick={() => setOpen(false)}>
             <Settings className="size-4" /> Settings
           </Link>
+          {props.paid ? (
+            <Link role="menuitem" href="/plans" className={item} onClick={() => setOpen(false)}>
+              <CreditCard className="size-4" /> Plans and billing
+            </Link>
+          ) : null}
           <button
             role="menuitem"
             type="button"

@@ -3,14 +3,24 @@
 
 "use client";
 
-import { CircleCheck, Film, LoaderCircle, Scissors, Upload } from "lucide-react";
+import {
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Film,
+  LoaderCircle,
+  Scissors,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { PHONE_VIDEO_BYTES, phoneVideoLimitMessage } from "@invook/schema/limits";
+import { footageLabel } from "@invook/schema/plans";
 import { Button } from "@invook/ui/components/button";
 import { cn } from "@invook/ui/lib/utils";
 import { PageHeader } from "@/components/page-header";
+import { SiteButton } from "@/components/site/site-button";
 import {
   createProject,
   listProjects,
@@ -19,6 +29,13 @@ import {
   type ProjectSummary,
   type ProjectVideo,
 } from "@/lib/api";
+import {
+  fetchBilling,
+  planMessage,
+  shortDate,
+  type BillingSummary,
+  type PaidBilling,
+} from "@/lib/billing";
 import { useSession } from "@/lib/session";
 
 type Item = {
@@ -28,6 +45,8 @@ type Item = {
   readonly sent: number;
   readonly state: "waiting" | "uploading" | "done" | "failed";
   readonly message?: string;
+  /** The server refused it for the plan (ADR 0049): offer the plans page. */
+  readonly plans?: boolean;
 };
 
 /**
@@ -48,7 +67,23 @@ export function UploadPage() {
   const [items, setItems] = useState<readonly Item[]>([]);
   const [finished, setFinished] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [billing, setBilling] = useState<BillingSummary | null>(null);
   const input = useRef<HTMLInputElement>(null);
+
+  // Takes count against the plan. Without an answer from the server, nothing is
+  // held back here: the server still refuses an upload the plan does not cover.
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+    let cancel = false;
+    fetchBilling(token)
+      .then((loaded) => !cancel && setBilling(loaded))
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     if (!token || !asked) {
@@ -81,6 +116,8 @@ export function UploadPage() {
 
   const busy = items.some((item) => item.state === "uploading" || item.state === "waiting");
   const missing = asked !== null && project === null;
+  const paid = billing?.enabled ? billing : null;
+  const blocked = paid !== null && !paid.current.canUpload;
 
   const update = (key: string, change: Partial<Item>) =>
     setItems((current) =>
@@ -154,7 +191,8 @@ export function UploadPage() {
               return assetId;
             },
             (error: unknown) => {
-              update(item.key, { state: "failed", message: describe(error) });
+              const refused = planMessage(describe(error));
+              update(item.key, { state: "failed", message: refused.text, plans: refused.plans });
               throw error;
             },
           )
@@ -162,6 +200,10 @@ export function UploadPage() {
       }),
     );
     const sent = results.filter((result) => result.status === "fulfilled").length;
+    // The footage left has changed, or the plan refused a take.
+    fetchBilling(token)
+      .then(setBilling)
+      .catch(() => undefined);
     if (sent === 0) {
       return;
     }
@@ -186,6 +228,8 @@ export function UploadPage() {
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-5 py-8 sm:px-8 lg:py-12">
       <PageHeader title={title} description={description} />
 
+      {paid && blocked ? <PlanNeeded billing={paid} /> : null}
+
       <button
         type="button"
         onClick={() => input.current?.click()}
@@ -199,7 +243,7 @@ export function UploadPage() {
           setDragging(false);
           void send([...event.dataTransfer.files].filter(isVideo));
         }}
-        disabled={busy || missing || project === undefined}
+        disabled={busy || missing || project === undefined || blocked}
         className={cn(
           "flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-border px-6 py-14 text-center transition-colors hover:bg-muted/50 disabled:pointer-events-none disabled:opacity-60",
           dragging && "border-primary bg-primary/5",
@@ -216,6 +260,18 @@ export function UploadPage() {
           Several takes play in name order; you can reorder them in the editor.
         </span>
       </button>
+      {paid && !blocked && paid.current.footage ? (
+        <p className="-mt-5 text-center text-[13px] text-muted-foreground">
+          {footageLabel(
+            Math.max(0, paid.current.footage.limitSeconds - paid.current.footage.usedSeconds),
+          )}{" "}
+          of {footageLabel(paid.current.footage.limitSeconds)} footage left{" "}
+          {paid.current.state === "trialing" ? "in your free trial" : "this month"}.{" "}
+          <Link href="/plans" className="underline underline-offset-4 hover:text-foreground">
+            Plans
+          </Link>
+        </p>
+      ) : null}
       <input
         ref={input}
         type="file"
@@ -260,7 +316,17 @@ export function UploadPage() {
                 </span>
               ) : null}
               {item.state === "failed" && item.message ? (
-                <span className="text-xs text-destructive">{item.message}</span>
+                <span className="text-xs text-destructive">
+                  {item.message}
+                  {item.plans ? (
+                    <>
+                      {" "}
+                      <Link href="/plans" className="font-medium underline underline-offset-4">
+                        See plans
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
               ) : null}
             </li>
           ))}
@@ -301,6 +367,78 @@ export function UploadPage() {
         </section>
       ) : null}
     </main>
+  );
+}
+
+/** Why uploads are closed, and the way to open them again. */
+function PlanNeeded(props: { readonly billing: PaidBilling }) {
+  const { current, trialDays } = props.billing;
+  const footage = current.footage;
+  const words = (() => {
+    switch (current.state) {
+      case "none":
+        return {
+          title: "Choose a plan to upload videos",
+          body: current.trialAvailable
+            ? `Every plan starts with a ${trialDays}-day free trial.`
+            : "Plans are measured in hours of footage. Edits and exports never count.",
+          action: current.trialAvailable ? "Start free trial" : "See plans",
+        };
+      case "pending":
+        return {
+          title: "Your payment is being confirmed",
+          body: "This takes a moment. Try again in a minute.",
+          action: "See plans",
+        };
+      case "payment_due":
+        return {
+          title: "Uploads are paused",
+          body: "Your last payment did not go through. Update your payment method to upload again.",
+          action: "Update payment",
+        };
+      case "paused":
+        return {
+          title: "Your plan is paused",
+          body: "Resume it to upload again.",
+          action: "See plans",
+        };
+      case "ended":
+        return {
+          title: "Your plan has ended",
+          body: "Choose a plan to upload again.",
+          action: "See plans",
+        };
+      case "trialing":
+        return {
+          title: "Your free trial footage is used up",
+          body: footage
+            ? `The trial includes ${footageLabel(footage.limitSeconds)}. Your plan's full hours start when the trial ends on ${shortDate(footage.resetsAt)}.`
+            : "Your plan's full hours start when the trial ends.",
+          action: "See plans",
+        };
+      default:
+        return {
+          title: "You have used this month's footage",
+          body: footage
+            ? `All ${footageLabel(footage.limitSeconds)} are used. They reset on ${shortDate(footage.resetsAt)}, or move to a bigger plan now.`
+            : "Move to a bigger plan for more hours.",
+          action: "See plans",
+        };
+    }
+  })();
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center">
+      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/15">
+        <CircleAlert className="size-5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="font-medium">{words.title}</p>
+        <p className="text-sm text-muted-foreground">{words.body}</p>
+      </div>
+      <SiteButton href="/plans" icon={<ChevronRight />}>
+        {words.action}
+      </SiteButton>
+    </div>
   );
 }
 

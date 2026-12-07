@@ -9,6 +9,7 @@ export const dependsOn = [portsPackageId, schemaPackageId] as const;
 
 export {
   assetContract,
+  billingReposContract,
   blobStoreContract,
   identityDirectoryContract,
   projectRepoContract,
@@ -19,9 +20,11 @@ export type { MemoryBlobStore } from "./memory-blob.js";
 export {
   createMemoryApiKeyRepo,
   createMemoryAssetRepo,
+  createMemoryFootageRepo,
   createMemoryGrantRepo,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
+  createMemorySubscriptionRepo,
   createMemoryUserRepo,
 } from "./memory-repos.js";
 export { createFixedDirectory, createFixedUserVerifier } from "./memory-services.js";

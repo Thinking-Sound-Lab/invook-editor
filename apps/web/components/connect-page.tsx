@@ -14,6 +14,7 @@ import {
   Unplug,
   type LucideIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Badge } from "@invook/ui/components/badge";
 import { Button } from "@invook/ui/components/button";
@@ -26,6 +27,7 @@ import {
   mcpUrl,
   type Connection,
 } from "@/lib/api";
+import { planMessage } from "@/lib/billing";
 import { useSession } from "@/lib/session";
 
 const KEY_PLACEHOLDER = "<YOUR_INVOOK_KEY>";
@@ -176,6 +178,7 @@ function Connections(props: { readonly token: string }) {
 function ApiKeys(props: { readonly url: string; readonly token: string | null }) {
   const [key, setKey] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "working" | "failed">("idle");
+  const [refusal, setRefusal] = useState<{ text: string; plans: boolean } | null>(null);
   const shown = key ?? KEY_PLACEHOLDER;
 
   const makeKey = async () => {
@@ -183,10 +186,14 @@ function ApiKeys(props: { readonly url: string; readonly token: string | null })
       return;
     }
     setState("working");
+    setRefusal(null);
     try {
       setKey(await createApiKey(props.token));
       setState("idle");
-    } catch {
+    } catch (error) {
+      // A plan without agents is refused with a message that names the plans (ADR 0049).
+      const refused = planMessage(error instanceof Error ? error.message : "");
+      setRefusal(refused.plans ? refused : null);
       setState("failed");
     }
   };
@@ -207,7 +214,16 @@ function ApiKeys(props: { readonly url: string; readonly token: string | null })
           </Button>
           {state === "failed" ? (
             <span className="text-sm text-destructive">
-              The key could not be made. Check that the API is running.
+              {refusal ? (
+                <>
+                  {refusal.text}{" "}
+                  <Link href="/plans" className="font-medium underline underline-offset-4">
+                    See plans
+                  </Link>
+                </>
+              ) : (
+                "The key could not be made. Check that the API is running."
+              )}
             </span>
           ) : null}
         </div>

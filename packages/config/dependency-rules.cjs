@@ -149,6 +149,13 @@ const forbidden = [
     to: { path: "(^|/)node_modules/@supabase/|^@supabase/" },
   },
   {
+    name: "dodo-sdk-only-in-billing-adapter",
+    severity: "error",
+    comment: "Dodo Payments is reached through the BillingProvider port (ADR 0049).",
+    from: { pathNot: "^packages/adapters/billing-dodo/" },
+    to: { path: "(^|/)node_modules/dodopayments(/|$)|^dodopayments$" },
+  },
+  {
     name: "drizzle-only-in-db-adapter",
     severity: "error",
     from: { pathNot: "^packages/adapters/db-postgres/" },

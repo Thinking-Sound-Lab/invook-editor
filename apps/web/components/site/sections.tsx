@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
+import { PLANS, TRIAL_DAYS } from "@invook/schema/plans";
 import { cn } from "@invook/ui/lib/utils";
 import { ClaudeMark, CursorMark, OpenAIMark } from "@/components/site/brand-marks";
 import {
@@ -758,6 +759,84 @@ export function OpenSource() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Pricing                                                             */
+/* ------------------------------------------------------------------ */
+
+/** The hosted plans (ADR 0049). The same data the plans page and the server use. */
+export function Pricing() {
+  return (
+    <section id="pricing" className="site-section scroll-mt-16 bg-site-canvas">
+      <div className="site-container flex flex-col gap-10 lg:gap-14">
+        <SectionHeading quiet="Pricing," title="by the hours you film">
+          Every plan starts with a {TRIAL_DAYS}-day free trial. Hours are the length of the takes
+          you upload. Edits and exports never count.
+        </SectionHeading>
+        <div className="grid border border-site-line bg-site-raised md:grid-cols-3">
+          {PLANS.map((plan, index) => {
+            const popular = plan.id === "pro";
+            return (
+              <article
+                key={plan.id}
+                className={cn(
+                  "relative flex flex-col gap-6 p-6 md:p-8",
+                  index > 0 && "border-t border-site-line md:border-t-0 md:border-l",
+                  popular && "bg-site-surface",
+                )}
+              >
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[19px] font-medium tracking-[-0.01em] text-site-strong">
+                      {plan.name}
+                    </h3>
+                    {popular ? (
+                      <span className="flex items-center gap-1 rounded-full bg-site-brand/10 px-2 py-0.5 text-[12px] font-medium text-site-brand-strong">
+                        <Sparkles className="size-3" />
+                        Most popular
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-[15px] text-site-normal">{plan.summary}</p>
+                </div>
+                <p className="flex items-baseline gap-1.5">
+                  <span className="font-title text-[44px] leading-none tracking-[-0.03em] text-site-strong">
+                    ${plan.priceUsd.month}
+                  </span>
+                  <span className="text-[15px] text-site-weak">/month</span>
+                </p>
+                <ul className="flex flex-1 flex-col gap-3">
+                  {plan.features.map((feature) => (
+                    <li
+                      key={feature}
+                      className="flex items-start gap-2.5 text-[15px] leading-snug text-site-normal"
+                    >
+                      <Check className="mt-0.5 size-4 shrink-0 text-site-brand" />
+                      {feature}
+                    </li>
+                  ))}
+                </ul>
+                <SiteButton
+                  href={START_HREF}
+                  variant={popular ? "brand" : "primary"}
+                  size="lg"
+                  icon={<ArrowRight />}
+                  className="w-full"
+                >
+                  Start free trial
+                </SiteButton>
+              </article>
+            );
+          })}
+        </div>
+        <p className="text-[14px] text-site-weak">
+          Prices in US dollars. Pay yearly and save a third. Running Invook on your own server is
+          free.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Final call                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -778,11 +857,11 @@ export function FinalCall() {
             Your next video, cut before your coffee cools
           </h2>
           <p className="mx-auto mt-5 max-w-md text-[17px] leading-relaxed text-white/65">
-            Upload a take and watch the rough cut appear. Free and open source.
+            Upload a take and watch the rough cut appear. Try it free for 3 days.
           </p>
           <div className="mt-9 flex flex-wrap justify-center gap-3">
             <SiteButton href={START_HREF} variant="brand" size="lg" icon={<ArrowRight />}>
-              Start editing free
+              Start free trial
             </SiteButton>
             <SiteButton
               href={REPOSITORY}
@@ -833,11 +912,13 @@ const QUESTIONS: readonly { q: string; a: ReactNode }[] = [
     a: "Yes. The editing tools are also an MCP server and a command line, so Claude, ChatGPT, Cursor or another agent can make the cut, and you can open the result in the editor.",
   },
   {
-    q: "Is it free? Can I host it myself?",
+    q: "How much does it cost? Can I host it myself?",
     a: (
       <>
-        Invook is open source under Apache-2.0. You can run the editor and the API yourself with
-        Docker and your own keys. The code is on{" "}
+        The hosted app has three plans, from $29 a month, and each starts with a 3-day free trial. A
+        plan is measured in hours of footage you upload; edits and exports never count. Invook is
+        also open source under Apache-2.0, so you can run the editor and the API yourself with
+        Docker and your own keys, free. The code is on{" "}
         <a
           href={REPOSITORY}
           className="text-site-strong underline underline-offset-4 hover:text-site-brand-strong"

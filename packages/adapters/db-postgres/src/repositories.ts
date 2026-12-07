@@ -1,18 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type {
   ApiKeyRepo,
   AssetRepo,
+  FootageRepo,
   GrantRecord,
   GrantRepo,
   PairingRecord,
   PairingRepo,
   ProjectRecord,
   ProjectRepo,
+  SubscriptionRecord,
+  SubscriptionRepo,
   UserRepo,
 } from "@invook/ports";
 import { assetRecordSchema, projectDocumentSchema, type AssetRecord } from "@invook/schema";
@@ -28,6 +31,8 @@ export interface Repositories {
   readonly apiKeys: ApiKeyRepo;
   readonly pairing: PairingRepo;
   readonly users: UserRepo;
+  readonly subscriptions: SubscriptionRepo;
+  readonly footage: FootageRepo;
 }
 
 /** Runs SQL that has more than one statement. Used by migrations and policy tests. */
@@ -60,6 +65,8 @@ export function createRepositories(db: Database, actor: Actor): Repositories {
     apiKeys: bindRepo(db, actor, createApiKeys),
     pairing: bindRepo(db, actor, createPairing),
     users: bindRepo(db, actor, createUsers),
+    subscriptions: bindRepo(db, actor, createSubscriptions),
+    footage: bindRepo(db, actor, createFootage),
   };
 }
 
@@ -350,6 +357,51 @@ function createUsers(db: Database): UserRepo {
       return row ?? null;
     },
   };
+}
+
+function createSubscriptions(db: Database): SubscriptionRepo {
+  return {
+    async upsert(record) {
+      await db
+        .insert(tables.subscriptions)
+        .values(record)
+        .onConflictDoUpdate({ target: tables.subscriptions.id, set: record });
+    },
+    async get(id) {
+      const row = await first(
+        db.select().from(tables.subscriptions).where(eq(tables.subscriptions.id, id)),
+      );
+      return row ? subscriptionFrom(row) : null;
+    },
+    async listForUser(userId) {
+      const rows = await db
+        .select()
+        .from(tables.subscriptions)
+        .where(eq(tables.subscriptions.userId, userId));
+      return rows.map(subscriptionFrom);
+    },
+  };
+}
+
+function createFootage(db: Database): FootageRepo {
+  return {
+    async record(entry) {
+      await db.insert(tables.footageUsage).values(entry).onConflictDoNothing();
+    },
+    async totalSince(userId, since) {
+      const rows = await db
+        .select({ total: sql<number | string | null>`sum(${tables.footageUsage.seconds})` })
+        .from(tables.footageUsage)
+        .where(
+          and(eq(tables.footageUsage.userId, userId), gte(tables.footageUsage.createdAt, since)),
+        );
+      return Number(rows[0]?.total ?? 0);
+    },
+  };
+}
+
+function subscriptionFrom(row: typeof tables.subscriptions.$inferSelect): SubscriptionRecord {
+  return row;
 }
 
 function projectFrom(row: typeof tables.projects.$inferSelect): ProjectRecord {

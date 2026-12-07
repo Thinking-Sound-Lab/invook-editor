@@ -5,8 +5,11 @@ import { createProjectDocument, type AssetRecord } from "@invook/schema";
 import type {
   AssetRepo,
   BlobStore,
+  FootageRepo,
   IdentityDirectory,
   ProjectRepo,
+  SubscriptionRecord,
+  SubscriptionRepo,
   TokenVerifier,
 } from "@invook/ports";
 
@@ -135,4 +138,56 @@ export async function identityDirectoryContract(
 ): Promise<void> {
   assert((await directory.getUser(userId))?.id === userId, "the directory returns the user");
   assert((await directory.getUser("missing")) === null, "an unknown user is absent");
+}
+
+/** Subscriptions are replaced whole by id; footage counts each asset once. */
+export async function billingReposContract(
+  subscriptions: SubscriptionRepo,
+  footage: FootageRepo,
+): Promise<void> {
+  const record: SubscriptionRecord = {
+    id: "sub_contract",
+    userId: "user_1",
+    customerId: "cus_1",
+    productId: "pdt_creator_month",
+    plan: "creator",
+    interval: "month",
+    status: "active",
+    trialEndsAt: "2026-12-04T00:00:00.000Z",
+    periodStart: "2026-12-01T00:00:00.000Z",
+    periodEnd: "2026-12-04T00:00:00.000Z",
+    cancelAtPeriodEnd: false,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  };
+  await subscriptions.upsert(record);
+  await subscriptions.upsert({ ...record, plan: "pro", productId: "pdt_pro_month" });
+  const stored = await subscriptions.get("sub_contract");
+  assert(stored?.plan === "pro" && stored.trialEndsAt === record.trialEndsAt, "upsert replaces");
+  assert((await subscriptions.listForUser("user_1")).length === 1, "one subscription per id");
+  assert((await subscriptions.listForUser("user_2")).length === 0, "lists one person's only");
+
+  await footage.record({
+    assetId: "ast_f1",
+    userId: "user_1",
+    seconds: 90.5,
+    createdAt: "2026-12-02T00:00:00.000Z",
+  });
+  await footage.record({
+    assetId: "ast_f1",
+    userId: "user_1",
+    seconds: 90.5,
+    createdAt: "2026-12-02T00:00:00.000Z",
+  });
+  await footage.record({
+    assetId: "ast_f2",
+    userId: "user_1",
+    seconds: 30,
+    createdAt: "2026-11-02T00:00:00.000Z",
+  });
+  assert(
+    (await footage.totalSince("user_1", "2026-12-01T00:00:00.000Z")) === 90.5,
+    "an asset counts once, and only since the given time",
+  );
+  assert((await footage.totalSince("user_2", "2026-01-01T00:00:00.000Z")) === 0, "per person");
 }

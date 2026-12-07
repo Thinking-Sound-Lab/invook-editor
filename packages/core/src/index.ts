@@ -9,6 +9,25 @@ export const packageId = "@invook/core" as const;
 export const dependsOn = [portsPackageId, schemaPackageId, contractPackageId] as const;
 
 export { completeUpload, createUpload, getAsset, listAssets, ownedAsset } from "./assets.js";
+export {
+  USER_METADATA_KEY,
+  addMonths,
+  billingSummary,
+  changePlan,
+  chargeFootage,
+  currentSubscription,
+  footageWindow,
+  openBillingPortal,
+  planState,
+  readEntitlement,
+  requireAgents,
+  requireExportSize,
+  requireUploadRoom,
+  startCheckout,
+  subscriptionRecord,
+  syncSubscription,
+} from "./billing.js";
+export type { Entitlement, FootageAllowance, PlanState } from "./billing.js";
 export { mediaPath, readCutVideo, saveRenderedCut } from "./cut.js";
 export { labelSpeech, planFirstDraft } from "./cut-words.js";
 export type {
@@ -33,7 +52,7 @@ export { isMadeVideo, readEditing, saveEditing } from "./editing.js";
 export type { EditingState } from "./editing.js";
 export { InvookError } from "./errors.js";
 export type { ErrorCode, LintFinding } from "./errors.js";
-export type { Platform } from "./platform.js";
+export type { BillingConfig, BillingProduct, Platform } from "./platform.js";
 export {
   confirmPairing,
   createApiKey,
@@ -41,6 +60,7 @@ export {
   getProject,
   hashApiKey,
   issueDevKey,
+  LOCAL_DEV_EMAIL,
   listProjects,
   mintApiKey,
   pollPairing,

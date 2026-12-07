@@ -94,6 +94,9 @@ export async function updateProfile(
   return { userId: principal.userId, displayName: input.displayName };
 }
 
+/** The email a local dev sign-in gets when it gives none. Never sent to a payment provider. */
+export const LOCAL_DEV_EMAIL = "local@invook.dev";
+
 export async function issueDevKey(
   platform: Platform,
   input: { readonly email?: string; readonly displayName?: string },
@@ -102,7 +105,7 @@ export async function issueDevKey(
   const now = platform.now();
   await platform.users.upsert({
     id: userId,
-    email: input.email ?? "local@invook.dev",
+    email: input.email ?? LOCAL_DEV_EMAIL,
     displayName: input.displayName ?? "Local",
     createdAt: now,
   });

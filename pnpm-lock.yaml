@@ -77,6 +77,9 @@ importers:
       '@invook/auth-supabase':
         specifier: workspace:*
         version: link:../../packages/adapters/auth-supabase
+      '@invook/billing-dodo':
+        specifier: workspace:*
+        version: link:../../packages/adapters/billing-dodo
       '@invook/contract':
         specifier: workspace:*
         version: link:../../packages/contract
@@ -292,6 +295,25 @@ importers:
       jose:
         specifier: 6.2.18
         version: 6.2.18
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.5
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.1(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
+
+  packages/adapters/billing-dodo:
+    dependencies:
+      '@invook/ports':
+        specifier: workspace:*
+        version: link:../../ports
+      dodopayments:
+        specifier: 2.63.1
+        version: 2.63.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2700,6 +2722,10 @@ packages:
     resolution: {integrity: sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==}
     engines: {node: '>=0.3.1'}
 
+  dodopayments@2.63.1:
+    resolution: {integrity: sha512-8tlZTOM//+pjtfIqzLHXfDwq+zAIe/uyRtXJ0ezbJUBNEUHREqy6LHvzSdalUoWaorgkoSaDK3TY7oo+PjC61g==}
+    hasBin: true
+
   dot-prop@6.0.1:
     resolution: {integrity: sha512-tE7ztYzXHIeyvc7N+hR3oi7FIbf/NIjVP9hmAt3yMXzrQ072/fpjGLx2GxNxGxUl5V73MEqYzioOMoVhGMJ5cA==}
     engines: {node: '>=10'}
@@ -3936,6 +3962,9 @@ packages:
   source-map@0.6.1:
     resolution: {integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==}
     engines: {node: '>=0.10.0'}
+
+  standardwebhooks@1.4.2:
+    resolution: {integrity: sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==}
 
   statuses@2.0.2:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
@@ -6596,6 +6625,10 @@ snapshots:
 
   diff@8.0.4: {}
 
+  dodopayments@2.63.1:
+    dependencies:
+      standardwebhooks: 1.4.2
+
   dot-prop@6.0.1:
     dependencies:
       is-obj: 2.0.0
@@ -7796,6 +7829,8 @@ snapshots:
     optional: true
 
   source-map@0.6.1: {}
+
+  standardwebhooks@1.4.2: {}
 
   statuses@2.0.2: {}
 

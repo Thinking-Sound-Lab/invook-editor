@@ -31,6 +31,11 @@
       "development": "./src/templates.ts",
       "types": "./dist/templates.d.ts",
       "import": "./dist/templates.js"
+    },
+    "./plans": {
+      "development": "./src/plans.ts",
+      "types": "./dist/plans.d.ts",
+      "import": "./dist/plans.js"
     }
   },
   "main": "./dist/index.js",

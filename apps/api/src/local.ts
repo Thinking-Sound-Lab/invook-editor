@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { Platform } from "@invook/core";
+import type { BillingConfig, Platform } from "@invook/core";
 import {
   createMemoryApiKeyRepo,
   createMemoryAssetRepo,
   createMemoryBlobStore,
+  createMemoryFootageRepo,
   createMemoryGrantRepo,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
+  createMemorySubscriptionRepo,
   createMemoryUserRepo,
 } from "@invook/testing";
 
@@ -17,6 +19,8 @@ export function createLocalPlatform(options: {
   readonly origin: string;
   readonly uploadSecret: string;
   readonly webOrigin?: string;
+  /** Paid plans (ADR 0049). Subscriptions and usage live in memory with everything else. */
+  readonly billing?: BillingConfig | null;
 }): Platform {
   let sequence = 0;
   return {
@@ -26,7 +30,10 @@ export function createLocalPlatform(options: {
     apiKeys: createMemoryApiKeyRepo(),
     pairing: createMemoryPairingRepo(),
     users: createMemoryUserRepo(),
+    subscriptions: createMemorySubscriptionRepo(),
+    footage: createMemoryFootageRepo(),
     blobs: createMemoryBlobStore(),
+    billing: options.billing ?? null,
     now: () => new Date().toISOString(),
     newId: (prefix) => {
       sequence += 1;
