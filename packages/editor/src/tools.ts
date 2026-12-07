@@ -148,6 +148,18 @@ function sourcesOnTimeline(workspace: EditorWorkspace): SourceVideo[] {
   return order;
 }
 
+/**
+ * Every source: those on the timeline in the order they first play, then any
+ * the cut leaves out, in the order they were added.
+ */
+function everySource(workspace: EditorWorkspace): SourceVideo[] {
+  const playing = sourcesOnTimeline(workspace);
+  return [
+    ...playing,
+    ...workspace.sources().filter((video) => !playing.some((item) => item.id === video.id)),
+  ];
+}
+
 /** The cut's clips as they play, for placing layers. */
 function playedSpans(timeline: Timeline): PlayedSpan[] {
   return placeClips(timeline).map((clip) => ({
@@ -248,33 +260,37 @@ async function roughCutOf(
 ): Promise<{ drafts: Draft[]; blocks: Block[]; story: string[] }> {
   // Each source is transcribed or measured at the same time.
   const heard = await Promise.all(videos.map((video) => hear(workspace, video)));
-  // The model reads the takes in the order they were added, which is the
-  // recorded order it is told about, whatever order they play in now.
+  // Takes in the order they play now, and in the order they were added: the
+  // recorded order the model is told about.
+  const playing = heard.filter(speaks);
   const added = workspace.sources().map((item) => item.id);
-  const speaking = heard
-    .filter(speaks)
-    .sort((left, right) => added.indexOf(left.video.id) - added.indexOf(right.video.id));
+  const recorded = [...playing].sort(
+    (left, right) => added.indexOf(left.video.id) - added.indexOf(right.video.id),
+  );
   const story: string[] = [];
   let plan: StoryPlan | null = null;
-  if (speaking.length > 0 && (options.retakes || options.reorder) && workspace.canReadStory()) {
+  if (playing.length > 0 && (options.retakes || options.reorder) && workspace.canReadStory()) {
     try {
-      plan = await workspace.story(speaking.map((item) => item.video.id));
+      plan = await workspace.story(recorded.map((item) => item.video.id));
     } catch (error) {
       story.push(
-        `The language model did not read the story (${error instanceof Error ? error.message : "it failed"}), so no retakes were cut and the recorded order stays.`,
+        `The language model did not read the story (${error instanceof Error ? error.message : "it failed"}), so no retakes were cut and the takes keep their order.`,
       );
     }
   }
   const retakesOf = (id: string): readonly RetakeCut[] =>
     options.retakes ? (plan?.cuts[id] ?? []) : [];
+  // With the model's order, pieces play in it; without one, the takes keep the
+  // order they play in now, which the person or an agent may have set.
+  const ordered = options.reorder && plan !== null && plan.order.length > 0;
   const cut = planStoryCut(
-    speaking.map((item) => ({
+    (ordered ? recorded : playing).map((item) => ({
       id: item.video.id,
       transcript: item.transcript,
       durationSeconds: item.video.durationSeconds,
       retakes: retakesOf(item.video.id),
     })),
-    options.reorder ? (plan?.order ?? []) : [],
+    ordered ? plan!.order : [],
   );
   if (plan) {
     if (plan.summary) {
@@ -525,7 +541,7 @@ export const editingTools: readonly EditingTool[] = [
       "When the server has a language model (list_sources says so) it reads every transcript together, as an editor: it drops retakes (lines said again, in the same take or another one, keeping the best delivery), false starts and stumbles, and puts the pieces in the order that makes the most sense, such as a hook said late moved to the front or takes recorded out of order. It keeps the recorded order unless there is a clear reason. " +
       "Set retakes=false to keep every take, or reorder=false to keep the recorded order. " +
       `Without word times it drops pauses of ${SILENCE_CUT_SECONDS}s or more found from the sound level. ` +
-      "Give sourceId to cut one source; leave it out to cut every source on the timeline at once. " +
+      "Give sourceId to cut one source; leave it out to cut every source at once, including any the cut left out, so a take dropped as a retake is read again. " +
       "With apply=true it replaces those sources' clips on the timeline in one revision. It lists every removed span with what it held, so you can restore any that should stay. Read the cut back afterwards with get_timeline: the model can miss a retake, take one too many, or move something that should stay.",
     input: z.object({
       sourceId: sourceId.optional(),
@@ -535,9 +551,7 @@ export const editingTools: readonly EditingTool[] = [
     }),
     readOnly: false,
     run: async (workspace, input) => {
-      const videos = input.sourceId
-        ? [source(workspace, input.sourceId)]
-        : sourcesOnTimeline(workspace);
+      const videos = input.sourceId ? [source(workspace, input.sourceId)] : everySource(workspace);
       if (videos.length === 0) {
         return text(`There is no video to cut. ${workspace.noSourcesHint()}`);
       }

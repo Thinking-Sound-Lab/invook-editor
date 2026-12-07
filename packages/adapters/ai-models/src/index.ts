@@ -144,6 +144,15 @@ const STORY_MAX_OUTPUT_TOKENS = 32_000;
 const LINE_PAUSE_SECONDS = 0.5;
 /** An edit that keeps less than this share of the longest recording's words is not trusted. */
 const LEAST_KEPT = 0.4;
+/**
+ * A retake repeats words that are still said in what is kept. An edit that
+ * removes more than this share of the spoken words (or SAID_ONCE_SLACK words,
+ * whichever is more) that are said nowhere in what is kept is cutting speech
+ * the speaker meant, and is not trusted.
+ */
+const MOST_SAID_ONCE = 0.15;
+/** Words said once that any edit may remove: an aside, a false start, rephrased words. */
+const SAID_ONCE_SLACK = 12;
 
 export const STORY_INSTRUCTIONS = `You edit talking-head videos. You get the transcripts of every recording made for one video, in the order they were recorded: s1, then s2, and so on. A recording has one line per phrase: the time the line starts, then each word as index:word. Indexes count from 0 in each recording. Words in {braces} are filler words that are cut already.
 
@@ -309,15 +318,20 @@ function transcriptLines(words: readonly StoryWord[]): string {
 /**
  * Keep the parts of the model's edit that make sense: cuts inside their
  * recording, in order and merged where they touch, and order entries that
- * point at a word. Throws when the edit would keep less than LEAST_KEPT of
- * the longest recording's words: several takes of one script lose most of
- * their words, but never more than one full take's worth.
+ * point at a word. Throws when the edit cuts too much: when it would keep less
+ * than LEAST_KEPT of the longest recording's words (several takes of one
+ * script lose most of their words, but never more than one take's worth), or
+ * when it removes many words that are said nowhere in what is kept, which
+ * retakes never do.
  */
 export function acceptStory(
   output: StoryOutput,
   recordings: readonly StoryRecording[],
 ): FoundStory {
   const cuts: Record<string, FoundCut[]> = {};
+  const removedWords: string[] = [];
+  const keptWords = new Set<string>();
+  let spoken = 0;
   let kept = 0;
   let longest = 0;
   for (const recording of recordings) {
@@ -326,16 +340,34 @@ export function acceptStory(
       recording.words,
     );
     cuts[recording.id] = own;
-    const spoken = spokenCount(recording.words);
-    const removed = own.reduce(
-      (total, cut) => total + spokenCount(recording.words.slice(cut.from, cut.to + 1)),
-      0,
-    );
-    kept += spoken - removed;
-    longest = Math.max(longest, spoken);
+    recording.words.forEach((word, index) => {
+      if (word.filler) {
+        return;
+      }
+      const removed = own.some((cut) => index >= cut.from && index <= cut.to);
+      for (const token of wordTokens(word.text)) {
+        if (removed) {
+          removedWords.push(token);
+        } else {
+          keptWords.add(token);
+        }
+      }
+      if (!removed) {
+        kept += 1;
+      }
+    });
+    const count = spokenCount(recording.words);
+    spoken += count;
+    longest = Math.max(longest, count);
   }
   if (longest > 0 && kept < longest * LEAST_KEPT) {
     throw new Error("the model wanted to cut most of the speech, so its edit was not used");
+  }
+  const saidOnce = removedWords.filter((token) => !keptWords.has(token)).length;
+  if (saidOnce > Math.max(SAID_ONCE_SLACK, spoken * MOST_SAID_ONCE)) {
+    throw new Error(
+      "the model wanted to cut speech that is not said again anywhere, so its edit was not used",
+    );
   }
   const order = output.order.flatMap((entry) => {
     const recording = recordings.find((item) => item.id === entry.recording.trim());
@@ -344,11 +376,24 @@ export function acceptStory(
       : [];
   });
   return {
-    summary: output.summary.trim().slice(0, 600),
-    changes: output.changes.trim().slice(0, 300),
+    summary: oneLine(output.summary, 600),
+    changes: oneLine(output.changes, 300),
     cuts,
     order,
   };
+}
+
+/** The model's text on one line, so it reads as one line of a tool's reply. */
+function oneLine(text: string, limit: number): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+/** A word as compared across takes: lower case, letters and digits only. */
+function wordTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}']+/u)
+    .filter((token) => token.length > 0);
 }
 
 /** Ranges inside the recording, in order, merged where they touch. */

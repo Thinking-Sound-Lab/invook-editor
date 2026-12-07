@@ -217,7 +217,7 @@ describe("editing tools", () => {
     });
     const result = await editingTool("rough_cut")!.run(ws, {});
     expect(result.text).toContain(
-      "The language model did not read the story (the model is busy), so no retakes were cut and the recorded order stays.",
+      "The language model did not read the story (the model is busy), so no retakes were cut and the takes keep their order.",
     );
     expect(videoClips(current()).map((clip) => clip.in)).toEqual([0.48, 1.98]);
   });

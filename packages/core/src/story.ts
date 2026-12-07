@@ -73,7 +73,8 @@ type Known = {
  *
  * Without an order, or for speech the order leaves out, the recorded order
  * holds: words before a source's first listed start play just before it, and
- * a source the order never names plays after the rest, in the order given.
+ * a source the order never names plays where it was recorded, before the
+ * first piece of any source recorded after it.
  */
 export function planStoryCut(
   sources: readonly StorySource[],
@@ -154,8 +155,13 @@ function playOrder(
       (earliest, start) => (earliest === null || start.word < earliest.word ? start : earliest),
       null,
     );
-    const at = first ? play.indexOf(first) : play.length;
-    play.splice(at, 0, { sourceId: source.id, word: 0 });
+    let at = first ? play.indexOf(first) : -1;
+    if (at === -1) {
+      // Never named: before the first piece of a source recorded after this one.
+      const own = known.get(source.id)!.index;
+      at = play.findIndex((start) => known.get(start.sourceId)!.index > own);
+    }
+    play.splice(at === -1 ? play.length : at, 0, { sourceId: source.id, word: 0 });
   }
   return play;
 }

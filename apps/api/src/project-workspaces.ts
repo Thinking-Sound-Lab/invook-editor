@@ -295,12 +295,14 @@ export class ProjectWorkspaces {
     if (!owned.every(Boolean)) {
       return read();
     }
-    const stories = await this.storedStories(platform, projectId);
     const same = (story: StoredStory) =>
       story.model === reader.model && JSON.stringify(story.sources) === JSON.stringify(sources);
-    const known = stories.find(same);
+    const known = (await this.storedStories(platform, projectId)).find(same);
     const plan = known?.plan ?? (await read());
-    // The story read last comes first, so the editor marks retakes from it.
+    // Read again after the model answers, so a story another rough cut saved
+    // meanwhile is kept. The story read last comes first, so the editor marks
+    // retakes from it.
+    const stories = await this.storedStories(platform, projectId);
     const record: StoredStories = {
       stories: [
         { model: reader.model, sources, plan },

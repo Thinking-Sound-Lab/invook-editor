@@ -127,6 +127,7 @@ import {
   frameSeconds,
   gapLabel,
   isUncut,
+  layoutCut,
   moveEdge,
   moveStretch,
   outputToSource,
@@ -276,7 +277,9 @@ export function EditorPage() {
     const seconds = removed
       ? state.sources.reduce((total, source) => total + source.durationSeconds, 0)
       : cutDuration(nextCut);
-    const gaps = Math.max(0, state.sources.length - 1) * BLOCK_GAP_PX;
+    // One break between each stretch on the strip, as layoutCut draws them.
+    const gaps =
+      Math.max(0, layoutCut(nextCut, state.sources, 1, removed).blocks.length - 1) * BLOCK_GAP_PX;
     if (seconds > 0) {
       setZoom(clampZoom((width - gaps) / seconds));
     }

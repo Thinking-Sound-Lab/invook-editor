@@ -121,9 +121,7 @@ export class PreviewEngine {
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.videos[this.active].muted = muted;
-    if (this.early !== -1) {
-      this.videos[this.active === 0 ? 1 : 0].muted = muted;
-    }
+    // An early standby is unmuted by the next tick, once it reaches its crossfade.
     if (this.fading) {
       this.fading.video.muted = muted;
     }
@@ -250,11 +248,17 @@ export class PreviewEngine {
       now >= span.end - lead &&
       this.isParked(index)
     ) {
-      // Start the next span now, silent and hidden, so it is playing at the join.
+      // Start the next span now, muted and hidden, so it is playing at the join.
       standby.volume = 0;
-      standby.muted = this.muted;
-      void standby.play().catch(() => undefined);
+      standby.muted = true;
       this.early = index;
+      void standby.play().catch(() => {
+        // The browser refused: park it again and switch at the end of the span instead.
+        if (this.early === index) {
+          this.early = -1;
+          this.prepareStandby();
+        }
+      });
     }
     if (next && this.early === index) {
       // Where the standby should be if it had started on time; catch up while silent.
@@ -267,12 +271,16 @@ export class PreviewEngine {
       video.volume = crossfadeGains(
         (now - (span.end - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS,
       ).out;
-      standby.volume = crossfadeGains(
-        (standby.currentTime - (next.start - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS,
-      ).in;
+      const rising = (standby.currentTime - (next.start - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS;
+      standby.volume = crossfadeGains(rising).in;
+      // Muted until its crossfade starts: iOS ignores volume, and what comes before is cut.
+      standby.muted = this.muted || rising < 0;
       // The standby must really be moving: one parked right on its span has not started yet.
+      // And the picture changes only at the end of this span, never before it.
       const arrived =
-        standby.currentTime >= next.start && standby.currentTime > parkTime(next) + 0.001;
+        standby.currentTime >= next.start &&
+        standby.currentTime > parkTime(next) + 0.001 &&
+        now >= span.end - halfFrame;
       if (arrived || now >= span.end + HALF_CROSSFADE || video.ended) {
         this.handOver(span, next, index);
       } else {
@@ -297,6 +305,11 @@ export class PreviewEngine {
     const current = this.videos[this.active];
     const standby = this.videos[this.active === 0 ? 1 : 0];
     standby.playbackRate = 1;
+    standby.muted = this.muted;
+    if (standby.currentTime < next.start - 0.01) {
+      // It started too late to catch up: jump to the span, rather than show what was cut.
+      standby.currentTime = next.start;
+    }
     this.fading = { video: current, from: span.end - HALF_CROSSFADE };
     this.active = this.active === 0 ? 1 : 0;
     this.show();

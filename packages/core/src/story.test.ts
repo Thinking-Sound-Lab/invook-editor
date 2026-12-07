@@ -124,6 +124,14 @@ describe("planStoryCut", () => {
     expect(cut.reordered).toBe(false);
   });
 
+  it("keeps a take the order never names where it was recorded", () => {
+    // Retakes were not cut, but the model left take 1 out of its order as a retake.
+    const second: StorySource = { ...talk, id: "s2" };
+    const cut = planStoryCut([talk, second], [{ sourceId: "s2", word: 0 }]);
+    expect(cut.clips.map((clip) => clip.sourceId)).toEqual(["s1", "s1", "s2", "s2"]);
+    expect(cut.reordered).toBe(false);
+  });
+
   it("leaves out a source with no words", () => {
     const silent: StorySource = { id: "s2", durationSeconds: 3, transcript: { words: [] } };
     const cut = planStoryCut([silent, talk]);

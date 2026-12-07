@@ -116,6 +116,46 @@ describe("@invook/ai-models", () => {
       acceptStory({ ...base, cuts: [cut("s1", 0, 6)] }, [{ id: "s1", words: words(10) }]),
     ).toThrow("most of the speech");
   });
+
+  it("refuses to drop takes whose words are said nowhere else", () => {
+    // Five takes, each a different part of a tutorial: four are not retakes of the fifth.
+    const parts = Array.from({ length: 5 }, (_, part) => ({
+      id: `s${part + 1}`,
+      words: words(100).map((word) => ({ ...word, text: `p${part}w${word.text}` })),
+    }));
+    const dropped = (recording: string) => ({
+      recording,
+      from: 0,
+      to: 99,
+      kind: "retake" as const,
+      note: "said again",
+    });
+    expect(() =>
+      acceptStory(
+        {
+          summary: "",
+          changes: "",
+          order: [],
+          cuts: ["s1", "s2", "s3", "s4"].map(dropped),
+        },
+        parts,
+      ),
+    ).toThrow("not said again anywhere");
+  });
+
+  it("puts the model's summary on one line", () => {
+    const story = acceptStory(
+      {
+        summary: "Brew better coffee.\n\nNo new gear.",
+        changes: "Kept\nthe order.",
+        cuts: [],
+        order: [],
+      },
+      [{ id: "s1", words: words(10) }],
+    );
+    expect(story.summary).toBe("Brew better coffee. No new gear.");
+    expect(story.changes).toBe("Kept the order.");
+  });
 });
 
 function words(count: number): StoryWord[] {

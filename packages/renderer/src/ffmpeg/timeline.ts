@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -356,7 +356,8 @@ async function renderSound(
   directory: string,
 ): Promise<string> {
   const pieces = soundPieces(plan);
-  const stem = join(directory, `sound-${process.pid}-${Date.now()}`);
+  // Renders of one project share the folder, so each mix gets a name of its own.
+  const stem = join(directory, `sound-${randomUUID()}`);
   const chunks: string[] = [];
   for (let start = 0; start < pieces.length; start += SOUND_CHUNK_PIECES) {
     const chunk = `${stem}-${chunks.length}.wav`;
