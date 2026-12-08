@@ -235,6 +235,9 @@ export function createMemoryFootageRepo(): FootageRepo {
         footage.set(entry.assetId, entry);
       }
     },
+    async has(assetId) {
+      return footage.has(assetId);
+    },
     async totalSince(userId, since) {
       let total = 0;
       for (const entry of footage.values()) {

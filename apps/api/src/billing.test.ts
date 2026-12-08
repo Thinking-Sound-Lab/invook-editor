@@ -50,7 +50,14 @@ function paidApp() {
     ],
   };
   const platform = createLocalPlatform({ origin, uploadSecret: "test-upload-secret", billing });
-  const app = createApp({ platform, dev: true, origin, speech: null, retakes: null });
+  const app = createApp({
+    platform,
+    dev: true,
+    origin,
+    uploadSecret: "test-upload-secret",
+    speech: null,
+    retakes: null,
+  });
   return { app, dodo, platform };
 }
 
@@ -125,7 +132,7 @@ describe("paid plans over the API", () => {
       body: JSON.stringify({ plan: "creator", interval: "month" }),
     });
     expect(await checkout.json()).toEqual({ url: "https://test.checkout.dodopayments.com/cks_1" });
-    expect(dodo.checkouts[0]).toMatchObject({ productId: "pdt_creator", trialDays: 3 });
+    expect(dodo.checkouts[0]).toMatchObject({ productId: "pdt_creator", trialDays: null });
 
     dodo.remote.set("sub_1", remoteSubscription(userId, "pdt_creator"));
     const event = JSON.stringify({
@@ -164,7 +171,8 @@ describe("paid plans over the API", () => {
       headers,
       body: JSON.stringify({ size: "source" }),
     });
-    expect(render.status).toBe(402);
+    // Creator's original size is capped at 1080p rather than refused.
+    expect(render.status).not.toBe(402);
     const again = await app.request("/v1/billing/checkout", {
       method: "POST",
       headers,
@@ -182,6 +190,88 @@ describe("paid plans over the API", () => {
     );
     const portal = await app.request("/v1/billing/portal", { method: "POST", headers });
     expect(await portal.json()).toEqual({ url: "https://portal.example/cus_1" });
+
+    // An API key from the Connect page can edit while the plan has agents, but
+    // never touch billing.
+    const key = (await (
+      await app.request("/v1/keys", { method: "POST", headers, body: "{}" })
+    ).json()) as { token: string };
+    const agent = { authorization: `Bearer ${key.token}`, "content-type": "application/json" };
+    expect((await app.request("/v1/whoami", { headers: agent })).status).toBe(200);
+    const spend = await app.request("/v1/billing/change", {
+      method: "POST",
+      headers: agent,
+      body: JSON.stringify({ plan: "studio", interval: "month" }),
+    });
+    expect(spend.status).toBe(403);
+    expect((await app.request("/v1/billing", { headers: agent })).status).toBe(403);
+
+    // Back on Creator, the same key stops working on every route.
+    await app.request("/v1/billing/change", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ plan: "creator", interval: "month" }),
+    });
+    const blocked = await app.request("/v1/whoami", { headers: agent });
+    expect(blocked.status).toBe(402);
+    expect(
+      (
+        await app.request(`/v1/projects/${project.projectId}/edit/get_timeline`, {
+          method: "POST",
+          headers: agent,
+          body: "{}",
+        })
+      ).status,
+    ).toBe(402);
+    // The web app's own sign-in is not an agent.
+    expect((await app.request("/v1/whoami", { headers })).status).toBe(200);
+  });
+
+  it("refuses an upload URL once the upload is finished", async () => {
+    const { app, platform } = paidApp();
+    const { headers, userId } = await signIn(app);
+    await platform.subscriptions.upsert({
+      id: "sub_1",
+      userId,
+      customerId: "cus_1",
+      productId: "pdt_creator",
+      plan: "creator",
+      interval: "month",
+      status: "active",
+      trialEndsAt: null,
+      periodStart: new Date(Date.now() - 60_000).toISOString(),
+      periodEnd: new Date(Date.now() + 86_400_000).toISOString(),
+      cancelAtPeriodEnd: false,
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    const project = (await (
+      await app.request("/v1/projects", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "Launch" }),
+      })
+    ).json()) as { projectId: string };
+    const created = (await (
+      await app.request(`/v1/projects/${project.projectId}/uploads`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ filename: "take.mp4", sizeBytes: 4, contentType: "video/mp4" }),
+      })
+    ).json()) as { assetId: string; uploadUrl: string };
+    const url = new URL(created.uploadUrl);
+    const put = () =>
+      app.request(`${url.pathname}${url.search}`, {
+        method: "PUT",
+        headers: { "content-type": "video/mp4" },
+        body: new Uint8Array([1, 2, 3, 4]),
+      });
+    expect((await put()).status).toBe(200);
+    await platform.assets.update(created.assetId, {
+      status: "ready",
+      updatedAt: new Date().toISOString(),
+    });
+    expect((await put()).status).toBe(409);
   });
 
   it("reads the subscription on the checkout return, for its owner", async () => {

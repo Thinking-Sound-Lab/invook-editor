@@ -23,8 +23,9 @@ import {
   ownedAsset,
   pollPairing,
   principalFromApiKey,
+  allowedExportSize,
+  requireAgentAccess,
   requireAgents,
-  requireExportSize,
   startPairing,
   type BillingConfig,
   type Platform,
@@ -258,6 +259,25 @@ export function createApp(options: AppOptions = {}): Hono {
     }),
   );
 
+  // AI agents (API keys, OAuth clients) use the API only while the plan includes
+  // them, checked on every request so a key made during a trial stops with it
+  // (ADR 0049). The web app's own sign-ins pass straight through.
+  app.use("/v1/*", async (context, next) => {
+    const header = context.req.header("authorization");
+    if (!header) {
+      return next();
+    }
+    const principal = await authenticate(use, verifier, oauth, header, false);
+    if (principal) {
+      try {
+        await requireAgentAccess(use({ kind: "user", userId: principal.userId }), principal);
+      } catch (error) {
+        return fail(context, error);
+      }
+    }
+    return next();
+  });
+
   app.get("/health", (context) => context.json({ status: "ok" }));
   oauthRoutes(app, {
     oauth,
@@ -307,6 +327,13 @@ export function createApp(options: AppOptions = {}): Hono {
       return context.json(
         { error: { code: "E_NOT_FOUND", message: "The upload does not exist" } },
         404,
+      );
+    }
+    // A finished upload was measured and counted; its URL cannot replace it.
+    if (asset.status !== "uploading") {
+      return context.json(
+        { error: { code: "E_CONFLICT", message: "This upload is already finished" } },
+        409,
       );
     }
     const body = new Uint8Array(await context.req.arrayBuffer());
@@ -501,7 +528,12 @@ export function createApp(options: AppOptions = {}): Hono {
       const platform = use({ kind: "user", userId: principal.userId });
       const input = await readJson(context.req.raw);
       if (tool.name === "render") {
-        await requireExportSize(platform, principal.userId, String(input.size ?? "1080p"));
+        // Above the plan's cap the original size becomes 1080p (ADR 0049).
+        input.size = await allowedExportSize(
+          platform,
+          principal.userId,
+          String(input.size ?? "1080p"),
+        );
       }
       const workspace = await workspaces.open(platform, principal, context.req.param("projectId"));
       const result = await tool.run(workspace, input);

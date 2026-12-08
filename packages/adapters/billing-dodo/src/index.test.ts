@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHmac, randomBytes } from "node:crypto";
+import { BadRequestError, NotFoundError } from "dodopayments";
 import { describe, expect, it } from "vitest";
 import {
   adapterId,
@@ -102,13 +103,13 @@ describe("@invook/billing-dodo", () => {
       customer: { email: "maya@example.com", name: null },
       metadata: { invook_user_id: "user_1" },
       returnUrl: "http://127.0.0.1:5174/plans?checkout=done",
-      trialDays: 3,
+      trialDays: null,
     });
     expect(result.url).toBe("https://checkout.example/cks_1");
+    // No trial length: the product's trial applies, with Dodo's repeat-trial check.
     expect(calls[0]).toEqual({
       product_cart: [{ product_id: "pdt_pro_month", quantity: 1 }],
       customer: { email: "maya@example.com" },
-      subscription_data: { trial_period_days: 3 },
       metadata: { invook_user_id: "user_1" },
       return_url: "http://127.0.0.1:5174/plans?checkout=done",
     });
@@ -123,6 +124,25 @@ describe("@invook/billing-dodo", () => {
       customer: { customer_id: "cus_1" },
       subscription_data: { trial_period_days: 0 },
     });
+  });
+
+  it("treats an unknown or malformed subscription id as none", async () => {
+    const failing = (error: Error) =>
+      createDodoBilling({
+        subscriptions: {
+          retrieve: async () => {
+            throw error;
+          },
+        },
+      } as unknown as DodoClient);
+    const headers = new Headers();
+    await expect(
+      failing(new NotFoundError(404, {}, "missing", headers)).getSubscription("sub_x"),
+    ).resolves.toBeNull();
+    await expect(
+      failing(new BadRequestError(400, {}, "bad id", headers)).getSubscription("garbage"),
+    ).resolves.toBeNull();
+    await expect(failing(new Error("network")).getSubscription("sub_1")).rejects.toThrow("network");
   });
 
   it("reads a Dodo subscription", () => {

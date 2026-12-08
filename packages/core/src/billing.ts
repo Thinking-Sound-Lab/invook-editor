@@ -85,14 +85,24 @@ const ENTITLED: ReadonlySet<SubscriptionStatus> = new Set(["active", "past_due"]
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** A checkout still pending after this long was abandoned: it neither blocks a new one nor uses the trial. */
+const PENDING_GIVE_UP_MS = DAY_MS;
+
+function stalePending(record: SubscriptionRecord, now: string): boolean {
+  return (
+    record.status === "pending" &&
+    Date.parse(now) - Date.parse(record.createdAt) > PENDING_GIVE_UP_MS
+  );
+}
+
 export async function readEntitlement(platform: Platform, userId: string): Promise<Entitlement> {
   if (!platform.billing) {
     return UNLIMITED;
   }
   const now = platform.now();
   const subscriptions = await platform.subscriptions.listForUser(userId);
-  const current = currentSubscription(subscriptions);
-  const trialAvailable = trialUnused(subscriptions);
+  const current = currentSubscription(subscriptions, now);
+  const trialAvailable = trialUnused(subscriptions, now);
   if (!current) {
     return {
       billing: true,
@@ -140,19 +150,23 @@ export async function readEntitlement(platform: Platform, userId: string): Promi
   };
 }
 
-/** One trial per person: anyone whose subscription ever started has had it. A failed first payment does not count. */
-function trialUnused(subscriptions: readonly SubscriptionRecord[]): boolean {
-  return subscriptions.every((record) => record.status === "failed");
+/**
+ * One trial per person: anyone whose subscription ever started has had it. A
+ * failed first payment or an abandoned checkout does not count.
+ */
+function trialUnused(subscriptions: readonly SubscriptionRecord[], now: string): boolean {
+  return subscriptions.every((record) => record.status === "failed" || stalePending(record, now));
 }
 
 /** The subscription that decides what a person may do: one with access first, then the newest. */
 export function currentSubscription(
   subscriptions: readonly SubscriptionRecord[],
+  now: string,
 ): SubscriptionRecord | null {
   const rank = (record: SubscriptionRecord): number =>
     ENTITLED.has(record.status)
       ? 0
-      : record.status === "pending"
+      : record.status === "pending" && !stalePending(record, now)
         ? 1
         : record.status === "on_hold" || record.status === "paused"
           ? 2
@@ -169,7 +183,7 @@ export function planState(subscription: SubscriptionRecord, now: string): PlanSt
     case "past_due":
       return subscription.trialEndsAt && now < subscription.trialEndsAt ? "trialing" : "active";
     case "pending":
-      return "pending";
+      return stalePending(subscription, now) ? "ended" : "pending";
     case "on_hold":
       return "payment_due";
     case "paused":
@@ -181,8 +195,10 @@ export function planState(subscription: SubscriptionRecord, now: string): PlanSt
 
 /**
  * The stretch of time whose uploads count against the allowance. A trial is one
- * window. After it, windows are whole months from the start of the billing
- * period, so a yearly plan resets its hours every month too.
+ * window. After it, windows are whole months from the end of the trial (or the
+ * start of the subscription), so a yearly plan resets its hours every month too.
+ * The anchor never moves: a plan change restarts the provider's billing period,
+ * but it must not hand out a fresh month of footage.
  */
 export function footageWindow(
   subscription: SubscriptionRecord,
@@ -191,7 +207,7 @@ export function footageWindow(
   if (subscription.trialEndsAt && now < subscription.trialEndsAt) {
     return { start: subscription.createdAt, end: subscription.trialEndsAt };
   }
-  const anchor = Date.parse(subscription.periodStart) || Date.parse(subscription.createdAt);
+  const anchor = Date.parse(subscription.trialEndsAt ?? subscription.createdAt);
   const at = Date.parse(now);
   if (!Number.isFinite(anchor) || !Number.isFinite(at) || at < anchor) {
     const start = Number.isFinite(anchor) ? anchor : at;
@@ -298,6 +314,10 @@ export async function chargeFootage(
   if (!platform.billing) {
     return;
   }
+  // A retried completion finds its take already counted and goes on.
+  if (await platform.footage.has(input.assetId)) {
+    return;
+  }
   const entitlement = await readEntitlement(platform, principal.userId);
   if (!entitlement.canUpload) {
     throw new InvookError("E_PAYMENT_REQUIRED", refusal(platform, entitlement));
@@ -325,23 +345,51 @@ export async function requireAgents(platform: Platform, userId: string): Promise
   );
 }
 
-/** Refuses an export larger than the plan allows. */
-export async function requireExportSize(
+/**
+ * Requests from AI agents: API keys from the Connect page, Invook OAuth clients,
+ * and any token that names a client. The web app's own sign-ins are not agents.
+ */
+export function isAgentPrincipal(principal: Principal): boolean {
+  return (
+    principal.clientId !== null ||
+    principal.tokenKind === "api-key" ||
+    principal.tokenKind === "oauth"
+  );
+}
+
+/** The person themselves, signed in to the web app: the only caller allowed to spend money. */
+export function isFirstPartySession(principal: Principal): boolean {
+  return (
+    principal.clientId === null &&
+    (principal.tokenKind === "supabase" || principal.tokenKind === "dev")
+  );
+}
+
+/**
+ * Checks an agent's plan on every request, not only when its key or grant was
+ * made, so keys keep working only while the plan includes agents.
+ */
+export async function requireAgentAccess(platform: Platform, principal: Principal): Promise<void> {
+  if (isAgentPrincipal(principal)) {
+    await requireAgents(platform, principal.userId);
+  }
+}
+
+/**
+ * The export size a plan allows. Above the plan's cap, the original size becomes
+ * 1080p. That caps only the short side, so a take of 1080p or less comes out
+ * unchanged.
+ */
+export async function allowedExportSize<Size extends string>(
   platform: Platform,
   userId: string,
-  size: string,
-): Promise<void> {
+  size: Size,
+): Promise<Size | "1080p"> {
   if (size !== "source") {
-    return;
+    return size;
   }
   const entitlement = await readEntitlement(platform, userId);
-  if (entitlement.maxExport === "source") {
-    return;
-  }
-  throw new InvookError(
-    "E_PAYMENT_REQUIRED",
-    `Exports at the original size (up to 4K) come with the Pro and Studio plans. Export at 1080p, or change plan: ${plansUrl(platform)}`,
-  );
+  return entitlement.maxExport === "source" ? size : "1080p";
 }
 
 function requireBilling(platform: Platform): BillingConfig {
@@ -413,13 +461,20 @@ export async function startCheckout(
 ): Promise<{ readonly url: string }> {
   const config = requireBilling(platform);
   const product = productFor(config, input.plan, input.interval);
+  const now = platform.now();
   const subscriptions = await platform.subscriptions.listForUser(principal.userId);
-  const current = currentSubscription(subscriptions);
-  if (current && planState(current, platform.now()) !== "ended") {
-    throw new InvookError(
-      "E_CONFLICT",
-      `You already have the ${planById(current.plan).name} plan. Change it from the plans page instead of buying another.`,
-    );
+  const current = currentSubscription(subscriptions, now);
+  const state = current ? planState(current, now) : "none";
+  if (current && state !== "ended" && state !== "none") {
+    const name = planById(current.plan).name;
+    const reason: Record<Exclude<PlanState, "none" | "ended">, string> = {
+      trialing: `You already have the ${name} plan. Switch plans on the plans page instead of buying another.`,
+      active: `You already have the ${name} plan. Switch plans on the plans page instead of buying another.`,
+      pending: "Your last checkout is still being confirmed. Try again in a few minutes.",
+      payment_due: `Your last payment for the ${name} plan did not go through. Update your payment method under Manage billing instead of buying another plan.`,
+      paused: `Your ${name} plan is paused. Resume it under Manage billing instead of buying another plan.`,
+    };
+    throw new InvookError("E_CONFLICT", reason[state]);
   }
   const known = subscriptions.find((record) => record.customerId);
   const profile = await platform.users.get(principal.userId);
@@ -440,7 +495,9 @@ export async function startCheckout(
       invook_interval: input.interval,
     },
     returnUrl: `${platform.webOrigin}/plans?checkout=done`,
-    trialDays: trialUnused(subscriptions) ? TRIAL_DAYS : 0,
+    // null keeps the product's own trial, so the provider's check for repeat
+    // trials (same email or card) still runs; 0 refuses a second one outright.
+    trialDays: trialUnused(subscriptions, now) ? null : 0,
   });
 }
 
@@ -453,12 +510,18 @@ export async function changePlan(
 ) {
   const config = requireBilling(platform);
   const product = productFor(config, input.plan, input.interval);
-  const current = currentSubscription(await platform.subscriptions.listForUser(principal.userId));
-  const state = current ? planState(current, platform.now()) : "none";
+  const now = platform.now();
+  const current = currentSubscription(
+    await platform.subscriptions.listForUser(principal.userId),
+    now,
+  );
+  const state = current ? planState(current, now) : "none";
   if (!current || (state !== "active" && state !== "trialing")) {
     throw new InvookError(
       "E_CONFLICT",
-      "There is no running plan to change. Choose a plan instead.",
+      state === "payment_due" || state === "paused"
+        ? "Update your payment method or resume the plan under Manage billing first."
+        : "There is no running plan to change. Choose a plan instead.",
     );
   }
   if (current.productId !== product.productId) {
@@ -473,7 +536,12 @@ export async function changePlan(
         `The plan could not be changed: ${error instanceof Error ? error.message : "the payment provider refused it"}`,
       );
     }
-    await syncSubscription(system, current.id);
+    try {
+      await syncSubscription(system, current.id);
+    } catch (error) {
+      // The change went through; the webhook brings the new plan in shortly.
+      console.error(`Plan changed, but subscription ${current.id} could not be read back`, error);
+    }
   }
   return billingSummary(platform, principal);
 }
@@ -484,7 +552,10 @@ export async function openBillingPortal(
   principal: Principal,
 ): Promise<{ readonly url: string }> {
   const config = requireBilling(platform);
-  const current = currentSubscription(await platform.subscriptions.listForUser(principal.userId));
+  const current = currentSubscription(
+    await platform.subscriptions.listForUser(principal.userId),
+    platform.now(),
+  );
   if (!current) {
     throw new InvookError("E_NOT_FOUND", "There is no billing account yet. Choose a plan first.");
   }
@@ -512,17 +583,25 @@ export async function syncSubscription(
   if (!remote) {
     return null;
   }
-  const product = config.products.find((item) => item.productId === remote.productId);
+  const existing = await system.subscriptions.get(remote.id);
+  const known = config.products.find((item) => item.productId === remote.productId);
+  // Moved to a product this server does not sell (in the dashboard, say): keep
+  // the last plan known, but follow its status and dates, or a cancellation
+  // would never reach Invook.
+  const product: BillingProduct | null =
+    known ??
+    (existing
+      ? { productId: remote.productId, plan: existing.plan, interval: existing.interval }
+      : null);
   if (!product) {
     // Another product of the same business, not an Invook plan.
     return null;
   }
-  const existing = await system.subscriptions.get(remote.id);
   const userId = remote.metadata[USER_METADATA_KEY] || existing?.userId;
   if (!userId) {
     return null;
   }
-  const record = subscriptionRecord(remote, product, userId, system.now());
+  const record = subscriptionRecord(remote, product, userId, system.now(), existing);
   await system.subscriptions.upsert(record);
   return record;
 }
@@ -532,8 +611,11 @@ export function subscriptionRecord(
   product: BillingProduct,
   userId: string,
   now: string,
+  existing: SubscriptionRecord | null = null,
 ): SubscriptionRecord {
   const createdAt = normalTime(remote.createdAt) ?? now;
+  const periodStart = normalTime(remote.periodStart) ?? createdAt;
+  const periodEnd = normalTime(remote.periodEnd) ?? createdAt;
   return {
     id: remote.id,
     userId,
@@ -542,14 +624,34 @@ export function subscriptionRecord(
     plan: product.plan,
     interval: product.interval,
     status: remote.status,
-    trialEndsAt:
-      remote.trialDays > 0 ? iso(Date.parse(createdAt) + remote.trialDays * DAY_MS) : null,
-    periodStart: normalTime(remote.periodStart) ?? createdAt,
-    periodEnd: normalTime(remote.periodEnd) ?? createdAt,
+    trialEndsAt: trialEnd(remote.trialDays, createdAt, periodStart, periodEnd, existing),
+    periodStart,
+    periodEnd,
     cancelAtPeriodEnd: remote.cancelAtPeriodEnd,
     createdAt,
     updatedAt: now,
   };
+}
+
+/**
+ * When the trial ends. While the first period has not been paid, the provider's
+ * next billing date is the trial's end, and it moves when support extends a
+ * trial. The latest end seen is kept, so the end stays put once the trial is paid.
+ */
+function trialEnd(
+  trialDays: number,
+  createdAt: string,
+  periodStart: string,
+  periodEnd: string,
+  existing: SubscriptionRecord | null,
+): string | null {
+  if (trialDays <= 0) {
+    return null;
+  }
+  const nominal = iso(Date.parse(createdAt) + trialDays * DAY_MS);
+  const inTrial = periodStart < nominal;
+  const seen = inTrial && periodEnd > nominal ? periodEnd : nominal;
+  return existing?.trialEndsAt && existing.trialEndsAt > seen ? existing.trialEndsAt : seen;
 }
 
 /** Provider times come in several ISO shapes; stored times are all `toISOString()`, so they sort as text. */

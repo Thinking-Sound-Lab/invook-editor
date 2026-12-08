@@ -6,6 +6,7 @@ import {
   billingSummary,
   changePlan,
   InvookError,
+  isFirstPartySession,
   openBillingPortal,
   startCheckout,
   syncSubscription,
@@ -37,6 +38,14 @@ export function billingRoutes(app: Hono, deps: BillingRouteDeps): void {
       return deps.unauthorized(context);
     }
     try {
+      // Plans cost money: only the person in the web app may see or change them,
+      // never an API key or a connected AI client (ADR 0049).
+      if (!isFirstPartySession(principal)) {
+        throw new InvookError(
+          "E_FORBIDDEN",
+          "Billing is only open to you in the Invook web app, not to API keys or AI clients",
+        );
+      }
       return context.json(await run(principal));
     } catch (error) {
       return deps.fail(context, error);

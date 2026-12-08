@@ -190,4 +190,6 @@ export async function billingReposContract(
     "an asset counts once, and only since the given time",
   );
   assert((await footage.totalSince("user_2", "2026-01-01T00:00:00.000Z")) === 0, "per person");
+  assert(await footage.has("ast_f1"), "a counted asset is known");
+  assert(!(await footage.has("ast_none")), "an uncounted asset is not");
 }

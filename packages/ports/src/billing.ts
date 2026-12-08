@@ -45,6 +45,8 @@ export interface FootageRecord {
 export interface FootageRepo {
   /** Counts an upload once. Recording the same asset again changes nothing. */
   record(entry: FootageRecord): Promise<void>;
+  /** Whether this asset's length is already counted. */
+  has(assetId: string): Promise<boolean>;
   /** Seconds of footage the person uploaded at or after `since`. */
   totalSince(userId: string, since: string): Promise<number>;
 }
@@ -76,8 +78,11 @@ export interface BillingProvider {
     /** Stored on the subscription, so webhooks can name the person. */
     readonly metadata: Readonly<Record<string, string>>;
     readonly returnUrl: string;
-    /** Free days before the first charge; 0 for none. */
-    readonly trialDays: number;
+    /**
+     * Free days before the first charge: 0 for none, or null for the product's own
+     * trial, which lets the provider refuse a second trial to the same email or card.
+     */
+    readonly trialDays: number | null;
   }): Promise<{ readonly url: string }>;
   /** A short-lived link to the customer's portal: invoices, payment method, cancellation. */
   portalUrl(input: { readonly customerId: string; readonly returnUrl: string }): Promise<string>;

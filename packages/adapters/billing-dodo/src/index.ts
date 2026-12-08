@@ -3,7 +3,11 @@
 
 import type { BillingProvider, ProviderSubscription, SubscriptionStatus } from "@invook/ports";
 import { packageId as portsPackageId } from "@invook/ports";
-import DodoPayments, { NotFoundError } from "dodopayments";
+import DodoPayments, {
+  BadRequestError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "dodopayments";
 
 export const packageId = "@invook/billing-dodo" as const;
 export const adapterId = "billing-dodo" as const;
@@ -68,8 +72,11 @@ export function createDodoBilling(client: DodoClient): BillingProvider {
                     },
             }
           : {}),
-        // An explicit length, so the trial is the one Invook sells whatever the product says.
-        subscription_data: { trial_period_days: input.trialDays },
+        // Without a length the product's trial applies, and with it Dodo's check for
+        // repeat trials by email and card. An explicit 0 refuses a trial.
+        ...(input.trialDays === null
+          ? {}
+          : { subscription_data: { trial_period_days: input.trialDays } }),
         metadata: { ...input.metadata },
         return_url: input.returnUrl,
       });
@@ -100,7 +107,12 @@ export function createDodoBilling(client: DodoClient): BillingProvider {
         const subscription = await client.subscriptions.retrieve(id);
         return providerSubscription(subscription);
       } catch (error) {
-        if (error instanceof NotFoundError) {
+        // A malformed or unknown id (from a checkout return URL, say) is no subscription.
+        if (
+          error instanceof NotFoundError ||
+          error instanceof BadRequestError ||
+          error instanceof UnprocessableEntityError
+        ) {
           return null;
         }
         throw error;

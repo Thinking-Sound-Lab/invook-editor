@@ -388,6 +388,15 @@ function createFootage(db: Database): FootageRepo {
     async record(entry) {
       await db.insert(tables.footageUsage).values(entry).onConflictDoNothing();
     },
+    async has(assetId) {
+      const row = await first(
+        db
+          .select({ assetId: tables.footageUsage.assetId })
+          .from(tables.footageUsage)
+          .where(eq(tables.footageUsage.assetId, assetId)),
+      );
+      return row !== undefined;
+    },
     async totalSince(userId, since) {
       const rows = await db
         .select({ total: sql<number | string | null>`sum(${tables.footageUsage.seconds})` })

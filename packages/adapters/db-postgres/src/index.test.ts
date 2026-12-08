@@ -109,11 +109,41 @@ describe("@invook/db-postgres", () => {
     await expect(
       other.footage.record({
         assetId: "ast_forged",
-        userId: "user_1",
+        userId: "user_2",
         seconds: -100,
         createdAt: "2026-12-03T00:00:00.000Z",
       }),
     ).rejects.toThrow();
+    await expect(
+      other.footage.record({
+        assetId: "ast_forged",
+        userId: "user_1",
+        seconds: 1,
+        createdAt: "2026-12-03T00:00:00.000Z",
+      }),
+    ).rejects.toThrow();
+
+    // Supabase's Data API runs signed-in people as `authenticated`, which reaches
+    // no Invook table, so nobody can skip the API's checks.
+    const deniedToDataApi = async (statement: string): Promise<boolean> => {
+      await client.exec("BEGIN; SET LOCAL ROLE authenticated;");
+      try {
+        await client.exec(statement);
+        return false;
+      } catch (error) {
+        return /permission denied/.test(String(error));
+      } finally {
+        await client.exec("ROLLBACK");
+      }
+    };
+    expect(await deniedToDataApi("SELECT count(*) FROM subscriptions")).toBe(true);
+    expect(
+      await deniedToDataApi(
+        "INSERT INTO footage_usage VALUES ('ast_x', 'user_1', -1e9, '9999-12-31')",
+      ),
+    ).toBe(true);
+    expect(await deniedToDataApi("UPDATE assets SET status = 'ready'")).toBe(true);
+    expect(await deniedToDataApi("SELECT count(*) FROM projects")).toBe(true);
   }, 30_000);
 
   it("keeps an existing uuid auth.uid() and still creates the tables", async () => {

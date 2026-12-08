@@ -72,13 +72,27 @@ export function PlansPage() {
     let cancel = false;
     const load = async () => {
       if (returned && subscriptionId) {
-        const synced = await syncCheckout(token, subscriptionId);
-        if (cancel) {
-          return;
+        try {
+          const synced = await syncCheckout(token, subscriptionId);
+          if (cancel) {
+            return;
+          }
+          setNotice(checkoutNotice(synced, checkoutStatus));
+          return synced;
+        } catch {
+          // Reading the subscription back failed. The webhook still brings the
+          // plan in, so show the page as it stands rather than an error.
+          if (!cancel) {
+            setNotice({
+              tone: "info",
+              text: "Your checkout is being confirmed. Your plan shows here in a minute.",
+            });
+          }
+          return fetchBilling(token);
+        } finally {
+          // Drop the query either way, so a reload does not read it again.
+          router.replace("/plans");
         }
-        setNotice(checkoutNotice(synced, checkoutStatus));
-        router.replace("/plans");
-        return synced;
       }
       if (returned) {
         setNotice({
@@ -196,7 +210,17 @@ export function PlansPage() {
                 }
                 const changed = await changePlan(token, plan.id, interval);
                 setBilling(changed);
-                setNotice({ tone: "success", text: `You are on the ${plan.name} plan now.` });
+                // Say what the server now reports, which may still be the old plan
+                // while the payment for the change is confirmed.
+                const now = changed.enabled ? changed.current.plan : null;
+                setNotice(
+                  now === plan.id
+                    ? { tone: "success", text: `You are on the ${plan.name} plan now.` }
+                    : {
+                        tone: "info",
+                        text: `The switch to ${plan.name} is being confirmed. It shows here once the payment goes through.`,
+                      },
+                );
                 return;
               }
               window.location.assign(await startCheckout(token, plan.id, interval));

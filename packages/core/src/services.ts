@@ -22,12 +22,19 @@ export function hashApiKey(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function mintApiKey(): {
+/** Local dev sign-ins start with this, so they are never mistaken for an agent's key. */
+const DEV_KEY_PREFIX = "inv_dev_";
+
+export function mintApiKey(kind: "key" | "dev" = "key"): {
   readonly token: string;
   readonly hash: string;
   readonly prefix: string;
 } {
-  const token = `inv_${randomBytes(32).toString("base64url")}`;
+  let secret = randomBytes(32).toString("base64url");
+  while (kind === "key" && secret.startsWith("dev_")) {
+    secret = randomBytes(32).toString("base64url");
+  }
+  const token = kind === "dev" ? `${DEV_KEY_PREFIX}${secret}` : `inv_${secret}`;
   return { token, hash: hashApiKey(token), prefix: token.slice(0, 12) };
 }
 
@@ -55,7 +62,7 @@ export async function principalFromApiKey(
     email: user?.email ?? null,
     clientId: null,
     permissions: record.permissions,
-    tokenKind: "api-key",
+    tokenKind: token.startsWith(DEV_KEY_PREFIX) ? "dev" : "api-key",
   };
 }
 
@@ -109,7 +116,7 @@ export async function issueDevKey(
     displayName: input.displayName ?? "Local",
     createdAt: now,
   });
-  const minted = mintApiKey();
+  const minted = mintApiKey("dev");
   await platform.apiKeys.insert({
     id: platform.newId("key"),
     userId,

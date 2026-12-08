@@ -132,7 +132,17 @@ export async function completeUpload(
       throw error;
     }
   }
-  await platform.assets.update(asset.id, { status: "ready", updatedAt: platform.now() });
+  // The upload URL works for an hour, so a finished take moves to a key no upload
+  // URL can write. Otherwise a longer file could replace it after it was measured
+  // and counted against the plan (ADR 0049).
+  const finalKey = `assets/${asset.projectId}/${asset.id}/take`;
+  await platform.blobs.put(finalKey, stored.body, asset.contentType);
+  await platform.blobs.delete(key);
+  await platform.assets.update(asset.id, {
+    status: "ready",
+    originalKey: finalKey,
+    updatedAt: platform.now(),
+  });
   return { assetId: asset.id, status: "ready" };
 }
 

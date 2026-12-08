@@ -28,9 +28,12 @@ import {
   createProject,
   createUpload,
   footageWindow,
+  allowedExportSize,
+  isAgentPrincipal,
+  isFirstPartySession,
   readEntitlement,
+  requireAgentAccess,
   requireAgents,
-  requireExportSize,
   startCheckout,
   syncSubscription,
   type BillingConfig,
@@ -83,7 +86,11 @@ class FakeProvider implements BillingProvider {
       this.remote.set(input.subscriptionId, { ...current, productId: input.productId });
     }
   }
+  failReads = false;
   async getSubscription(id: string) {
+    if (this.failReads) {
+      throw new Error("Dodo timed out");
+    }
     return this.remote.get(id) ?? null;
   }
   readWebhook(): { readonly type: string; readonly subscriptionId: string | null } {
@@ -151,6 +158,7 @@ describe("footage windows", () => {
   it("resets every month on a yearly plan", () => {
     const yearly = subscription({
       interval: "year",
+      createdAt: "2026-03-10T00:00:00.000Z",
       periodStart: "2026-03-10T00:00:00.000Z",
       periodEnd: "2027-03-10T00:00:00.000Z",
     });
@@ -161,6 +169,28 @@ describe("footage windows", () => {
     expect(footageWindow(yearly, "2026-12-09T23:59:59.000Z").start).toBe(
       "2026-11-10T00:00:00.000Z",
     );
+  });
+
+  it("does not restart when a plan change restarts the billing period", () => {
+    // Dodo's prorated change resets previous_billing_date to the day of the change.
+    const changed = subscription({
+      periodStart: "2026-12-14T09:00:00.000Z",
+      periodEnd: "2027-01-14T09:00:00.000Z",
+    });
+    expect(footageWindow(changed, "2026-12-15T12:00:00.000Z").start).toBe(
+      "2026-12-01T10:00:00.000Z",
+    );
+  });
+
+  it("counts months from the end of the trial once it is paid", () => {
+    const paid = subscription({
+      createdAt: "2026-11-01T10:00:00.000Z",
+      trialEndsAt: "2026-11-04T10:00:00.000Z",
+    });
+    expect(footageWindow(paid, "2026-12-15T12:00:00.000Z")).toEqual({
+      start: "2026-12-04T10:00:00.000Z",
+      end: "2027-01-04T10:00:00.000Z",
+    });
   });
 
   it("is the whole trial while the trial runs", () => {
@@ -183,7 +213,7 @@ describe("entitlements", () => {
     const entitlement = await readEntitlement(free, "user_1");
     expect(entitlement).toMatchObject({ billing: false, canUpload: true, agents: true });
     await expect(requireAgents(free, "user_1")).resolves.toBeUndefined();
-    await expect(requireExportSize(free, "user_1", "source")).resolves.toBeUndefined();
+    expect(await allowedExportSize(free, "user_1", "source")).toBe("source");
   });
 
   it("needs a plan to upload, and offers the trial once", async () => {
@@ -279,20 +309,69 @@ describe("entitlements", () => {
     });
   });
 
-  it("keeps agents and 4K for Pro and Studio", async () => {
+  it("keeps agents and 4K for Pro and Studio, and caps Creator at 1080p", async () => {
     const paid = platform();
     await paid.subscriptions.upsert(subscription());
     await expect(requireAgents(paid, "user_1")).rejects.toMatchObject({
       code: "E_PAYMENT_REQUIRED",
       message: expect.stringContaining("Pro and Studio") as unknown,
     });
-    await expect(requireExportSize(paid, "user_1", "1080p")).resolves.toBeUndefined();
-    await expect(requireExportSize(paid, "user_1", "source")).rejects.toMatchObject({
-      code: "E_PAYMENT_REQUIRED",
-    });
+    expect(await allowedExportSize(paid, "user_1", "720p")).toBe("720p");
+    // 1080p caps the short side only, so a 1080p take still exports unchanged.
+    expect(await allowedExportSize(paid, "user_1", "source")).toBe("1080p");
     await paid.subscriptions.upsert(subscription({ plan: "pro", productId: "pdt_pro_month" }));
     await expect(requireAgents(paid, "user_1")).resolves.toBeUndefined();
-    await expect(requireExportSize(paid, "user_1", "source")).resolves.toBeUndefined();
+    expect(await allowedExportSize(paid, "user_1", "source")).toBe("source");
+  });
+
+  it("checks agents on every request, and never the web app's own sign-in", async () => {
+    const paid = platform();
+    const agent: Principal = { ...principal, tokenKind: "api-key" };
+    const client: Principal = { ...principal, tokenKind: "oauth", clientId: "claude" };
+    const local: Principal = { ...principal, tokenKind: "dev" };
+    expect([agent, client].map(isAgentPrincipal)).toEqual([true, true]);
+    expect([principal, local].map(isAgentPrincipal)).toEqual([false, false]);
+    expect([principal, local, agent, client].map(isFirstPartySession)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    // A key made during a Pro trial stops working once the plan is Creator.
+    await paid.subscriptions.upsert(subscription());
+    await expect(requireAgentAccess(paid, agent)).rejects.toMatchObject({
+      code: "E_PAYMENT_REQUIRED",
+    });
+    await expect(requireAgentAccess(paid, principal)).resolves.toBeUndefined();
+  });
+
+  it("accepts a retried completion of a take it already counted", async () => {
+    const paid = platform();
+    await paid.subscriptions.upsert(subscription());
+    await chargeFootage(paid, principal, { assetId: "ast_big", seconds: 10 * HOUR });
+    // The first completion counted the take, then failed to mark it ready.
+    await expect(
+      chargeFootage(paid, principal, { assetId: "ast_big", seconds: 10 * HOUR }),
+    ).resolves.toBeUndefined();
+    await expect(
+      chargeFootage(paid, principal, { assetId: "ast_next", seconds: 60 }),
+    ).rejects.toMatchObject({ code: "E_PAYMENT_REQUIRED" });
+  });
+
+  it("forgets a checkout abandoned for a day", async () => {
+    const paid = platform();
+    await paid.subscriptions.upsert(
+      subscription({ status: "pending", createdAt: "2026-12-13T00:00:00.000Z" }),
+    );
+    expect(await readEntitlement(paid, "user_1")).toMatchObject({
+      state: "ended",
+      trialAvailable: true,
+    });
+    const fresh = platform({ now: "2026-12-13T06:00:00.000Z" });
+    await fresh.subscriptions.upsert(
+      subscription({ status: "pending", createdAt: "2026-12-13T00:00:00.000Z" }),
+    );
+    expect((await readEntitlement(fresh, "user_1")).state).toBe("pending");
   });
 });
 
@@ -307,7 +386,8 @@ describe("checkout and sync", () => {
       customer: { email: "maya@example.com", name: null },
       metadata: { invook_user_id: "user_1", invook_plan: "pro", invook_interval: "month" },
       returnUrl: "http://127.0.0.1:5174/plans?checkout=done",
-      trialDays: 3,
+      // The product's own trial, so Dodo can refuse a second one to the same card.
+      trialDays: null,
     });
   });
 
@@ -321,10 +401,23 @@ describe("checkout and sync", () => {
       customer: { customerId: "cus_1" },
       trialDays: 0,
     });
+    await paid.subscriptions.upsert(subscription({ id: "sub_2", status: "on_hold" }));
+    await expect(
+      startCheckout(paid, principal, { plan: "pro", interval: "month" }),
+    ).rejects.toMatchObject({
+      code: "E_CONFLICT",
+      message: expect.stringContaining("Update your payment method") as unknown,
+    });
+    await expect(
+      changePlan(paid, paid, principal, { plan: "pro", interval: "month" }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("Manage billing") as unknown });
     await paid.subscriptions.upsert(subscription({ id: "sub_2", status: "active" }));
     await expect(
       startCheckout(paid, principal, { plan: "pro", interval: "month" }),
-    ).rejects.toMatchObject({ code: "E_CONFLICT" });
+    ).rejects.toMatchObject({
+      code: "E_CONFLICT",
+      message: expect.stringContaining("Switch plans") as unknown,
+    });
     await expect(
       startCheckout(paid, principal, { plan: "pro", interval: "year" }),
     ).rejects.toMatchObject({ code: "E_VALIDATION" });
@@ -375,5 +468,53 @@ describe("checkout and sync", () => {
     await changePlan(paid, paid, principal, { plan: "studio", interval: "month" });
     expect(provider.changes).toEqual([{ subscriptionId: "sub_9", productId: "pdt_studio_month" }]);
     expect((await paid.subscriptions.get("sub_9"))?.plan).toBe("studio");
+
+    // The change went through but reading it back failed: no error, and the
+    // webhook brings the new plan later.
+    provider.failReads = true;
+    await expect(
+      changePlan(paid, paid, principal, { plan: "pro", interval: "month" }),
+    ).resolves.toMatchObject({ current: { plan: "studio" } });
+    provider.failReads = false;
+
+    // Moved to a product this server does not sell, then cancelled: the plan
+    // stays as last known, and the cancellation still lands.
+    provider.remote.set("sub_9", {
+      ...provider.remote.get("sub_9")!,
+      productId: "pdt_unknown",
+      status: "cancelled",
+    });
+    expect(await syncSubscription(paid, "sub_9")).toMatchObject({
+      plan: "studio",
+      productId: "pdt_unknown",
+      status: "cancelled",
+    });
+    expect((await readEntitlement(paid, "user_1")).state).toBe("ended");
+  });
+
+  it("follows a trial that support extends, and keeps its end once paid", async () => {
+    const provider = new FakeProvider();
+    const paid = platform({ billing: billingConfig(provider) });
+    const trial = {
+      id: "sub_t",
+      customerId: "cus_t",
+      productId: "pdt_pro_month",
+      status: "active" as const,
+      createdAt: "2026-12-14T08:00:00Z",
+      periodStart: "2026-12-14T08:00:00Z",
+      periodEnd: "2026-12-24T08:00:00Z",
+      cancelAtPeriodEnd: false,
+      trialDays: 3,
+      metadata: { invook_user_id: "user_1" },
+    };
+    provider.remote.set("sub_t", trial);
+    expect((await syncSubscription(paid, "sub_t"))?.trialEndsAt).toBe("2026-12-24T08:00:00.000Z");
+    expect((await readEntitlement(paid, "user_1")).state).toBe("trialing");
+    provider.remote.set("sub_t", {
+      ...trial,
+      periodStart: "2026-12-24T08:00:00Z",
+      periodEnd: "2027-01-24T08:00:00Z",
+    });
+    expect((await syncSubscription(paid, "sub_t"))?.trialEndsAt).toBe("2026-12-24T08:00:00.000Z");
   });
 });
