@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 Invook contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# ADR 0049: Paid plans with Dodo Payments, measured in footage hours
+# ADR 0050: Paid plans with Dodo Payments, measured in footage hours
 
 - Status: accepted
 - Date: 2026-12-07

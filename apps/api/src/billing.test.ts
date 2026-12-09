@@ -56,7 +56,7 @@ function paidApp() {
     origin,
     uploadSecret: "test-upload-secret",
     speech: null,
-    retakes: null,
+    story: null,
   });
   return { app, dodo, platform };
 }
@@ -91,7 +91,7 @@ function remoteSubscription(userId: string, productId: string): ProviderSubscrip
 
 describe("paid plans over the API", () => {
   it("sells nothing and limits nothing without billing", async () => {
-    const app = createApp({ dev: true, origin, billing: null, speech: null, retakes: null });
+    const app = createApp({ dev: true, origin, billing: null, speech: null, story: null });
     const { headers } = await signIn(app);
     const summary = await app.request("/v1/billing", { headers });
     expect(await summary.json()).toEqual({ enabled: false });

@@ -93,7 +93,7 @@ export function oauthRoutes(
       const body = await readBody(context);
       const request = typeof body.request === "string" ? body.request : "";
       const platform = use({ kind: "user", userId: principal.userId });
-      // Connecting an AI client is part of the plans with agents (ADR 0049).
+      // Connecting an AI client is part of the plans with agents (ADR 0050).
       await requireAgents(platform, principal.userId);
       const redirect = await oauth.approve(platform, principal, request);
       return context.json({ redirect }, 200, noStore);

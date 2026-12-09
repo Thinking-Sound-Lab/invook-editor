@@ -762,7 +762,7 @@ export function OpenSource() {
 /* Pricing                                                             */
 /* ------------------------------------------------------------------ */
 
-/** The hosted plans (ADR 0049). The same data the plans page and the server use. */
+/** The hosted plans (ADR 0050). The same data the plans page and the server use. */
 export function Pricing() {
   return (
     <section id="pricing" className="site-section scroll-mt-16 bg-site-canvas">

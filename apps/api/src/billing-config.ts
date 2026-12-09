@@ -11,7 +11,7 @@ export function productVariable(plan: string, interval: string): string {
 }
 
 /**
- * Paid plans through Dodo Payments (ADR 0049), when the environment names an API
+ * Paid plans through Dodo Payments (ADR 0050), when the environment names an API
  * key, a webhook key and a monthly product for every plan. Yearly products are
  * optional. Otherwise null: the server sells nothing and limits nothing, which is
  * what a self-hosted server wants.

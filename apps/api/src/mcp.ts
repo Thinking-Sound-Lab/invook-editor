@@ -83,14 +83,17 @@ export function createMcpServer(
   );
   server.registerPrompt(
     "rough-cut",
-    { description: "Cut the pauses, filler and retakes out of a talking video" },
+    {
+      description:
+        "Cut the pauses, filler and retakes out of a talking video, and put the takes in story order",
+    },
     async () => ({
       messages: [
         {
           role: "user",
           content: {
             type: "text",
-            text: "Make a rough cut of my video with Invook: remove dead air, long pauses, filler words and repeated takes, keep everything I meant to say, then render it and give me the link.",
+            text: "Make a tight rough cut of my video with Invook: remove dead air, pauses, filler words and repeated takes, keep everything I meant to say in the order that makes the most sense, then render it and give me the link.",
           },
         },
       ],

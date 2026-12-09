@@ -7,7 +7,7 @@ export type ErrorCode =
   | "E_NOT_FOUND"
   | "E_FORBIDDEN"
   | "E_UNAUTHORIZED"
-  /** The person's plan does not cover this, or they have no plan (ADR 0049). */
+  /** The person's plan does not cover this, or they have no plan (ADR 0050). */
   | "E_PAYMENT_REQUIRED";
 
 export interface LintFinding {

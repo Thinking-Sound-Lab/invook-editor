@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 Invook contributors
 -- SPDX-License-Identifier: Apache-2.0
 
--- Paid plans (ADR 0049). Subscriptions mirror the payment provider and are
+-- Paid plans (ADR 0050). Subscriptions mirror the payment provider and are
 -- written only by the system role, from webhooks and checkout returns. The API
 -- reads a person's own as invook_user. Footage usage is one row per uploaded
 -- take, added by the API as the uploader when the upload completes; no one can

@@ -47,7 +47,7 @@ const STATE_LABEL: Record<PlanState, string> = {
 };
 
 /**
- * The plans on sale and the person's own (ADR 0049): start a trial, switch
+ * The plans on sale and the person's own (ADR 0050): start a trial, switch
  * plan, or open the payment provider's portal. The checkout sends people back
  * here with ?checkout=done&subscription_id=…, which is read at once.
  */

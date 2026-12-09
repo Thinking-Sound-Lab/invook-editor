@@ -44,7 +44,7 @@ BEGIN
 END $$;
 
 -- Supabase's Data API runs signed-in people as `authenticated`. That role must
--- reach no Invook table, or people could skip the API's checks (ADR 0049).
+-- reach no Invook table, or people could skip the API's checks (ADR 0050).
 SET LOCAL ROLE authenticated;
 DO $$
 BEGIN

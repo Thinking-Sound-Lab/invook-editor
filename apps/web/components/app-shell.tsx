@@ -40,7 +40,7 @@ type NavItem = {
   readonly href: string;
   readonly label: string;
   readonly icon: LucideIcon;
-  /** Shown only on a server that sells plans (ADR 0049). */
+  /** Shown only on a server that sells plans (ADR 0050). */
   readonly paid?: boolean;
 };
 

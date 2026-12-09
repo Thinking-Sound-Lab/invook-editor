@@ -29,7 +29,7 @@ export async function createUpload(
   }
   const kind = kindFromContentType(input.contentType);
   if (kind === "video") {
-    // Takes count against the plan; check before the file is sent (ADR 0049).
+    // Takes count against the plan; check before the file is sent (ADR 0050).
     await requireUploadRoom(platform, principal);
   }
   const assetId = platform.newId("ast");
@@ -134,7 +134,7 @@ export async function completeUpload(
   }
   // The upload URL works for an hour, so a finished take moves to a key no upload
   // URL can write. Otherwise a longer file could replace it after it was measured
-  // and counted against the plan (ADR 0049).
+  // and counted against the plan (ADR 0050).
   const finalKey = `assets/${asset.projectId}/${asset.id}/take`;
   await platform.blobs.put(finalKey, stored.body, asset.contentType);
   await platform.blobs.delete(key);

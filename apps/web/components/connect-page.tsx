@@ -191,7 +191,7 @@ function ApiKeys(props: { readonly url: string; readonly token: string | null })
       setKey(await createApiKey(props.token));
       setState("idle");
     } catch (error) {
-      // A plan without agents is refused with a message that names the plans (ADR 0049).
+      // A plan without agents is refused with a message that names the plans (ADR 0050).
       const refused = planMessage(error instanceof Error ? error.message : "");
       setRefusal(refused.plans ? refused : null);
       setState("failed");

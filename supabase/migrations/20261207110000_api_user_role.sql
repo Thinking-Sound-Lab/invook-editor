@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The API's signed-in requests run as their own role, invook_user, instead of
--- Supabase's `authenticated` (ADR 0049). Supabase's Data API serves the public
+-- Supabase's `authenticated` (ADR 0050). Supabase's Data API serves the public
 -- schema to anyone holding a session token, as `authenticated`. While the API
 -- used that role too, a person could write their own rows through the Data API
 -- and skip the API's checks: mark an upload ready without it being measured, or

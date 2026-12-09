@@ -6,10 +6,10 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { cors } from "hono/cors";
 import { Hono, type Context } from "hono";
 import {
-  retakeFinderFromEnv,
   speechServiceFromEnv,
-  type RetakeFinder,
+  storyReaderFromEnv,
   type SpeechService,
+  type StoryReader,
 } from "@invook/ai-models";
 import { matchRest } from "@invook/contract";
 import { editingTool } from "@invook/editor";
@@ -61,8 +61,11 @@ export interface AppOptions {
   readonly uploadSecret?: string;
   /** Word times for the editing tools. Read from the environment when omitted; null turns them off. */
   readonly speech?: SpeechService | null;
-  /** Finds retakes for the rough cut. Read from the environment when omitted; null turns it off. */
-  readonly retakes?: RetakeFinder | null;
+  /**
+   * Reads the transcripts for the rough cut: retakes across takes, and the
+   * order. Read from the environment when omitted; null turns it off.
+   */
+  readonly story?: StoryReader | null;
   /** Signs links that play a render without signing in. Defaults to the upload secret. */
   readonly mediaSecret?: string;
   /**
@@ -74,7 +77,7 @@ export interface AppOptions {
   /** Editing workspaces for the MCP and REST editing tools. Built from the options when omitted. */
   readonly projectWorkspaces?: ProjectWorkspaces;
   /**
-   * Paid plans for the in-memory platform made here (ADR 0049). Read from the
+   * Paid plans for the in-memory platform made here (ADR 0050). Read from the
    * environment when omitted; null sells nothing and limits nothing. A given
    * `platform` or `openPlatform` carries its own.
    */
@@ -207,8 +210,7 @@ export function createApp(options: AppOptions = {}): Hono {
     },
   };
   const speech = options.speech === undefined ? speechServiceFromEnv(process.env) : options.speech;
-  const retakes =
-    options.retakes === undefined ? retakeFinderFromEnv(process.env) : options.retakes;
+  const story = options.story === undefined ? storyReaderFromEnv(process.env) : options.story;
   const mediaSecret =
     options.mediaSecret ??
     acceptUploadSecret(process.env.INVOOK_MEDIA_SECRET) ??
@@ -226,7 +228,7 @@ export function createApp(options: AppOptions = {}): Hono {
     options.projectWorkspaces ??
     new ProjectWorkspaces({
       speech,
-      retakes,
+      story,
       watchUrl: (assetId) => {
         const expires = Date.now() + MEDIA_LINK_MS;
         const query = new URLSearchParams({
@@ -261,7 +263,7 @@ export function createApp(options: AppOptions = {}): Hono {
 
   // AI agents (API keys, OAuth clients) use the API only while the plan includes
   // them, checked on every request so a key made during a trial stops with it
-  // (ADR 0049). The web app's own sign-ins pass straight through.
+  // (ADR 0050). The web app's own sign-ins pass straight through.
   app.use("/v1/*", async (context, next) => {
     const header = context.req.header("authorization");
     if (!header) {
@@ -528,7 +530,7 @@ export function createApp(options: AppOptions = {}): Hono {
       const platform = use({ kind: "user", userId: principal.userId });
       const input = await readJson(context.req.raw);
       if (tool.name === "render") {
-        // Above the plan's cap the original size becomes 1080p (ADR 0049).
+        // Above the plan's cap the original size becomes 1080p (ADR 0050).
         input.size = await allowedExportSize(
           platform,
           principal.userId,

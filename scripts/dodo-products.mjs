@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Creates Invook's plans as Dodo Payments subscription products (ADR 0049) and
+ * Creates Invook's plans as Dodo Payments subscription products (ADR 0050) and
  * prints the DODO_PRODUCT_* lines for .env. Products it made before are found by
  * their metadata and reused, so it is safe to run again.
  *

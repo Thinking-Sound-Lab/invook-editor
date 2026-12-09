@@ -424,7 +424,7 @@ export function Timeline(props: TimelineProps) {
             className="sticky left-0 block cursor-grab touch-none"
             style={{ width: viewport, height: lanes.height }}
             role="img"
-            aria-label="Timeline. Scroll to move through the video. Tap a piece to trim it; tap a red mark to see what was cut; tap a caption or a zoom to change it."
+            aria-label="Timeline. Scroll to move through the video. Tap a piece to trim or move it; tap a red mark to see what was cut; tap a caption or a zoom to change it."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -558,11 +558,18 @@ function selectedSegment(state: State): Segment | null {
   if (!selection || (selection.kind !== "kept" && selection.kind !== "edge")) {
     return null;
   }
-  return (
-    state.layout.blocks
-      .find((block) => block.sourceId === selection.sourceId)
-      ?.segments.find((item) => item.kind === "kept" && item.index === selection.index) ?? null
-  );
+  for (const block of state.layout.blocks) {
+    const found = block.segments.find(
+      (item) =>
+        item.kind === "kept" &&
+        item.sourceId === selection.sourceId &&
+        item.index === selection.index,
+    );
+    if (found) {
+      return found;
+    }
+  }
+  return null;
 }
 
 /** A trim handle of the selected piece under a strip position, if any. */
@@ -668,6 +675,7 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
     }
   }
 
+  const takes = new Set(layout.blocks.map((block) => block.sourceId)).size;
   for (const block of layout.blocks) {
     const source = sourceById.get(block.sourceId);
     if (!source || !visible(toScreen(block.x) - HANDLE, block.width + HANDLE * 2)) {
@@ -715,10 +723,10 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
         context.stroke();
       }
     }
-    if (layout.blocks.length > 1) {
-      // Which take this is, at its start.
+    if (takes > 1) {
+      // Which take this stretch comes from, at its start.
       const left = toScreen(block.x);
-      const label = String(block.place);
+      const label = String(block.take);
       context.fillStyle = "rgba(0,0,0,0.72)";
       roundRect(context, left + 4, VIDEO_TOP + 4, 16, 16, 8);
       context.fill();

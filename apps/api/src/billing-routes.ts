@@ -25,7 +25,7 @@ export interface BillingRouteDeps {
 }
 
 /**
- * Paid plans (ADR 0049): what is on sale, checkout, plan changes, the billing
+ * Paid plans (ADR 0050): what is on sale, checkout, plan changes, the billing
  * portal, and the payment provider's webhook. Register before the /v1/* fallback.
  */
 export function billingRoutes(app: Hono, deps: BillingRouteDeps): void {
@@ -39,7 +39,7 @@ export function billingRoutes(app: Hono, deps: BillingRouteDeps): void {
     }
     try {
       // Plans cost money: only the person in the web app may see or change them,
-      // never an API key or a connected AI client (ADR 0049).
+      // never an API key or a connected AI client (ADR 0050).
       if (!isFirstPartySession(principal)) {
         throw new InvookError(
           "E_FORBIDDEN",

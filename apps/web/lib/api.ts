@@ -275,8 +275,11 @@ export type EditorState = {
   readonly name: string;
   readonly revision: number;
   readonly transcribes: boolean;
-  /** Whether the rough cut also drops retakes, with a language model. */
-  readonly findsRetakes: boolean;
+  /**
+   * Whether a language model reads the transcripts for the rough cut: it drops
+   * retakes across takes and puts the pieces in story order.
+   */
+  readonly readsStory: boolean;
   readonly sources: readonly EditorSource[];
   readonly clips: readonly EditorClip[];
   /** Layer tracks over the cut, in layer order (ADR 0046), pinned to source time. */
@@ -372,9 +375,43 @@ async function runTool(
   return reply;
 }
 
-/** Cut silence, filler words and pauses: from one video, or from every video when none is named. */
-export async function roughCut(token: string, projectId: string, sourceId?: string): Promise<void> {
-  await runTool(token, projectId, "rough_cut", sourceId ? { sourceId } : {});
+/** What the rough cut's language model made of the takes, when one read them. */
+export type StoryNote = {
+  /** What the video tells the viewer. */
+  readonly summary: string | null;
+  /** What was moved and why, or that the recorded order stays. */
+  readonly order: string | null;
+  /** Why the model did not read the takes, when it failed. */
+  readonly failure: string | null;
+};
+
+/**
+ * Cut silence, filler words, pauses and retakes, tight, from one video or from
+ * every video when none is named, and put the pieces in story order.
+ */
+export async function roughCut(
+  token: string,
+  projectId: string,
+  sourceId?: string,
+): Promise<StoryNote> {
+  const reply = await runTool(token, projectId, "rough_cut", sourceId ? { sourceId } : {});
+  return storyNote(reply.text);
+}
+
+/** The story lines of a rough cut's reply. */
+export function storyNote(text: string): StoryNote {
+  const lines = text.split("\n");
+  const after = (prefix: string) =>
+    lines
+      .find((line) => line.startsWith(prefix))
+      ?.slice(prefix.length)
+      .trim() || null;
+  return {
+    summary: after("What it says: "),
+    order: after("Order: "),
+    failure:
+      lines.find((line) => line.startsWith("The language model did not read the story")) ?? null,
+  };
 }
 
 /** One change the editor saves: the whole cut, a whole layer track, or a track's removal. */

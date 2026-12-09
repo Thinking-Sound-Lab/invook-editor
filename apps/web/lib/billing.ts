@@ -4,7 +4,7 @@
 import type { BillingInterval, Plan, PlanExportSize, PlanId } from "@invook/schema/plans";
 import { authedClient } from "./api";
 
-/** Where a person's plan stands (ADR 0049). */
+/** Where a person's plan stands (ADR 0050). */
 export type PlanState =
   "none" | "pending" | "trialing" | "active" | "payment_due" | "paused" | "ended";
 

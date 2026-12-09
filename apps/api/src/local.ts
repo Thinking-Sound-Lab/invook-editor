@@ -19,7 +19,7 @@ export function createLocalPlatform(options: {
   readonly origin: string;
   readonly uploadSecret: string;
   readonly webOrigin?: string;
-  /** Paid plans (ADR 0049). Subscriptions and usage live in memory with everything else. */
+  /** Paid plans (ADR 0050). Subscriptions and usage live in memory with everything else. */
   readonly billing?: BillingConfig | null;
 }): Platform {
   let sequence = 0;

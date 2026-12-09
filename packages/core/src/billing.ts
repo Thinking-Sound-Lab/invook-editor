@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Paid plans (ADR 0049). The server checks every limit, because the editor's
+ * Paid plans (ADR 0050). The server checks every limit, because the editor's
  * code is open and runs in the browser. A plan is measured in footage hours:
  * each uploaded take counts once, by its length, when its upload completes.
  * Edits, rough cuts and exports never count.

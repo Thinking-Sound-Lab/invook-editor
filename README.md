@@ -5,14 +5,16 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Invook
 
-Invook is an open-source editor for talking-head and UGC video. Upload one take or several, and Invook makes the first rough cut straight away:
+Invook is an open-source editor for talking-head and UGC video. Upload one take or several, and Invook makes a tight first rough cut straight away, so each phrase starts as soon as the last one ends. It cuts:
 
 - every silence before, between and after the words;
 - filler words (um, uh, you know, I mean, a filler "like");
-- pauses longer than 0.4 s;
-- retakes: when a line is said more than once, a language model keeps the last clean take and drops the earlier attempts, false starts and stumbles.
+- every pause over 0.12 s, down to 0.06 s of air at the join, with the sound crossfading over every cut so no gap can be heard;
+- retakes: a language model reads every take together, keeps the best delivery of a line said more than once, in the same take or another, and drops false starts and stumbles.
 
-The editor then shows the cut on a timeline with thumbnails and the waveform, laid out like a phone video editor. Drag a piece's handle to trim it to the frame, put back any part that was cut, reorder the takes, and play the result in the browser without waiting for a render. Export renders the mp4 on your own device, with the browser's hardware video encoder and a WebGL2 pass on the GPU, at 1080p unless you pick 720p or the original size. Browsers that cannot do that fall back to the server. A file over 1 GB or longer than 15 minutes is refused.
+The model also works out what the video is saying and puts the pieces in the order that makes the most sense: an introduction recorded last moves to the front, as does a hook said late. Otherwise it keeps the order you recorded ([ADR 0049](docs/adr/0049-tight-first-pass-in-story-order.md)).
+
+The editor then shows the cut on a timeline with thumbnails and the waveform, laid out like a phone video editor. Drag a piece's handle to trim it to the frame, put back any part that was cut, move a take or a moved section earlier or later, and play the result in the browser without waiting for a render. Export renders the mp4 on your own device, with the browser's hardware video encoder and a WebGL2 pass on the GPU, at 1080p unless you pick 720p or the original size. Browsers that cannot do that fall back to the server. A file over 1 GB or longer than 15 minutes is refused.
 
 Captions and zooms sit on the timeline as layers. Captions come word by word from the transcript in three styles (Pop, Clean and Highlight), at the top, middle or bottom of the picture; tap one to fix its words or hide it. Auto zoom punches in from one clip to the next so the jump cuts read as deliberate, and any piece can get its own zoom, stronger, softer, punched or pushed. Layers follow their words through every trim, and export draws them on your device. They are items on layer tracks that agents can add to and change by id ([ADR 0045](docs/adr/0045-editable-layers.md), [ADR 0046](docs/adr/0046-tracks-and-items.md)).
 

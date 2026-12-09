@@ -151,7 +151,7 @@ const forbidden = [
   {
     name: "dodo-sdk-only-in-billing-adapter",
     severity: "error",
-    comment: "Dodo Payments is reached through the BillingProvider port (ADR 0049).",
+    comment: "Dodo Payments is reached through the BillingProvider port (ADR 0050).",
     from: { pathNot: "^packages/adapters/billing-dodo/" },
     to: { path: "(^|/)node_modules/dodopayments(/|$)|^dodopayments$" },
   },

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The paid plans a hosted Invook sells (ADR 0049). A self-hosted server without
+ * The paid plans a hosted Invook sells (ADR 0050). A self-hosted server without
  * billing keys sells nothing and has no plan limits.
  *
  * Plans are measured in footage hours: the length of the takes uploaded in a

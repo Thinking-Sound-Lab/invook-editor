@@ -27,7 +27,7 @@ export async function withActor<T>(
       const claims = JSON.stringify({ sub: actor.userId, role: "authenticated" });
       await scoped.execute(sql`select set_config('request.jwt.claims', ${claims}, true)`);
       await scoped.execute(sql`select set_config('request.jwt.claim.sub', ${actor.userId}, true)`);
-      // Not Supabase's `authenticated`, which its Data API hands to anyone signed in (ADR 0049).
+      // Not Supabase's `authenticated`, which its Data API hands to anyone signed in (ADR 0050).
       await scoped.execute(sql`set local role invook_user`);
     } else {
       await scoped.execute(sql`set local role invook_system`);

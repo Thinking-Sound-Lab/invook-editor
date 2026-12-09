@@ -4,7 +4,7 @@
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RetakeFinder, SpeechService } from "@invook/ai-models";
+import type { SpeechService, StoryReader } from "@invook/ai-models";
 import {
   InvookError,
   isMadeVideo,
@@ -16,6 +16,7 @@ import {
   type Platform,
   type RetakeCut,
   type SpeechToken,
+  type StoryPlan,
   type Transcript,
 } from "@invook/core";
 import {
@@ -48,8 +49,8 @@ export function requireEditingPermission(principal: Principal, tool: EditingTool
 
 export type ProjectWorkspacesOptions = {
   readonly speech: SpeechService | null;
-  /** Reads transcripts for retakes; null when no language model is configured. */
-  readonly retakes?: RetakeFinder | null;
+  /** Reads transcripts as an editor would; null when no language model is configured. */
+  readonly story?: StoryReader | null;
   /** A link where the user can watch and download a stored video without signing in. */
   readonly watchUrl: (assetId: string) => string;
   /** The page where the user uploads a video into a project from a browser. */
@@ -83,8 +84,8 @@ export class ProjectWorkspaces {
     return this.options.speech !== null;
   }
 
-  canFindRetakes(): boolean {
-    return this.canTranscribe() && Boolean(this.options.retakes);
+  canReadStory(): boolean {
+    return this.canTranscribe() && Boolean(this.options.story);
   }
 
   async open(platform: Platform, principal: Principal, projectId: string): Promise<MediaWorkspace> {
@@ -97,7 +98,7 @@ export class ProjectWorkspaces {
     );
     let revision = state.revision;
     const speech = this.options.speech;
-    const retakes = this.options.retakes ?? null;
+    const story = this.options.story ?? null;
     const workspace = new MediaWorkspace({
       runner: this.runner,
       workDir: join(this.workRoot, safeName(projectId), "renders"),
@@ -106,8 +107,8 @@ export class ProjectWorkspaces {
       analysisCache: this.analysis,
       noSourcesHint: `Ask the user to upload a video at ${this.options.uploadPage(projectId)} and say when it is done, then call list_sources again.`,
       transcribe: speech ? (source) => this.transcript(platform, principal, speech, source) : null,
-      findRetakes: retakes
-        ? (source, words) => this.retakes(platform, principal, retakes, source, words)
+      readStory: story
+        ? (recordings) => this.story(platform, principal, projectId, story, recordings)
         : null,
       onTimeline: async (timeline) => {
         const saved = await saveEditing(platform, principal, {
@@ -213,17 +214,34 @@ export class ProjectWorkspaces {
 
   /**
    * Word times already made for an upload, without asking the speech service,
-   * each marked when it is filler or part of a retake found earlier.
+   * each marked when it is filler or a retake the rough cut's model found.
    */
-  async storedWords(platform: Platform, asset: AssetRecord): Promise<SpeechToken[] | null> {
+  async storedWords(
+    platform: Platform,
+    asset: AssetRecord,
+    sourceId: string,
+  ): Promise<SpeechToken[] | null> {
     const stored = await platform.blobs.get(transcriptKey(asset));
     if (!stored) {
       return null;
     }
     const transcript = JSON.parse(new TextDecoder().decode(stored.body)) as Transcript;
-    const found = await platform.blobs.get(retakesKey(asset));
-    const cuts = found ? (readJson<StoredRetakes>(found.body)?.cuts ?? []) : [];
-    return labelSpeech(transcript, cuts);
+    const count = labelSpeech(transcript).length;
+    const stories = await this.storedStories(platform, asset.projectId);
+    const read = stories.find((story) =>
+      story.sources.some(
+        (entry) => entry.id === sourceId && entry.assetId === asset.id && entry.words === count,
+      ),
+    );
+    if (read) {
+      return labelSpeech(transcript, read.plan.cuts[sourceId] ?? []);
+    }
+    // Before stories, retakes were found one upload at a time.
+    const legacy = await platform.blobs.get(`assets/${asset.projectId}/${asset.id}/retakes.json`);
+    return labelSpeech(
+      transcript,
+      legacy ? (readJson<LegacyRetakes>(legacy.body)?.cuts ?? []) : [],
+    );
   }
 
   private copyOnce(asset: AssetRecord, load: () => Promise<Uint8Array>): Promise<string> {
@@ -249,32 +267,59 @@ export class ProjectWorkspaces {
     return pending;
   }
 
-  /** Retakes in an upload, kept in storage so a model reads each transcript once. */
-  private async retakes(
+  /**
+   * The story of some uploads read together, kept in storage so a model reads
+   * the same transcripts once. A new model, transcript or set of uploads is
+   * read again.
+   */
+  private async story(
     platform: Platform,
     principal: Principal,
-    finder: RetakeFinder,
-    source: MediaSource,
-    words: readonly SpeechToken[],
-  ): Promise<readonly RetakeCut[]> {
-    const asset = source.assetId ? await platform.assets.get(source.assetId) : null;
-    if (!asset || asset.ownerId !== principal.userId) {
-      return finder.find(words);
+    projectId: string,
+    reader: StoryReader,
+    recordings: readonly { readonly source: MediaSource; readonly words: readonly SpeechToken[] }[],
+  ): Promise<StoryPlan> {
+    const sources = recordings.map(({ source, words }) => ({
+      id: source.id,
+      assetId: source.assetId ?? "",
+      words: words.length,
+    }));
+    const read = () =>
+      reader.read(recordings.map(({ source, words }) => ({ id: source.id, words })));
+    const owned = await Promise.all(
+      recordings.map(async ({ source }) => {
+        const asset = source.assetId ? await platform.assets.get(source.assetId) : null;
+        return asset !== null && asset.ownerId === principal.userId;
+      }),
+    );
+    if (!owned.every(Boolean)) {
+      return read();
     }
-    const key = retakesKey(asset);
-    const stored = await platform.blobs.get(key);
-    const known = stored ? readJson<StoredRetakes>(stored.body) : null;
-    if (known && known.model === finder.model && known.words === words.length) {
-      return known.cuts;
-    }
-    const cuts = await finder.find(words);
-    const record: StoredRetakes = { model: finder.model, words: words.length, cuts };
+    const same = (story: StoredStory) =>
+      story.model === reader.model && JSON.stringify(story.sources) === JSON.stringify(sources);
+    const known = (await this.storedStories(platform, projectId)).find(same);
+    const plan = known?.plan ?? (await read());
+    // Read again after the model answers, so a story another rough cut saved
+    // meanwhile is kept. The story read last comes first, so the editor marks
+    // retakes from it.
+    const stories = await this.storedStories(platform, projectId);
+    const record: StoredStories = {
+      stories: [
+        { model: reader.model, sources, plan },
+        ...stories.filter((story) => !same(story)),
+      ].slice(0, MAX_STORED_STORIES),
+    };
     await platform.blobs.put(
-      key,
+      storiesKey(projectId),
       new TextEncoder().encode(JSON.stringify(record)),
       "application/json",
     );
-    return cuts;
+    return plan;
+  }
+
+  private async storedStories(platform: Platform, projectId: string): Promise<StoredStory[]> {
+    const found = await platform.blobs.get(storiesKey(projectId));
+    return found ? [...(readJson<StoredStories>(found.body)?.stories ?? [])] : [];
   }
 
   /** Word times for an upload, kept in storage so a file is only ever transcribed once. */
@@ -306,15 +351,28 @@ export class ProjectWorkspaces {
   }
 }
 
-type StoredRetakes = {
+/** Stories kept per project, most recent first. */
+const MAX_STORED_STORIES = 6;
+
+type StoredStory = {
+  /** `provider:model`, so a different model reads the transcripts again. */
   readonly model: string;
-  /** How many words the model read, so a new transcript is read again. */
-  readonly words: number;
-  readonly cuts: readonly RetakeCut[];
+  /** The uploads read, in order, with how many words each had, so a new transcript is read again. */
+  readonly sources: readonly {
+    readonly id: string;
+    readonly assetId: string;
+    readonly words: number;
+  }[];
+  readonly plan: StoryPlan;
 };
 
-function retakesKey(asset: AssetRecord): string {
-  return `assets/${asset.projectId}/${asset.id}/retakes.json`;
+type StoredStories = { readonly stories: readonly StoredStory[] };
+
+/** Retakes found one upload at a time, before the model read every take together. */
+type LegacyRetakes = { readonly cuts: readonly RetakeCut[] };
+
+function storiesKey(projectId: string): string {
+  return `assets/${projectId}/story.json`;
 }
 
 function readJson<T>(body: Uint8Array): T | null {

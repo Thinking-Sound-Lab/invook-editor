@@ -22,7 +22,7 @@ export interface BillingProduct {
   readonly interval: BillingInterval;
 }
 
-/** How this server sells plans (ADR 0049). A server without it has no plan limits. */
+/** How this server sells plans (ADR 0050). A server without it has no plan limits. */
 export interface BillingConfig {
   readonly provider: BillingProvider;
   readonly products: readonly BillingProduct[];
@@ -38,7 +38,7 @@ export interface Platform {
   readonly subscriptions: SubscriptionRepo;
   readonly footage: FootageRepo;
   readonly blobs: BlobStore;
-  /** Paid plans, when this server sells them (ADR 0049). Null: nothing is limited. */
+  /** Paid plans, when this server sells them (ADR 0050). Null: nothing is limited. */
   readonly billing: BillingConfig | null;
   now(): string;
   newId(prefix: string): string;
