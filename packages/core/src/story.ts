@@ -37,6 +37,8 @@ export type StorySource = {
   readonly durationSeconds: number;
   /** Words to drop as retakes, as in `planFirstDraft`. */
   readonly retakes?: readonly RetakeCut[];
+  /** Silence from the sound level, cut out of the kept speech as in `planFirstDraft`. */
+  readonly quiet?: readonly { readonly start: number; readonly end: number }[];
 };
 
 export type StoryClip = {
@@ -116,6 +118,7 @@ function keptSpans(source: StorySource): readonly DraftSpan[] {
   try {
     return planFirstDraft(source.transcript, source.durationSeconds, {
       ...(source.retakes ? { retakes: source.retakes } : {}),
+      ...(source.quiet ? { quiet: source.quiet } : {}),
     }).spans;
   } catch {
     // No words, or nothing left to keep once the retakes are out.

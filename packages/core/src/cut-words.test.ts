@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { labelSpeech, planFirstDraft } from "./cut-words.js";
+import { labelSpeech, planFirstDraft, quietSpans, widenRetakes } from "./cut-words.js";
 
 describe("first draft from word times", () => {
   it("keeps the spoken words and leaves silence, um, you know, and the air gap out", () => {
@@ -185,6 +185,112 @@ describe("labelSpeech", () => {
       ["you", true],
       ["know", true],
       ["Mumbai.", false],
+    ]);
+  });
+
+  it("cuts the silence the sound shows, even inside a word timed over a pause", () => {
+    // The speech service timed "and" over 1.2 s; the sound says 0.9 s of it is silence.
+    const transcript = {
+      words: [
+        { text: "blender", start: 1.0, end: 1.5 },
+        { text: "and", start: 1.5, end: 2.7 },
+        { text: "cloud", start: 2.7, end: 3.1 },
+      ],
+    };
+    const quiet = [{ start: 1.7, end: 2.6 }];
+    expect(planFirstDraft(transcript, 4).spans).toEqual([{ start: 0.98, end: 3.14 }]);
+    // Air stays either side of the speech: 80 ms after it fades, 40 ms before it starts.
+    expect(planFirstDraft(transcript, 4, { quiet }).spans).toEqual([
+      { start: 0.98, end: 1.78 },
+      { start: 2.56, end: 3.14 },
+    ]);
+    // A kept piece that is only silence goes; short silence stays.
+    expect(
+      planFirstDraft({ words: [{ text: "and", start: 5, end: 5.8 }, ...transcript.words] }, 6, {
+        quiet: [
+          { start: 4.9, end: 5.9 },
+          { start: 1.6, end: 1.75 },
+        ],
+      }).spans,
+    ).toEqual([{ start: 0.98, end: 3.14 }]);
+  });
+
+  it("finds silence from the sound level, against the recording's own speech", () => {
+    // 50 levels a second: speech at 60, a 0.3 s pause at 3, a 0.1 s dip, then speech.
+    const levels = Uint8Array.from([
+      ...Array<number>(50).fill(60),
+      ...Array<number>(15).fill(3),
+      ...Array<number>(50).fill(60),
+      ...Array<number>(5).fill(2),
+      ...Array<number>(50).fill(60),
+    ]);
+    expect(quietSpans(levels, 50)).toEqual([{ start: 1, end: 1.3 }]);
+    // The same recording ten times quieter: the same pause, not all of it.
+    expect(
+      quietSpans(
+        levels.map((level) => Math.round(level / 10)),
+        50,
+      ),
+    ).toEqual([]);
+    expect(
+      quietSpans(
+        Uint8Array.from([...Array(50).fill(30), ...Array(15).fill(2), ...Array(50).fill(30)]),
+        50,
+      ),
+    ).toEqual([{ start: 1, end: 1.3 }]);
+  });
+
+  it("widens a retake cut over words said again on both sides of it", () => {
+    // "this report where, where you can rent blender, where you can rent gpus":
+    // the model cut the middle attempt but left the first "where".
+    const transcript = {
+      words: [
+        "this",
+        "report",
+        "where",
+        "where",
+        "you",
+        "can",
+        "rent",
+        "blender",
+        "where",
+        "you",
+        "can",
+        "rent",
+        "gpus",
+      ].map((text, index) => ({ text, start: index * 0.5, end: index * 0.5 + 0.4 })),
+    };
+    const cut = { from: 3, to: 7, note: "said again" };
+    const widened = widenRetakes(transcript, [cut]);
+    expect(widened).toEqual([cut, { from: 2, to: 2, note: "said again after the cut" }]);
+    expect(
+      labelSpeech(transcript, widened)
+        .filter((token) => !token.retake)
+        .map((token) => token.text)
+        .join(" "),
+    ).toBe("this report where you can rent gpus");
+    // Nothing repeats across the cut: it stays as it was.
+    expect(widenRetakes(transcript, [{ from: 8, to: 11, note: "" }])).toHaveLength(1);
+  });
+
+  it("keeps a word that a dropped word was timed over", () => {
+    // A stammered "with" timed from 0.5 to 2.6 s runs over the "with blender" kept after it.
+    const draft = planFirstDraft(
+      {
+        words: [
+          { text: "for", start: 0, end: 0.4 },
+          { text: "with", start: 0.5, end: 2.6 },
+          { text: "with", start: 2.4, end: 2.6 },
+          { text: "blender", start: 2.6, end: 3.0 },
+        ],
+      },
+      4,
+      { retakes: [{ from: 1, to: 1, note: "stammer" }] },
+    );
+    expect(draft.spans).toEqual([
+      { start: 0, end: 0.44 },
+      // Up to where the stammer now ends: the air before a word never reaches into a dropped one.
+      { start: 2.4, end: 3.04 },
     ]);
   });
 });

@@ -4,6 +4,8 @@
 import {
   labelSpeech,
   planStoryCut,
+  quietSpans,
+  widenRetakes,
   type RetakeCut,
   type SpeechToken,
   type StoryClip,
@@ -283,8 +285,21 @@ async function roughCutOf(
       );
     }
   }
-  const retakesOf = (id: string): readonly RetakeCut[] =>
-    options.retakes ? (plan?.cuts[id] ?? []) : [];
+  const transcriptOf = new Map(playing.map((item) => [item.video.id, item.transcript]));
+  // The model's cuts, widened over words repeated on both sides of a cut.
+  const retakesOf = (id: string): readonly RetakeCut[] => {
+    const cuts = options.retakes ? (plan?.cuts[id] ?? []) : [];
+    const transcript = transcriptOf.get(id);
+    return transcript && cuts.length > 0 ? widenRetakes(transcript, cuts) : cuts;
+  };
+  // Silence from the sound level, so pauses that word times stretch over come out too.
+  const quiet = new Map<string, readonly { start: number; end: number }[]>();
+  if (workspace.soundLevels) {
+    for (const item of playing) {
+      const levels = await workspace.soundLevels(item.video.id).catch(() => null);
+      quiet.set(item.video.id, levels ? quietSpans(levels.values, levels.perSecond) : []);
+    }
+  }
   // With the model's order, pieces play in it; without one, the takes keep the
   // order they play in now, which the person or an agent may have set.
   const ordered = options.reorder && plan !== null && plan.order.length > 0;
@@ -294,6 +309,7 @@ async function roughCutOf(
       transcript: item.transcript,
       durationSeconds: item.video.durationSeconds,
       retakes: retakesOf(item.video.id),
+      quiet: quiet.get(item.video.id) ?? [],
     })),
     ordered ? plan!.order : [],
   );
@@ -554,7 +570,7 @@ export const editingTools: readonly EditingTool[] = [
     name: "rough_cut",
     title: "Make a rough cut",
     description:
-      "Make the automatic first draft, tight: with word times it keeps the spoken words and drops silence, filler (um, uh, you know, I mean, a set-apart 'like') and every pause over 0.12s, so each phrase starts as the last one ends; the sound crossfades over every join. " +
+      "Make the automatic first draft, tight: with word times it keeps the spoken words and drops silence, filler (um, uh, you know, I mean, a set-apart 'like') and every pause over 0.12s, so each phrase starts as the last one ends; it also checks the sound and cuts pauses of 0.2s or more that word times stretch over; the sound crossfades over every join. " +
       "When the server has a language model (list_sources says so) it reads every transcript together, as an editor: it drops retakes (lines said again, in the same take or another one, keeping the best delivery), false starts and stumbles, and puts the pieces in the order that makes the most sense, such as a hook said late moved to the front or takes recorded out of order. It keeps the recorded order unless there is a clear reason. " +
       "Set retakes=false to keep every take, or reorder=false to keep the recorded order. " +
       `Without word times it drops pauses of ${SILENCE_CUT_SECONDS}s or more found from the sound level. ` +

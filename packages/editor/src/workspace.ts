@@ -51,6 +51,14 @@ export interface EditorWorkspace {
   story(sourceIds: readonly string[]): Promise<StoryPlan>;
   /** Spans where the sound drops below speech level, from the audio alone. */
   silences(sourceId: string): Promise<readonly QuietSpan[]>;
+  /**
+   * The loudest sample of each slice of the source's sound, 0 to 255,
+   * `perSecond` slices a second. The rough cut measures pauses with it; a
+   * workspace without it cuts from word times alone.
+   */
+  soundLevels?(
+    sourceId: string,
+  ): Promise<{ readonly perSecond: number; readonly values: Uint8Array }>;
   /** Source times where the picture cuts to a new shot. */
   scenes(sourceId: string): Promise<readonly number[]>;
   /** One JPEG frame at a source time. */

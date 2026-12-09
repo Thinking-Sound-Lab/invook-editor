@@ -220,6 +220,11 @@ export class MediaWorkspace implements EditorWorkspace {
     );
   }
 
+  /** The source's waveform for the rough cut's pause check (EditorWorkspace.soundLevels). */
+  async soundLevels(sourceId: string): Promise<{ perSecond: number; values: Uint8Array }> {
+    return { perSecond: PEAKS_PER_SECOND, values: await this.peaks(sourceId) };
+  }
+
   /** The source's waveform: PEAKS_PER_SECOND values a second, 0 to 255. Empty without sound. */
   peaks(sourceId: string): Promise<Uint8Array> {
     const source = this.find(sourceId);

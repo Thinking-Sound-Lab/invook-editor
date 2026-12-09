@@ -65,6 +65,25 @@ export const TAIL_PAD_SECONDS = 0.04;
  * the sound of the two crossfading over the join).
  */
 const AIR_GAP_SECONDS = 0.12;
+/**
+ * Silence this long inside kept speech, measured from the sound, is cut too.
+ * Word times stretch over pauses (a speech service can time one word at two
+ * seconds), so the words alone leave those pauses in.
+ */
+export const QUIET_CUT_SECONDS = 0.2;
+/** A sound level below this share of the speech's level (its 90th percentile) is silence: about -20 dB. */
+const QUIET_SHARE = 0.1;
+/**
+ * Air kept either side of speech where silence is cut by its sound. More than
+ * around words, since this edge is where the sound fades, not a word time:
+ * endings trail off quietly.
+ */
+const QUIET_TAIL_SECONDS = 0.08;
+const QUIET_LEAD_SECONDS = 0.04;
+/** Pieces shorter than this, left after the silence is cut, are too short to hear. */
+const MIN_KEPT_SECONDS = 0.08;
+/** Kept words before a retake cut that repeat the words after it are checked up to this many. */
+const MAX_REPEAT_WORDS = 4;
 
 type Piece = {
   readonly token: string;
@@ -106,7 +125,11 @@ type Span = {
 export function planFirstDraft(
   transcript: Transcript,
   durationSeconds: number,
-  options: { readonly retakes?: readonly RetakeCut[] } = {},
+  options: {
+    readonly retakes?: readonly RetakeCut[];
+    /** Silence found from the sound level (`quietSpans`), cut out of the kept speech too. */
+    readonly quiet?: readonly Span[];
+  } = {},
 ): DraftCut {
   if (!(durationSeconds > 0)) {
     throw new InvookError("E_VALIDATION", "The video has no duration to cut.");
@@ -120,12 +143,11 @@ export function planFirstDraft(
   }
   // Retakes go the way of filler: out of the cut, with the air around them.
   const filler = withRetakes(fillerMask(pieces), options.retakes);
-  const fillerSpans = mergeSpans(
-    pieces.flatMap((piece, index) =>
-      filler[index] ? [{ start: piece.start, end: piece.end }] : [],
-    ),
+  const fillerSpans = mergeSpans(droppedSpans(pieces, filler));
+  const content = withoutQuiet(
+    contentSpans(pieces, filler, fillerSpans, durationSeconds),
+    options.quiet ?? [],
   );
-  const content = contentSpans(pieces, filler, fillerSpans, durationSeconds);
   const spans = content
     .map((span) => ({
       start: round3(span.start),
@@ -156,6 +178,142 @@ export function labelSpeech(
     filler: filler[index] ?? false,
     ...(dropped[index] ? { retake: true } : {}),
   }));
+}
+
+/**
+ * Where each dropped word sits, kept clear of the kept words beside it. A
+ * speech service sometimes times a word over the next one, and a dropped word
+ * stretched like that would otherwise take the kept word with it.
+ */
+function droppedSpans(pieces: readonly Piece[], dropped: readonly boolean[]): Span[] {
+  const spans: Span[] = [];
+  pieces.forEach((piece, index) => {
+    if (!dropped[index]) {
+      return;
+    }
+    let start = piece.start;
+    let end = piece.end;
+    for (let before = index - 1; before >= 0; before -= 1) {
+      if (!dropped[before]) {
+        start = Math.max(start, Math.min(pieces[before]!.end, piece.end));
+        break;
+      }
+    }
+    for (let after = index + 1; after < pieces.length; after += 1) {
+      if (!dropped[after]) {
+        end = Math.min(end, Math.max(pieces[after]!.start, start));
+        break;
+      }
+    }
+    if (end > start) {
+      spans.push({ start, end });
+    }
+  });
+  return spans;
+}
+
+/**
+ * Cut silence the sound shows out of the kept spans, leaving the usual air
+ * either side of the speech. A span that was only silence goes.
+ */
+function withoutQuiet(spans: readonly Span[], quiet: readonly Span[]): Span[] {
+  const cuts = quiet
+    .filter((span) => span.end - span.start >= QUIET_CUT_SECONDS)
+    .map((span) => ({
+      start: span.start + QUIET_TAIL_SECONDS,
+      end: span.end - QUIET_LEAD_SECONDS,
+    }));
+  let kept = spans.map((span) => ({ start: span.start, end: span.end }));
+  for (const cut of cuts) {
+    kept = kept.flatMap((span) =>
+      cut.end <= span.start || cut.start >= span.end
+        ? [span]
+        : [
+            { start: span.start, end: Math.min(span.end, cut.start) },
+            { start: Math.max(span.start, cut.end), end: span.end },
+          ],
+    );
+  }
+  return kept.filter((span) => span.end - span.start >= MIN_KEPT_SECONDS);
+}
+
+/**
+ * Silence from a source's sound level: stretches at least QUIET_CUT_SECONDS
+ * long where even the loudest sample stays under a tenth of the speech's level
+ * (its 90th percentile), so a quiet recording is measured against itself.
+ * `levels` holds the loudest sample of each slice, 0 to 255, `perSecond` a second.
+ */
+export function quietSpans(levels: Uint8Array, perSecond: number): Span[] {
+  if (levels.length === 0 || !(perSecond > 0)) {
+    return [];
+  }
+  const sorted = [...levels].sort((left, right) => left - right);
+  const speech = sorted[Math.floor(sorted.length * 0.9)] ?? 0;
+  if (speech < 8) {
+    // Near silence throughout: nothing to measure against.
+    return [];
+  }
+  const threshold = Math.max(2, speech * QUIET_SHARE);
+  const shortest = Math.ceil(QUIET_CUT_SECONDS * perSecond);
+  const spans: Span[] = [];
+  let from = -1;
+  for (let index = 0; index <= levels.length; index += 1) {
+    const quiet = index < levels.length && levels[index]! < threshold;
+    if (quiet && from === -1) {
+      from = index;
+    } else if (!quiet && from !== -1) {
+      if (index - from >= shortest) {
+        spans.push({ start: round3(from / perSecond), end: round3(index / perSecond) });
+      }
+      from = -1;
+    }
+  }
+  return spans;
+}
+
+/**
+ * The model's retake cuts, each widened over kept words just before it that
+ * repeat the words just after it. A speaker who restarts a line says its
+ * opening words again ("this report where, where you can rent…"), and a cut
+ * that ends a word early leaves both in. The later words stay, as the take
+ * the speaker finished.
+ */
+export function widenRetakes(transcript: Transcript, retakes: readonly RetakeCut[]): RetakeCut[] {
+  const pieces = speechPieces(transcript.words);
+  const dropped = withRetakes(fillerMask(pieces), retakes);
+  const widened = [...retakes];
+  for (const cut of retakes) {
+    const before: number[] = [];
+    for (
+      let index = Math.floor(cut.from) - 1;
+      index >= 0 && before.length < MAX_REPEAT_WORDS;
+      index -= 1
+    ) {
+      if (!dropped[index]) {
+        before.unshift(index);
+      }
+    }
+    const after: number[] = [];
+    for (
+      let index = Math.floor(cut.to) + 1;
+      index < pieces.length && after.length < MAX_REPEAT_WORDS;
+      index += 1
+    ) {
+      if (!dropped[index]) {
+        after.push(index);
+      }
+    }
+    for (let count = Math.min(before.length, after.length); count >= 1; count -= 1) {
+      const tail = before.slice(before.length - count);
+      const head = after.slice(0, count);
+      if (tail.every((index, at) => pieces[index]!.token === pieces[head[at]!]!.token)) {
+        widened.push({ from: tail[0]!, to: tail.at(-1)!, note: "said again after the cut" });
+        tail.forEach((index) => (dropped[index] = true));
+        break;
+      }
+    }
+  }
+  return widened;
 }
 
 function withRetakes(mask: boolean[], retakes: readonly RetakeCut[] | undefined): boolean[] {
