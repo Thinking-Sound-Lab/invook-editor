@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0003: Self-host first, multi-user, no billing
 
-- Status: accepted
+- Status: accepted; billing changed by [0050](0050-paid-plans-with-dodo-payments.md)
 - Date: 2026-11-23
 - Source: design document, section 18.1
 

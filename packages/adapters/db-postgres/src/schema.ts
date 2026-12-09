@@ -1,7 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { bigint, boolean, integer, jsonb, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  doublePrecision,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+} from "drizzle-orm/pg-core";
+import type { SubscriptionRecord } from "@invook/ports";
 import type { AssetRecord, JsonValue, Permission, ProjectDocument } from "@invook/schema";
 
 export const profiles = pgTable("profiles", {
@@ -97,4 +107,27 @@ export const pairingCodes = pgTable("pairing_codes", {
   expiresAt: text("expires_at").notNull(),
   userId: text("user_id"),
   token: text("token"),
+});
+
+export const subscriptions = pgTable("subscriptions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  customerId: text("customer_id").notNull(),
+  productId: text("product_id").notNull(),
+  plan: text("plan").$type<SubscriptionRecord["plan"]>().notNull(),
+  interval: text("billing_interval").$type<SubscriptionRecord["interval"]>().notNull(),
+  status: text("status").$type<SubscriptionRecord["status"]>().notNull(),
+  trialEndsAt: text("trial_ends_at"),
+  periodStart: text("period_start").notNull(),
+  periodEnd: text("period_end").notNull(),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const footageUsage = pgTable("footage_usage", {
+  assetId: text("asset_id").primaryKey(),
+  userId: text("user_id").notNull(),
+  seconds: doublePrecision("seconds").notNull(),
+  createdAt: text("created_at").notNull(),
 });

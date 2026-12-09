@@ -12,6 +12,11 @@ describe("@invook/api", () => {
   });
 
   it("wires storage, the database, and sign-in", () => {
-    expect(composition.adapters).toEqual(["storage-s3", "db-postgres", "auth-supabase"]);
+    expect(composition.adapters).toEqual([
+      "storage-s3",
+      "db-postgres",
+      "auth-supabase",
+      "billing-dodo",
+    ]);
   });
 });

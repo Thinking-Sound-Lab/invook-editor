@@ -23,11 +23,17 @@ import {
   ownedAsset,
   pollPairing,
   principalFromApiKey,
+  allowedExportSize,
+  requireAgentAccess,
+  requireAgents,
   startPairing,
+  type BillingConfig,
   type Platform,
 } from "@invook/core";
 import type { Principal, TokenVerifier } from "@invook/ports";
 import { permissions, type Permission } from "@invook/schema";
+import { billingFromEnv } from "./billing-config.js";
+import { billingRoutes } from "./billing-routes.js";
 import { composition } from "./composition.js";
 import { editorRoutes, sendFile } from "./editor-routes.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
@@ -70,6 +76,12 @@ export interface AppOptions {
   readonly oauthSecret?: string;
   /** Editing workspaces for the MCP and REST editing tools. Built from the options when omitted. */
   readonly projectWorkspaces?: ProjectWorkspaces;
+  /**
+   * Paid plans for the in-memory platform made here (ADR 0050). Read from the
+   * environment when omitted; null sells nothing and limits nothing. A given
+   * `platform` or `openPlatform` carries its own.
+   */
+  readonly billing?: BillingConfig | null;
 }
 
 /** How long a render link from the editing tools keeps working. */
@@ -154,6 +166,7 @@ const statuses: Record<string, number> = {
   E_FORBIDDEN: 403,
   E_NOT_FOUND: 404,
   E_CONFLICT: 409,
+  E_PAYMENT_REQUIRED: 402,
 };
 
 export function createApp(options: AppOptions = {}): Hono {
@@ -175,7 +188,12 @@ export function createApp(options: AppOptions = {}): Hono {
   const fallback =
     options.openPlatform === undefined
       ? (options.platform ??
-        createLocalPlatform({ origin, webOrigin, uploadSecret: uploadSecret ?? "" }))
+        createLocalPlatform({
+          origin,
+          webOrigin,
+          uploadSecret: uploadSecret ?? "",
+          billing: options.billing === undefined ? billingFromEnv(process.env) : options.billing,
+        }))
       : options.platform;
   const use = (actor: RequestActor): Platform => {
     if (options.openPlatform) {
@@ -243,6 +261,25 @@ export function createApp(options: AppOptions = {}): Hono {
     }),
   );
 
+  // AI agents (API keys, OAuth clients) use the API only while the plan includes
+  // them, checked on every request so a key made during a trial stops with it
+  // (ADR 0050). The web app's own sign-ins pass straight through.
+  app.use("/v1/*", async (context, next) => {
+    const header = context.req.header("authorization");
+    if (!header) {
+      return next();
+    }
+    const principal = await authenticate(use, verifier, oauth, header, false);
+    if (principal) {
+      try {
+        await requireAgentAccess(use({ kind: "user", userId: principal.userId }), principal);
+      } catch (error) {
+        return fail(context, error);
+      }
+    }
+    return next();
+  });
+
   app.get("/health", (context) => context.json({ status: "ok" }));
   oauthRoutes(app, {
     oauth,
@@ -268,12 +305,13 @@ export function createApp(options: AppOptions = {}): Hono {
     if (!principal) {
       return unauthorized(context, origin);
     }
-    return handleMcp(
-      use({ kind: "user", userId: principal.userId }),
-      principal,
-      workspaces,
-      context.req.raw,
-    );
+    const platform = use({ kind: "user", userId: principal.userId });
+    try {
+      await requireAgents(platform, principal.userId);
+    } catch (error) {
+      return fail(context, error);
+    }
+    return handleMcp(platform, principal, workspaces, context.req.raw);
   });
 
   app.put("/v1/uploads/:assetId", async (context) => {
@@ -291,6 +329,13 @@ export function createApp(options: AppOptions = {}): Hono {
       return context.json(
         { error: { code: "E_NOT_FOUND", message: "The upload does not exist" } },
         404,
+      );
+    }
+    // A finished upload was measured and counted; its URL cannot replace it.
+    if (asset.status !== "uploading") {
+      return context.json(
+        { error: { code: "E_CONFLICT", message: "This upload is already finished" } },
+        409,
       );
     }
     const body = new Uint8Array(await context.req.arrayBuffer());
@@ -334,6 +379,8 @@ export function createApp(options: AppOptions = {}): Hono {
       return unauthorized(context, origin);
     }
     try {
+      // The CLI is an agent client: pairing it is part of the plans with agents.
+      await requireAgents(use({ kind: "user", userId: principal.userId }), principal.userId);
       return context.json(
         await confirmPairing(use({ kind: "system" }), principal, context.req.param("code")),
       );
@@ -354,9 +401,13 @@ export function createApp(options: AppOptions = {}): Hono {
     if (!principal) {
       return unauthorized(context, origin);
     }
-    return context.json(
-      await createApiKey(use({ kind: "user", userId: principal.userId }), principal),
-    );
+    try {
+      const platform = use({ kind: "user", userId: principal.userId });
+      await requireAgents(platform, principal.userId);
+      return context.json(await createApiKey(platform, principal));
+    } catch (error) {
+      return fail(context, error);
+    }
   });
 
   if (dev) {
@@ -477,8 +528,17 @@ export function createApp(options: AppOptions = {}): Hono {
       }
       requireEditingPermission(principal, tool);
       const platform = use({ kind: "user", userId: principal.userId });
+      const input = await readJson(context.req.raw);
+      if (tool.name === "render") {
+        // Above the plan's cap the original size becomes 1080p (ADR 0050).
+        input.size = await allowedExportSize(
+          platform,
+          principal.userId,
+          String(input.size ?? "1080p"),
+        );
+      }
       const workspace = await workspaces.open(platform, principal, context.req.param("projectId"));
-      const result = await tool.run(workspace, await readJson(context.req.raw));
+      const result = await tool.run(workspace, input);
       return context.json({
         text: result.text,
         images: (result.images ?? []).map((image) => ({
@@ -491,6 +551,13 @@ export function createApp(options: AppOptions = {}): Hono {
     } catch (error) {
       return fail(context, error);
     }
+  });
+
+  billingRoutes(app, {
+    use,
+    session: (header) => authenticate(use, verifier, oauth, header, false),
+    unauthorized: (context) => unauthorized(context, origin),
+    fail,
   });
 
   editorRoutes(app, {

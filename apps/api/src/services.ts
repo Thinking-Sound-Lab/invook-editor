@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createRemoteSupabaseVerifier } from "@invook/auth-supabase";
-import type { Platform } from "@invook/core";
+import type { BillingConfig, Platform } from "@invook/core";
 import { createPostgresGateway, type Actor } from "@invook/db-postgres";
 import { createBlobStore, createS3ObjectClient, ensureBucket } from "@invook/storage-s3";
 import { createApp, type RequestActor } from "./app.js";
+import { billingFromEnv } from "./billing-config.js";
 
 export interface ServiceConfig {
   readonly databaseUrl: string;
@@ -63,7 +64,10 @@ export function localSupabaseVerifier(
   };
 }
 
-export async function createServiceRuntime(config: ServiceConfig): Promise<{
+export async function createServiceRuntime(
+  config: ServiceConfig,
+  billing: BillingConfig | null = null,
+): Promise<{
   openPlatform(actor: RequestActor): Platform;
   close(): Promise<void>;
 }> {
@@ -93,7 +97,10 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
       apiKeys: repositories.apiKeys,
       pairing: repositories.pairing,
       users: repositories.users,
+      subscriptions: repositories.subscriptions,
+      footage: repositories.footage,
       blobs,
+      billing,
       now: () => new Date().toISOString(),
       newId: (prefix) => {
         sequence += 1;
@@ -120,7 +127,8 @@ export async function createServiceRuntime(config: ServiceConfig): Promise<{
 
 export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
   const config = serviceConfigFromEnv(env);
-  const runtime = await createServiceRuntime(config);
+  const billing = billingFromEnv(env);
+  const runtime = await createServiceRuntime(config, billing);
   const jwksUrl =
     config.jwksUrl ??
     (config.supabaseUrl ? `${config.supabaseUrl}/auth/v1/.well-known/jwks.json` : undefined);

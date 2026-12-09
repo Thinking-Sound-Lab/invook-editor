@@ -6,6 +6,8 @@ import type {
   ApiKeyRecord,
   ApiKeyRepo,
   AssetRepo,
+  FootageRecord,
+  FootageRepo,
   GrantRecord,
   GrantRepo,
   PairingRecord,
@@ -13,6 +15,8 @@ import type {
   ProjectRecord,
   ProjectRepo,
   RevisionRecord,
+  SubscriptionRecord,
+  SubscriptionRepo,
   UserRecord,
   UserRepo,
 } from "@invook/ports";
@@ -204,6 +208,44 @@ export function createMemoryUserRepo(): UserRepo {
     },
     async get(id) {
       return users.get(id) ?? null;
+    },
+  };
+}
+
+export function createMemorySubscriptionRepo(): SubscriptionRepo {
+  const subscriptions = new Map<string, SubscriptionRecord>();
+  return {
+    async upsert(record) {
+      subscriptions.set(record.id, record);
+    },
+    async get(id) {
+      return subscriptions.get(id) ?? null;
+    },
+    async listForUser(userId) {
+      return [...subscriptions.values()].filter((record) => record.userId === userId);
+    },
+  };
+}
+
+export function createMemoryFootageRepo(): FootageRepo {
+  const footage = new Map<string, FootageRecord>();
+  return {
+    async record(entry) {
+      if (!footage.has(entry.assetId)) {
+        footage.set(entry.assetId, entry);
+      }
+    },
+    async has(assetId) {
+      return footage.has(assetId);
+    },
+    async totalSince(userId, since) {
+      let total = 0;
+      for (const entry of footage.values()) {
+        if (entry.userId === userId && entry.createdAt >= since) {
+          total += entry.seconds;
+        }
+      }
+      return total;
     },
   };
 }

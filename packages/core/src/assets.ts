@@ -5,6 +5,7 @@ import type { Principal } from "@invook/ports";
 import { createProcessFfmpegRunner, readMediaInfo } from "@invook/renderer";
 import { type AssetKind, type AssetRecord } from "@invook/schema";
 import { phoneVideoLimitMessage } from "@invook/schema/limits";
+import { chargeFootage, requireUploadRoom } from "./billing.js";
 import { InvookError } from "./errors.js";
 import type { Platform } from "./platform.js";
 import { assetView, ownedProject } from "./services.js";
@@ -26,10 +27,14 @@ export async function createUpload(
   if (limit) {
     throw new InvookError("E_VALIDATION", limit);
   }
+  const kind = kindFromContentType(input.contentType);
+  if (kind === "video") {
+    // Takes count against the plan; check before the file is sent (ADR 0050).
+    await requireUploadRoom(platform, principal);
+  }
   const assetId = platform.newId("ast");
   const key = `assets/${input.projectId}/${assetId}/original`;
   const now = platform.now();
-  const kind = kindFromContentType(input.contentType);
   const record: AssetRecord = {
     id: assetId,
     projectId: input.projectId,
@@ -115,8 +120,29 @@ export async function completeUpload(
       await refuseUpload(platform, asset, timed);
       throw new InvookError("E_VALIDATION", timed);
     }
+    try {
+      await chargeFootage(platform, principal, {
+        assetId: asset.id,
+        seconds: info.durationSeconds,
+      });
+    } catch (error) {
+      if (error instanceof InvookError) {
+        await refuseUpload(platform, asset, error.message);
+      }
+      throw error;
+    }
   }
-  await platform.assets.update(asset.id, { status: "ready", updatedAt: platform.now() });
+  // The upload URL works for an hour, so a finished take moves to a key no upload
+  // URL can write. Otherwise a longer file could replace it after it was measured
+  // and counted against the plan (ADR 0050).
+  const finalKey = `assets/${asset.projectId}/${asset.id}/take`;
+  await platform.blobs.put(finalKey, stored.body, asset.contentType);
+  await platform.blobs.delete(key);
+  await platform.assets.update(asset.id, {
+    status: "ready",
+    originalKey: finalKey,
+    updatedAt: platform.now(),
+  });
   return { assetId: asset.id, status: "ready" };
 }
 

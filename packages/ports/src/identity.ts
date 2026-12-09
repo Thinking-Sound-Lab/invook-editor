@@ -31,6 +31,10 @@ export interface Principal {
   readonly email: string | null;
   readonly clientId: string | null;
   readonly permissions: readonly Permission[];
-  /** oauth: an AI client signed in through Invook's authorization server, acting under a grant. */
-  readonly tokenKind: "api-key" | "supabase" | "oauth";
+  /**
+   * oauth: an AI client signed in through Invook's authorization server, acting under a grant.
+   * api-key: a key made on the Connect page, for the CLI and agents.
+   * dev: the web app's local sign-in when Supabase is off (INVOOK_DEV only).
+   */
+  readonly tokenKind: "api-key" | "supabase" | "oauth" | "dev";
 }

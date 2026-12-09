@@ -123,3 +123,16 @@ export type { LibraryMotion } from "./motion-library.js";
 
 export { TEMPLATES, TEMPLATE_NAMES, applyTemplate } from "./templates.js";
 export type { Template, TemplateName } from "./templates.js";
+
+export {
+  PLANS,
+  TRIAL_DAYS,
+  TRIAL_FOOTAGE_HOURS,
+  billingIntervals,
+  footageLabel,
+  isBillingInterval,
+  isPlanId,
+  planById,
+  planIds,
+} from "./plans.js";
+export type { BillingInterval, Plan, PlanExportSize, PlanId } from "./plans.js";

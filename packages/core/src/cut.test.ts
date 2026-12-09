@@ -10,9 +10,11 @@ import {
   createMemoryApiKeyRepo,
   createMemoryAssetRepo,
   createMemoryBlobStore,
+  createMemoryFootageRepo,
   createMemoryGrantRepo,
   createMemoryPairingRepo,
   createMemoryProjectRepo,
+  createMemorySubscriptionRepo,
   createMemoryUserRepo,
 } from "@invook/testing";
 import { describe, expect, it } from "vitest";
@@ -150,7 +152,10 @@ function platform(): Platform {
     apiKeys: createMemoryApiKeyRepo(),
     pairing: createMemoryPairingRepo(),
     users: createMemoryUserRepo(),
+    subscriptions: createMemorySubscriptionRepo(),
+    footage: createMemoryFootageRepo(),
     blobs: createMemoryBlobStore(),
+    billing: null,
     now: () => "2026-01-01T00:00:00.000Z",
     newId: (prefix) => {
       sequence += 1;

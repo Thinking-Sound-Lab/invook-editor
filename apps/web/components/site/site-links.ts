@@ -16,5 +16,6 @@ export const SECTIONS = [
   { href: "#how", label: "How it works" },
   { href: "#agents", label: "Agents" },
   { href: "#open-source", label: "Open source" },
+  { href: "#pricing", label: "Pricing" },
   { href: "#faq", label: "FAQ" },
 ] as const;

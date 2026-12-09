@@ -10,6 +10,7 @@ import {
   FinalCall,
   HowItWorks,
   OpenSource,
+  Pricing,
   Questions,
   ReadsTheTake,
   VideoKinds,
@@ -41,6 +42,7 @@ export function MarketingPage() {
         <div className="h-14 bg-site-canvas md:h-[72px] lg:h-24" />
         <CreatorsAndAgents />
         <OpenSource />
+        <Pricing />
         <FinalCall />
         <Questions />
       </main>
@@ -68,7 +70,7 @@ function Hero() {
           </div>
           <div className="flex flex-wrap gap-3">
             <SiteButton href={START_HREF} variant="brand" size="lg" icon={<ArrowRight />}>
-              Start editing free
+              Start free trial
             </SiteButton>
             <SiteButton href="#how" variant="secondary" size="lg">
               See how it works

@@ -54,6 +54,7 @@ path = [
   ".changeset/text-motion-templates.md",
   ".changeset/google-sign-in.md",
   ".changeset/tight-story-order.md",
+  ".changeset/paid-plans.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

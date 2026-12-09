@@ -7,6 +7,7 @@ import {
   OAuthError,
   disconnect,
   listConnections,
+  requireAgents,
   type OAuthServer,
   type Platform,
 } from "@invook/core";
@@ -91,11 +92,10 @@ export function oauthRoutes(
     try {
       const body = await readBody(context);
       const request = typeof body.request === "string" ? body.request : "";
-      const redirect = await oauth.approve(
-        use({ kind: "user", userId: principal.userId }),
-        principal,
-        request,
-      );
+      const platform = use({ kind: "user", userId: principal.userId });
+      // Connecting an AI client is part of the plans with agents (ADR 0050).
+      await requireAgents(platform, principal.userId);
+      const redirect = await oauth.approve(platform, principal, request);
       return context.json({ redirect }, 200, noStore);
     } catch (error) {
       return failure(context, error);
@@ -182,7 +182,10 @@ function failure(context: Context, error: unknown): Response {
     return context.json({ error: { code: error.code, message: error.message } }, 400);
   }
   if (error instanceof InvookError) {
-    return context.json({ error: { code: error.code, message: error.message } }, 400);
+    return context.json(
+      { error: { code: error.code, message: error.message } },
+      error.code === "E_PAYMENT_REQUIRED" ? 402 : 400,
+    );
   }
   return context.json(
     { error: { code: "E_VALIDATION", message: "The request could not be completed" } },

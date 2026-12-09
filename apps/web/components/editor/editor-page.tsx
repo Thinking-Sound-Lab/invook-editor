@@ -119,6 +119,7 @@ import {
   type Filmstrip,
   type StoryNote,
 } from "@/lib/api";
+import { fetchBilling } from "@/lib/billing";
 import {
   BLOCK_GAP_PX,
   clipsFromCut,
@@ -213,6 +214,8 @@ export function EditorPage() {
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
+  // Plans without 4K export at 1080p at most (ADR 0050).
+  const [sizeCapped, setSizeCapped] = useState(false);
   const [captionSheet, setCaptionSheet] = useState(false);
   const [editingText, setEditingText] = useState<
     | { kind: "caption"; itemId: string; start: number; text: string }
@@ -904,8 +907,29 @@ export function EditorPage() {
 
   const changeZoom = useCallback((next: number) => setZoom(clampZoom(next)), []);
 
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+    let cancel = false;
+    fetchBilling(token)
+      .then((billing) => {
+        if (!cancel) {
+          setSizeCapped(billing.enabled && billing.current.maxExport === "1080p");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, [token]);
+
   const leadSource = editor?.sources.find((source) => source.id === committed.order[0]);
-  const exportSize: ExportSize = chosenSize ?? defaultExportSize(leadSource);
+  const exportSize: ExportSize = capExportSize(
+    chosenSize ?? defaultExportSize(leadSource),
+    leadSource,
+    sizeCapped,
+  );
 
   /**
    * Export on this device first: the browser's hardware decoder and encoder
@@ -1157,6 +1181,7 @@ export function EditorPage() {
             width={leadSource.width}
             height={leadSource.height}
             value={exportSize}
+            capped={sizeCapped}
             onChange={setChosenSize}
           />
         ) : null}
@@ -2497,14 +2522,19 @@ function TextSheet(props: {
   );
 }
 
-/** The export size: 720p, 1080p, or the original, offered only when smaller than the original. */
+/**
+ * The export size: 720p, 1080p, or the original, offered only when smaller than
+ * the original. On a plan capped at 1080p, an original above it is shown but off.
+ */
 function SizePicker(props: {
   readonly width: number;
   readonly height: number;
   readonly value: ExportSize;
+  readonly capped: boolean;
   readonly onChange: (size: ExportSize) => void;
 }) {
   const short = Math.min(props.width, props.height);
+  const sourceLocked = props.capped && short > 1080;
   return (
     <select
       aria-label="Export size"
@@ -2522,11 +2552,27 @@ function SizePicker(props: {
           1080p
         </option>
       ) : null}
-      <option className="bg-card" value="source">
+      <option className="bg-card" value="source" disabled={sourceLocked}>
         {resolution(props.width, props.height)}
+        {sourceLocked ? " with Pro" : ""}
       </option>
     </select>
   );
+}
+
+/** The size to export: the choice, with the original capped at 1080p on plans without 4K. */
+function capExportSize(
+  size: ExportSize,
+  source: { readonly width: number | null; readonly height: number | null } | undefined,
+  capped: boolean,
+): ExportSize {
+  if (!capped || size !== "source") {
+    return size;
+  }
+  if (source?.width && source.height && Math.min(source.width, source.height) <= 1080) {
+    return size;
+  }
+  return "1080p";
 }
 
 function defaultExportSize(

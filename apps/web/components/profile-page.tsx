@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  CreditCard,
   LoaderCircle,
   LogOut,
   Plug,
@@ -17,11 +18,13 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Input } from "@invook/ui/components/input";
 import { Label } from "@invook/ui/components/label";
 import { cn } from "@invook/ui/lib/utils";
+import { FootageMeter } from "@/components/footage-meter";
 import { PageHeader } from "@/components/page-header";
 import { SiteActionButton, SiteButton } from "@/components/site/site-button";
 import { ThemeChoice } from "@/components/theme-toggle";
 import { apiOrigin, authedClient } from "@/lib/api";
 import { authMode, signOut } from "@/lib/auth";
+import { fetchBilling, shortDate, type PaidBilling } from "@/lib/billing";
 import { currentToken, useSession, writeSession } from "@/lib/session";
 
 type Pairing = { readonly state: "working" | "done" | "failed"; readonly message: string };
@@ -37,6 +40,21 @@ export function ProfilePage() {
   const [pairing, setPairing] = useState<Pairing | null>(
     code ? { state: "working", message: `Confirming pairing code ${code}…` } : null,
   );
+  const [billing, setBilling] = useState<PaidBilling | null>(null);
+
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+    let cancel = false;
+    // A server without paid plans, or one that cannot say, shows no Plan row.
+    fetchBilling(token)
+      .then((loaded) => !cancel && setBilling(loaded.enabled ? loaded : null))
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     if (!token) {
@@ -200,6 +218,8 @@ export function ProfilePage() {
           </form>
         </Row>
 
+        {billing ? <PlanRow billing={billing} /> : null}
+
         <Row
           title="Appearance"
           description="Light, dark, or follow your device. Press D to switch."
@@ -241,6 +261,61 @@ export function ProfilePage() {
         </Row>
       </div>
     </main>
+  );
+}
+
+/** The person's plan and how much footage is left, with a way to the plans page. */
+function PlanRow(props: { readonly billing: PaidBilling }) {
+  const { current, plans } = props.billing;
+  const plan = plans.find((item) => item.id === current.plan);
+  const running = current.state === "trialing" || current.state === "active";
+  const status = (() => {
+    switch (current.state) {
+      case "none":
+        return "No plan yet. Uploads need one.";
+      case "trialing":
+        return current.subscription?.trialEndsAt
+          ? `Free trial until ${shortDate(current.subscription.trialEndsAt)}`
+          : "Free trial";
+      case "active":
+        return current.subscription?.cancelAtPeriodEnd
+          ? `Ends ${shortDate(current.subscription.periodEnd)}`
+          : current.subscription
+            ? `Renews ${shortDate(current.subscription.periodEnd)}`
+            : "Active";
+      case "pending":
+        return "Payment being confirmed";
+      case "payment_due":
+        return "Payment failed. Update your payment method.";
+      case "paused":
+        return "Paused";
+      default:
+        return "Ended";
+    }
+  })();
+  const warn = current.state === "payment_due" || current.state === "paused";
+  return (
+    <Row title="Plan" description="Your plan and the footage you have left this month.">
+      <div className="flex flex-col gap-4 rounded-lg bg-site-surface p-4 ring-1 ring-site-line">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <span className="grid size-10 shrink-0 place-items-center rounded-md bg-site-inverted text-site-on-inverted">
+            <CreditCard className="size-[18px]" />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="text-[15px] font-medium text-site-strong">
+              {plan && current.state !== "none" ? plan.name : "No plan"}
+            </span>
+            <span className={cn("text-[13px]", warn ? "text-destructive" : "text-site-weak")}>
+              {status}
+            </span>
+          </div>
+          <SiteButton href="/plans" variant="secondary" icon={<ChevronRight />}>
+            {running || warn ? "Change plan" : "Choose a plan"}
+          </SiteButton>
+        </div>
+        {current.footage ? <FootageMeter footage={current.footage} state={current.state} /> : null}
+      </div>
+    </Row>
   );
 }
 

@@ -7,6 +7,7 @@
       "@invook/ai-models",
       "@invook/api",
       "@invook/auth-supabase",
+      "@invook/billing-dodo",
       "@invook/cli",
       "@invook/config",
       "@invook/contract",
