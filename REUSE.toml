@@ -59,6 +59,7 @@ path = [
   ".changeset/speed-pictures-sound.md",
   ".changeset/cut-before-editor.md",
   ".changeset/cleaner-rough-cut.md",
+  ".changeset/smoother-joins.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

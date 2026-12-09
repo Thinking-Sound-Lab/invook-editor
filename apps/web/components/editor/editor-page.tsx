@@ -204,6 +204,8 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
   const [showRemoved, setShowRemoved] = useState(false);
   const [zoom, setZoom] = useState(20);
   const [peaks, setPeaks] = useState<Record<string, TimelineSource["peaks"]>>({});
+  const peaksRef = useRef(peaks);
+  peaksRef.current = peaks;
   const [strips, setStrips] = useState<Record<string, Filmstrip>>({});
   const [save, setSave] = useState<Save>("saved");
   const [exporting, setExporting] = useState<Exporting>({ state: "idle" });
@@ -356,6 +358,11 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
       (sourceId) => setNotice(`This browser cannot play ${sourceId}. Export still works.`),
     );
     engine.current = created;
+    for (const [sourceId, levels] of Object.entries(peaksRef.current)) {
+      if (levels) {
+        created.setLevels(sourceId, levels);
+      }
+    }
     return () => {
       created.destroy();
       engine.current = null;
@@ -521,6 +528,15 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
   // Layers are pinned to source time: place them through the cut as it plays.
   const plan = useMemo(() => renderPlan(playedSpans(committed), layers), [committed, layers]);
   const livePlan = useMemo(() => renderPlan(playedSpans(cut), layers), [cut, layers]);
+  // Each video's sound level, so the preview's joins overlap over the quiet sound at each cut.
+  useEffect(() => {
+    for (const [sourceId, levels] of Object.entries(peaks)) {
+      if (levels) {
+        engine.current?.setLevels(sourceId, levels);
+      }
+    }
+  }, [peaks]);
+
   /** Each uploaded picture's and sound file's link, by asset id. */
   const mediaUrls = useMemo(
     () => new Map((editor?.media ?? []).map((media) => [media.assetId, media.url])),
@@ -1010,6 +1026,7 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
           size: exportSize,
           tracks: exportLayers,
           media: editor.media,
+          levels: peaksRef.current,
           signal: abort.signal,
           onProgress: (progress) => setExporting({ state: "device", progress }),
         });

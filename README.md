@@ -9,7 +9,7 @@ Invook is an open-source editor for talking-head and UGC video. Upload one take 
 
 - every silence before, between and after the words;
 - filler words (um, uh, you know, I mean, a filler "like");
-- every pause over 0.12 s, down to 0.06 s of air at the join, with the sound crossfading over every cut so no gap can be heard;
+- every pause over 0.12 s, down to 0.06 s of air at the join, with the room's sound carried over every cut, up to 0.1 s either side where it is quiet, so no gap or jump can be heard;
 - retakes: a language model reads every take together, keeps the best delivery of a line said more than once, in the same take or another, and drops false starts and stumbles.
 
 The model also works out what the video is saying and puts the pieces in the order that makes the most sense: an introduction recorded last moves to the front, as does a hook said late. Otherwise it keeps the order you recorded ([ADR 0049](docs/adr/0049-tight-first-pass-in-story-order.md)).

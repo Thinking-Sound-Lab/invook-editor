@@ -34,16 +34,17 @@ import { PictureCache } from "./sound-player";
 import { MotionRunner } from "./motion-runner";
 import {
   EDGE_FADE_SECONDS,
-  JOIN_CROSSFADE_SECONDS,
   SoundMixer,
   exportDimensions,
   exportFps,
+  joinSides,
   planExport,
   shapeEnds,
   stretchSound,
   textureCoordinate,
   type ExportClip,
   type ExportSize,
+  type Levels,
 } from "./export-plan";
 
 /**
@@ -96,6 +97,8 @@ export async function exportInBrowser(options: {
   readonly tracks?: readonly LayerTrack[];
   /** Links to the pictures and sound files that image and audio items use, by asset id. */
   readonly media?: readonly { readonly assetId: string; readonly url: string }[];
+  /** Each source's sound level, so the joins overlap over the quiet sound beside each cut. */
+  readonly levels?: Readonly<Record<string, Levels | null>>;
   readonly onProgress: (fraction: number) => void;
   /** A motion item stopped (its code failed or hung); the export goes on without it. */
   readonly onWarning?: (message: string) => void;
@@ -111,6 +114,7 @@ export async function exportInBrowser(options: {
   const fps = exportFps(lead.fps);
   const pieces = planExport(options.clips, fps);
   const totalFrames = pieces.reduce((total, piece) => total + piece.frames, 0);
+  const sides = joinSides(pieces, (sourceId) => options.levels?.[sourceId] ?? null);
   if (totalFrames === 0) {
     throw new Error("Every piece is shorter than one frame, so there is nothing to export.");
   }
@@ -253,9 +257,10 @@ export async function exportInBrowser(options: {
       const source = opened.get(piece.sourceId)!;
       // The piece's sound goes in first, so the file writer never waits on it.
       const length = Math.round((piece.frames * sampleRate) / fps);
-      const half = Math.round((JOIN_CROSSFADE_SECONDS / 2) * sampleRate);
-      const before = position > 0 ? half : 0;
-      const after = position < pieces.length - 1 ? half : 0;
+      // The sound beyond each edge at a join, faded under the neighbour's own sound.
+      const before = Math.round(sides[position]!.before * sampleRate);
+      const after = Math.round(sides[position]!.after * sampleRate);
+      const hold = Math.round((sides[position + 1]?.before ?? 0) * sampleRate);
       // A piece at another speed reads that much more or less sound, then keeps its pitch.
       const span = length + before + after;
       const read = await sourceSound(
@@ -266,7 +271,7 @@ export async function exportInBrowser(options: {
       );
       const stretch = piece.speed === 1 ? read : stretchSound(read, CHANNELS, span, sampleRate);
       shapeEnds(stretch, CHANNELS, before, after, Math.round(EDGE_FADE_SECONDS * sampleRate));
-      const ready = sound.add(stretch, before, length, after);
+      const ready = sound.add(stretch, before, length, after, hold);
       if (ready) {
         mixSounds(ready.data, ready.start, sounds, soundFiles, sampleRate);
         const soundSample = new AudioSample({
