@@ -17,7 +17,14 @@ import {
   CircleNotchIcon,
   ClosedCaptioningIcon,
   DownloadSimpleIcon,
+  CornersOutIcon,
   EyeIcon,
+  GaugeIcon,
+  ImageIcon,
+  MusicNotesIcon,
+  PictureInPictureIcon,
+  SpeakerHighIcon,
+  SquareSplitVerticalIcon,
   EyeSlashIcon,
   LightningIcon,
   MinusIcon,
@@ -60,13 +67,21 @@ import {
   replaceCaptionText,
   replaceItem,
   setCaptions,
+  DEFAULT_IMAGE_BOX,
+  DEFAULT_MUSIC_VOLUME,
+  MAX_IMAGE_SCALE,
+  MIN_IMAGE_SCALE,
+  SPEED_STEPS,
   TEXT_PRESETS,
   TEXT_STYLES,
   allItems,
   freshIds,
   textDraft,
+  type AudioItem,
   type CaptionStyle,
   type CaptionsItem,
+  type ImageItem,
+  type ImageLayout,
   type LayerItem,
   type LayerTrack,
   type PlayedSpan,
@@ -95,6 +110,7 @@ import {
   fetchPeaks,
   roughCut,
   saveEdits,
+  uploadMedia,
   type EditorEdit,
   type EditorState,
   type ExportedVideo,
@@ -119,6 +135,8 @@ import {
   restoreGap,
   sameCut,
   sourceToOutput,
+  setSpeed,
+  speedOf,
   splitSpan,
   stepFrames,
   stretchPlace,
@@ -128,6 +146,7 @@ import {
 } from "@/lib/cut-model";
 import type { ExportSize } from "@/lib/export-plan";
 import { PreviewEngine } from "@/lib/preview-engine";
+import { PictureCache, SoundPlayer } from "@/lib/sound-player";
 import { useSession } from "@/lib/session";
 import { createTimeStore, type TimeStore } from "@/lib/time-store";
 
@@ -197,6 +216,7 @@ export function EditorPage() {
   const [story, setStory] = useState<StoryNote | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [timelineHeight, setTimelineHeight] = useTimelineHeight();
   const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
   // Plans without 4K export at 1080p at most (ADR 0050).
   const [sizeCapped, setSizeCapped] = useState(false);
@@ -207,6 +227,15 @@ export function EditorPage() {
     | null
   >(null);
   const [textStyleSheet, setTextStyleSheet] = useState<string | null>(null);
+  const [speedSheet, setSpeedSheet] = useState(false);
+  const [volumeFor, setVolumeFor] = useState<string | null>(null);
+  /** The picture or sound file being sent, by name. */
+  const [sending, setSending] = useState<string | null>(null);
+  const pictureInput = useRef<HTMLInputElement>(null);
+  const soundInput = useRef<HTMLInputElement>(null);
+  const [pictures, setPictures] = useState<ReadonlyMap<string, ImageBitmap>>(new Map());
+  const pictureCache = useRef<PictureCache | null>(null);
+  const soundPlayer = useRef<SoundPlayer | null>(null);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const clock = useMemo(() => createTimeStore(), []);
@@ -534,6 +563,57 @@ export function EditorPage() {
   // Layers are pinned to source time: place them through the cut as it plays.
   const plan = useMemo(() => renderPlan(playedSpans(committed), layers), [committed, layers]);
   const livePlan = useMemo(() => renderPlan(playedSpans(cut), layers), [cut, layers]);
+  /** Each uploaded picture's and sound file's link, by asset id. */
+  const mediaUrls = useMemo(
+    () => new Map((editor?.media ?? []).map((media) => [media.assetId, media.url])),
+    [editor],
+  );
+
+  // Pictures load once each; the overlay redraws as each one arrives.
+  useEffect(() => {
+    const cache = new PictureCache(() => setPictures(new Map(cache.ready)));
+    pictureCache.current = cache;
+    return () => {
+      cache.dispose();
+      pictureCache.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    pictureCache.current?.want(
+      livePlan.overlays.flatMap((overlay) => {
+        const url = overlay.kind === "image" ? mediaUrls.get(overlay.item.assetId) : undefined;
+        return overlay.kind === "image" && url ? [{ assetId: overlay.item.assetId, url }] : [];
+      }),
+    );
+  }, [livePlan, mediaUrls]);
+
+  // Music and voiceovers play beside the video elements, in step with the playhead.
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  const mutedRef = useRef(false);
+  mutedRef.current = muted;
+  useEffect(() => {
+    const player = new SoundPlayer();
+    soundPlayer.current = player;
+    return () => {
+      player.destroy();
+      soundPlayer.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    soundPlayer.current?.setSounds(livePlan.sounds, mediaUrls);
+    soundPlayer.current?.sync(clock.time(), playingRef.current, mutedRef.current);
+  }, [livePlan, mediaUrls, clock]);
+  useEffect(
+    () =>
+      clock.subscribe(() =>
+        soundPlayer.current?.sync(clock.time(), playingRef.current, mutedRef.current),
+      ),
+    [clock],
+  );
+  useEffect(() => {
+    soundPlayer.current?.sync(clock.time(), playing, muted);
+  }, [clock, playing, muted]);
   const layerRows = useMemo(() => rowsOf(livePlan), [livePlan]);
   const captions = useMemo(() => captionsItem(layers), [layers]);
   /** Every word the speech service heard, ready to become captions. */
@@ -650,6 +730,128 @@ export function EditorPage() {
     setEditingText({ kind: "text", itemId: item.id, text: item.text });
   }, [commitLayers, sourceById]);
 
+  /** Send a picture or sound file to the project, then learn its link. Null when it failed. */
+  const sendMedia = useCallback(
+    async (file: File, kind: "image" | "audio"): Promise<string | null> => {
+      if (!token || !projectId) {
+        return null;
+      }
+      setSending(file.name);
+      try {
+        const assetId = await uploadMedia(token, projectId, file, kind);
+        const fresh = await fetchEditor(token, projectId);
+        setLoad((current) =>
+          current.state === "ready"
+            ? { state: "ready", editor: { ...current.editor, media: fresh.media } }
+            : current,
+        );
+        return assetId;
+      } catch (error) {
+        setNotice(`${file.name} could not be added: ${message(error)}`);
+        return null;
+      } finally {
+        setSending(null);
+      }
+    },
+    [token, projectId],
+  );
+
+  /** Put an uploaded picture over the video at the playhead, as a 50/50 to start with. */
+  const addPicture = useCallback(
+    async (file: File) => {
+      engine.current?.pause();
+      const placed = placeCut(committedRef.current);
+      const found = outputToSource(placed, engine.current?.currentTime() ?? 0);
+      const source = found ? sourceById.get(found.span.sourceId) : undefined;
+      if (!found || !source) {
+        return;
+      }
+      const assetId = await sendMedia(file, "image");
+      if (!assetId) {
+        return;
+      }
+      const start = Math.max(0, Math.min(found.time, source.durationSeconds - 1));
+      // About four seconds of the finished video, at the piece's speed.
+      const end = Math.min(source.durationSeconds, start + 4 * found.span.speed);
+      const [id] = freshIds(
+        allItems(layersRef.current).map((item) => item.id),
+        ID_PREFIX.image,
+      );
+      const item: ImageItem = {
+        id: id!,
+        kind: "image",
+        assetId,
+        name: file.name.slice(0, 120),
+        sourceId: found.span.sourceId,
+        start: Math.round(start * 1000) / 1000,
+        end: Math.round(end * 1000) / 1000,
+        layout: "top",
+        ...DEFAULT_IMAGE_BOX,
+      };
+      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.image }), {
+        kind: "item",
+        id: item.id,
+      });
+    },
+    [commitLayers, sendMedia, sourceById],
+  );
+
+  /** Lay an uploaded sound file (music, a voiceover) under the video from the playhead. */
+  const addSound = useCallback(
+    async (file: File) => {
+      engine.current?.pause();
+      const total = cutDuration(committedRef.current);
+      const now = engine.current?.currentTime() ?? 0;
+      const at = now >= total - 0.5 ? 0 : Math.round(now * 1000) / 1000;
+      const seconds = await soundLength(file);
+      if (!seconds) {
+        setNotice(`${file.name} could not be read as sound.`);
+        return;
+      }
+      const assetId = await sendMedia(file, "audio");
+      if (!assetId) {
+        return;
+      }
+      const [id] = freshIds(
+        allItems(layersRef.current).map((item) => item.id),
+        ID_PREFIX.audio,
+      );
+      const item: AudioItem = {
+        id: id!,
+        kind: "audio",
+        assetId,
+        name: file.name.slice(0, 120),
+        at,
+        from: 0,
+        length: Math.round(Math.max(0.1, Math.min(seconds, total - at)) * 1000) / 1000,
+        volume: DEFAULT_MUSIC_VOLUME,
+      };
+      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.audio }), {
+        kind: "item",
+        id: item.id,
+      });
+    },
+    [commitLayers, sendMedia],
+  );
+
+  /** Start an audio item at the playhead, or end it there. */
+  const soundEdge = useCallback(
+    (id: string, side: "start" | "end") => {
+      const now = Math.round((engine.current?.currentTime() ?? 0) * 1000) / 1000;
+      updateItem<AudioItem>(id, (sound) => {
+        if (side === "start") {
+          return { ...sound, at: now };
+        }
+        if (now <= sound.at + 0.2) {
+          setNotice("The sound has to end after it starts: move the playhead later.");
+          return sound;
+        }
+        return { ...sound, length: Math.round((now - sound.at) * 1000) / 1000 };
+      });
+    },
+    [updateItem],
+  );
+
   /** Start or end a text or motion item where the playhead is, if it is in the same take. */
   const itemEdge = useCallback(
     (id: string, side: "start" | "end") => {
@@ -658,10 +860,10 @@ export function EditorPage() {
         placeCut(committedRef.current),
         engine.current?.currentTime() ?? 0,
       );
-      if ((item?.kind !== "text" && item?.kind !== "motion") || !found) {
+      if ((item?.kind !== "text" && item?.kind !== "motion" && item?.kind !== "image") || !found) {
         return;
       }
-      const what = item.kind === "text" ? "text" : "motion";
+      const what = item.kind === "image" ? "picture" : item.kind === "text" ? "text" : "motion";
       if (found.span.sourceId !== item.sourceId) {
         setNotice(`Move the playhead into the take the ${what} is on first.`);
         return;
@@ -675,7 +877,7 @@ export function EditorPage() {
         );
         return;
       }
-      updateItem<TextItem | MotionItem>(id, (span) => ({ ...span, [side]: time }));
+      updateItem<TextItem | MotionItem | ImageItem>(id, (span) => ({ ...span, [side]: time }));
     },
     [updateItem],
   );
@@ -849,6 +1051,7 @@ export function EditorPage() {
           clips,
           size: exportSize,
           tracks: exportLayers,
+          media: editor.media,
           signal: abort.signal,
           onProgress: (progress) => setExporting({ state: "device", progress }),
         });
@@ -1087,6 +1290,14 @@ export function EditorPage() {
           </Toast>
         ) : null}
         {load.state === "failed" ? <Toast tone="error">{load.message}</Toast> : null}
+        {sending ? (
+          <Toast tone="info">
+            <span className="flex items-center gap-2">
+              <CircleNotchIcon className="size-4 shrink-0 animate-spin" />
+              Adding {sending}…
+            </span>
+          </Toast>
+        ) : null}
         {cutting.state === "failed" ? (
           <Toast tone="error" onClose={() => setCutting({ state: "idle" })}>
             The rough cut failed: {cutting.message}{" "}
@@ -1137,6 +1348,7 @@ export function EditorPage() {
             clock={clock}
             overlays={plan.overlays}
             zooms={plan.zooms}
+            pictures={pictures}
             videos={videos}
             onMotionFailure={(id, reason) => {
               const failed = allItems(layersRef.current).find((item) => item.id === id);
@@ -1192,8 +1404,14 @@ export function EditorPage() {
       </div>
 
       <div ref={timelineBox} className="relative shrink-0">
+        <ResizeHandle
+          height={timelineHeight}
+          measure={() => timelineBox.current?.offsetHeight ?? 0}
+          onChange={setTimelineHeight}
+        />
         {editor ? (
           <Timeline
+            height={timelineHeight}
             cut={cut}
             sources={sources}
             pixelsPerSecond={zoom}
@@ -1201,7 +1419,6 @@ export function EditorPage() {
             selection={selection}
             clock={clock}
             muted={muted}
-            addHref={addHref}
             layerRows={layerRows}
             onSelect={setSelection}
             onScrub={(time) => {
@@ -1318,10 +1535,26 @@ export function EditorPage() {
               onStyle={(item) => setTextStyleSheet(item.id)}
               onEdge={(side) => itemEdge(selection.id, side)}
               onSettings={(item) => setSettingsFor(item.id)}
+              onVolume={(item) => setVolumeFor(item.id)}
+              onSoundEdge={(side) => soundEdge(selection.id, side)}
             />
           ) : selection ? (
             <>
               <Tool icon={ScissorsIcon} label="Split" disabled={busy} onClick={splitAtPlayhead} />
+              <Tool
+                icon={GaugeIcon}
+                label={(() => {
+                  const piece = committed.pieces.find(
+                    (item) =>
+                      item.sourceId === selection.sourceId &&
+                      item.start === committed.kept[selection.sourceId]?.[selection.index]?.start,
+                  );
+                  const speed = piece ? speedOf(piece) : 1;
+                  return speed === 1 ? "Speed" : `${speed}×`;
+                })()}
+                disabled={busy}
+                onClick={() => setSpeedSheet(true)}
+              />
               {selection.kind === "edge" ? (
                 <>
                   <Tool icon={ArrowLeftIcon} label="−1 frame" onClick={() => nudgeEdge(-1)} />
@@ -1388,6 +1621,18 @@ export function EditorPage() {
                 onClick={addText}
               />
               <Tool
+                icon={ImageIcon}
+                label="Overlay"
+                disabled={!editor || busy || finished <= 0 || sending !== null}
+                onClick={() => pictureInput.current?.click()}
+              />
+              <Tool
+                icon={MusicNotesIcon}
+                label="Audio"
+                disabled={!editor || busy || finished <= 0 || sending !== null}
+                onClick={() => soundInput.current?.click()}
+              />
+              <Tool
                 icon={showRemoved ? EyeSlashIcon : EyeIcon}
                 label={showRemoved ? "Hide cuts" : "Show cuts"}
                 active={showRemoved}
@@ -1402,7 +1647,66 @@ export function EditorPage() {
             </>
           )}
         </nav>
+        <input
+          ref={pictureInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) {
+              void addPicture(file);
+            }
+          }}
+        />
+        <input
+          ref={soundInput}
+          type="file"
+          accept="audio/*"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) {
+              void addSound(file);
+            }
+          }}
+        />
       </footer>
+
+      {speedSheet && selection && (selection.kind === "kept" || selection.kind === "edge") ? (
+        <SpeedSheet
+          speed={(() => {
+            const start = committed.kept[selection.sourceId]?.[selection.index]?.start;
+            const piece = committed.pieces.find(
+              (item) => item.sourceId === selection.sourceId && item.start === start,
+            );
+            return piece ? speedOf(piece) : 1;
+          })()}
+          onPick={(speed, everywhere) => {
+            const target = { sourceId: selection.sourceId, index: selection.index };
+            const next = setSpeed(committedRef.current, speed, everywhere ? undefined : target);
+            commit(next, { kind: "kept", ...target });
+          }}
+          onClose={() => setSpeedSheet(false)}
+        />
+      ) : null}
+
+      {volumeFor
+        ? (() => {
+            const item = allItems(layers).find((candidate) => candidate.id === volumeFor);
+            return item?.kind === "audio" ? (
+              <VolumeSheet
+                item={item}
+                onChange={(volume) =>
+                  updateItem<AudioItem>(item.id, (sound) => ({ ...sound, volume }))
+                }
+                onClose={() => setVolumeFor(null)}
+              />
+            ) : null;
+          })()
+        : null}
 
       {captionSheet && editor ? (
         <CaptionSheet
@@ -1518,6 +1822,12 @@ function describe(
     if (item?.kind === "motion") {
       return `${item.name} · motion · ${(item.end - item.start).toFixed(1)}s · its settings are under Settings`;
     }
+    if (item?.kind === "image") {
+      return `${item.name} · ${item.layout === "top" ? "50/50, you below" : item.layout === "full" ? "full screen" : "in a box"} · it stays with its words when you trim`;
+    }
+    if (item?.kind === "audio") {
+      return `${item.name} · ${item.length.toFixed(1)}s from ${clockLabel(item.at)} · ${Math.round(item.volume * 100)}% · it plays on over cuts`;
+    }
     return "";
   }
   const source = selection ? sources.get(selection.sourceId) : undefined;
@@ -1551,12 +1861,12 @@ function Tool(props: {
 }) {
   const Icon = props.icon;
   const className = cn(
-    "flex min-w-[62px] shrink-0 flex-col items-center gap-1.5 rounded-lg px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-foreground/90 transition-colors hover:bg-white/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+    "flex min-w-[58px] shrink-0 flex-col items-center gap-1 rounded-lg px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-foreground/90 transition-colors hover:bg-white/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
     props.active && "text-[oklch(0.87_0.17_92)] hover:text-[oklch(0.87_0.17_92)]",
   );
   const body = (
     <>
-      <Icon className="size-6" weight={props.active ? "fill" : "regular"} />
+      <Icon className="size-5" weight={props.active ? "fill" : "regular"} />
       <span className="whitespace-nowrap">{props.label}</span>
     </>
   );
@@ -1696,6 +2006,7 @@ function playedSpans(cut: Cut): PlayedSpan[] {
     in: span.start,
     out: span.end,
     outputStart: span.outputStart,
+    speed: span.speed,
   }));
 }
 
@@ -1706,6 +2017,7 @@ function rowsOf(plan: RenderPlan): LayerRow[] {
     name: row.track.name,
     overlays: row.overlays,
     zooms: row.zooms,
+    sounds: row.sounds,
   }));
 }
 
@@ -1720,10 +2032,83 @@ function ItemTools(props: {
   readonly onStyle: (item: TextItem) => void;
   readonly onEdge: (side: "start" | "end") => void;
   readonly onSettings: (item: MotionItem) => void;
+  readonly onVolume: (item: AudioItem) => void;
+  readonly onSoundEdge: (side: "start" | "end") => void;
 }) {
   const { item } = props;
   if (item?.kind === "zoom") {
     return <ZoomTools zoom={item} onChange={props.onChange} />;
+  }
+  if (item?.kind === "image") {
+    const layout = (next: ImageLayout) =>
+      props.onChange<ImageItem>((picture) => ({ ...picture, layout: next }));
+    const sized = (step: number) =>
+      props.onChange<ImageItem>((picture) => ({
+        ...picture,
+        scale:
+          Math.round(
+            Math.min(MAX_IMAGE_SCALE, Math.max(MIN_IMAGE_SCALE, picture.scale + step)) * 10,
+          ) / 10,
+      }));
+    return (
+      <>
+        <Tool
+          icon={SquareSplitVerticalIcon}
+          label="50/50"
+          active={item.layout === "top"}
+          onClick={() => layout("top")}
+        />
+        <Tool
+          icon={CornersOutIcon}
+          label="Full"
+          active={item.layout === "full"}
+          onClick={() => layout("full")}
+        />
+        <Tool
+          icon={PictureInPictureIcon}
+          label="Box"
+          active={item.layout === "box"}
+          onClick={() => layout("box")}
+        />
+        {item.layout === "box" ? (
+          <>
+            <Tool
+              icon={PlusIcon}
+              label="Bigger"
+              disabled={item.scale >= MAX_IMAGE_SCALE}
+              onClick={() => sized(0.1)}
+            />
+            <Tool
+              icon={MinusIcon}
+              label="Smaller"
+              disabled={item.scale <= MIN_IMAGE_SCALE}
+              onClick={() => sized(-0.1)}
+            />
+          </>
+        ) : null}
+        <Tool icon={ArrowLineLeftIcon} label="Start here" onClick={() => props.onEdge("start")} />
+        <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onEdge("end")} />
+        <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
+      </>
+    );
+  }
+  if (item?.kind === "audio") {
+    return (
+      <>
+        <Tool
+          icon={SpeakerHighIcon}
+          label={`${Math.round(item.volume * 100)}%`}
+          onClick={() => props.onVolume(item)}
+        />
+        <Tool
+          icon={ArrowLineLeftIcon}
+          label="Start here"
+          onClick={() => props.onSoundEdge("start")}
+        />
+        <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onSoundEdge("end")} />
+        <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
+      </>
+    );
   }
   if (item?.kind === "motion") {
     return (
@@ -1882,6 +2267,158 @@ function MotionSettingsSheet(props: {
 const TEXT_PLACES = { top: 0.2, middle: 0.5, bottom: 0.8 } as const;
 
 /** Pick a text preset (its look and animation) and how high the text sits. */
+/** How loud an audio item plays under the video's own sound. */
+function VolumeSheet(props: {
+  readonly item: AudioItem;
+  readonly onChange: (volume: number) => void;
+  readonly onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(Math.round(props.item.volume * 100));
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Volume"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="min-w-0 truncate font-medium">Volume · {props.item.name}</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        <label className="flex items-center gap-3 text-sm">
+          <SpeakerHighIcon className="size-5 shrink-0 text-muted-foreground" />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={draft}
+            aria-label="Volume"
+            className="w-full accent-[oklch(0.87_0.17_92)]"
+            onChange={(event) => setDraft(Number(event.target.value))}
+            onPointerUp={() => props.onChange(draft / 100)}
+            onKeyUp={() => props.onChange(draft / 100)}
+          />
+          <span className="w-10 text-right font-mono tabular-nums">{draft}%</span>
+        </label>
+        <p className="text-xs text-muted-foreground">
+          About 30% sits music under a voice. A voiceover usually wants 100%.
+        </p>
+        <Button
+          onClick={() => {
+            props.onChange(draft / 100);
+            props.onClose();
+          }}
+        >
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** How long a sound file plays, read by the browser, or null when it cannot read it. */
+function soundLength(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    const done = (seconds: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    audio.preload = "metadata";
+    audio.onloadedmetadata = () =>
+      done(Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null);
+    audio.onerror = () => done(null);
+    audio.src = url;
+  });
+}
+
+/**
+ * How fast the selected piece plays, or every piece. The voice keeps its pitch
+ * in the preview and the export, and captions and text follow the new timing.
+ */
+function SpeedSheet(props: {
+  readonly speed: number;
+  readonly onPick: (speed: number, everywhere: boolean) => void;
+  readonly onClose: () => void;
+}) {
+  const [everywhere, setEverywhere] = useState(false);
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Speed"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Speed</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Speed">
+          {SPEED_STEPS.map((speed) => (
+            <button
+              key={speed}
+              type="button"
+              role="radio"
+              aria-checked={props.speed === speed}
+              onClick={() => props.onPick(speed, everywhere)}
+              className={cn(
+                "rounded-lg border border-border py-2.5 font-mono text-sm tabular-nums transition-colors hover:bg-white/5",
+                props.speed === speed &&
+                  "border-[oklch(0.87_0.17_92)] bg-[oklch(0.87_0.17_92)] font-semibold text-black hover:bg-[oklch(0.87_0.17_92)]",
+              )}
+            >
+              {speed}×
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center justify-between gap-3 text-sm">
+          <span>
+            Every clip
+            <span className="block text-xs text-muted-foreground">
+              Off changes only the selected clip.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="size-4 accent-[oklch(0.87_0.17_92)]"
+            checked={everywhere}
+            onChange={(event) => {
+              setEverywhere(event.target.checked);
+              if (event.target.checked) {
+                props.onPick(props.speed, true);
+              }
+            }}
+          />
+        </label>
+        <p className="text-xs text-muted-foreground">
+          The voice keeps its pitch. Captions and text move with the new timing.
+        </p>
+        <Button onClick={props.onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
 function TextStyleSheet(props: {
   readonly item: TextItem;
   readonly onPreset: (preset: TextStyle) => void;
@@ -2270,6 +2807,98 @@ function fileName(name: string): string {
       .replace(/[^\p{L}\p{N} _-]+/gu, "")
       .trim()
       .slice(0, 80) || "video"
+  );
+}
+
+const TIMELINE_MIN = 96;
+const TIMELINE_KEY = "invook.timelineHeight";
+
+/** The most the timeline may take: enough to leave the preview and the toolbars room. */
+function timelineMax(): number {
+  return Math.max(TIMELINE_MIN + 40, Math.round(window.innerHeight * 0.6));
+}
+
+/** The timeline panel's height the person chose, kept in this browser; null fits the tracks. */
+function useTimelineHeight(): [number | null, (height: number | null) => void] {
+  const [height, setHeight] = useState<number | null>(null);
+  useEffect(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(TIMELINE_KEY));
+      if (saved > 0) {
+        setHeight(Math.min(timelineMax(), Math.max(TIMELINE_MIN, saved)));
+      }
+    } catch {
+      // Storage can be blocked; the timeline then fits its tracks.
+    }
+  }, []);
+  const change = useCallback((next: number | null) => {
+    setHeight(next);
+    try {
+      if (next === null) {
+        window.localStorage.removeItem(TIMELINE_KEY);
+      } else {
+        window.localStorage.setItem(TIMELINE_KEY, String(Math.round(next)));
+      }
+    } catch {
+      // Not kept, which only costs the next visit its size.
+    }
+  }, []);
+  return [height, change];
+}
+
+/**
+ * A grip on the timeline's top edge: drag it up for more room for tracks, down
+ * for a bigger preview, between TIMELINE_MIN and timelineMax(). A double click
+ * fits the tracks again.
+ */
+function ResizeHandle(props: {
+  readonly height: number | null;
+  readonly measure: () => number;
+  readonly onChange: (height: number | null) => void;
+}) {
+  const drag = useRef<{ readonly y: number; readonly height: number } | null>(null);
+  const step = (change: number) => {
+    const start = props.height ?? props.measure();
+    props.onChange(Math.min(timelineMax(), Math.max(TIMELINE_MIN, start + change)));
+  };
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Timeline height. Drag, or use the up and down arrow keys."
+      aria-valuenow={Math.round(props.height ?? props.measure())}
+      aria-valuemin={TIMELINE_MIN}
+      tabIndex={0}
+      className="group relative z-20 -mb-1 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none"
+      onPointerDown={(event) => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { y: event.clientY, height: props.height ?? props.measure() };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start) {
+          props.onChange(
+            Math.min(timelineMax(), Math.max(TIMELINE_MIN, start.height + start.y - event.clientY)),
+          );
+        }
+      }}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => props.onChange(null)}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          event.preventDefault();
+          event.stopPropagation();
+          step(event.key === "ArrowUp" ? 24 : -24);
+        }
+      }}
+    >
+      <span className="h-1 w-10 rounded-full bg-white/20 transition-colors group-hover:bg-white/45 group-focus-visible:bg-white/60" />
+    </div>
   );
 }
 

@@ -56,6 +56,7 @@ path = [
   ".changeset/tight-story-order.md",
   ".changeset/paid-plans.md",
   ".changeset/edits-style-editor.md",
+  ".changeset/speed-pictures-sound.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

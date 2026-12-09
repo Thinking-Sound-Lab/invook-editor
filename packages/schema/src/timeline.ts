@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { TimelineEditError } from "./errors.js";
-import type { LayerTrack } from "./layer-math.js";
+import { MAX_SPEED, MIN_SPEED, SPEED_STEPS, type LayerTrack } from "./layer-math.js";
 import {
   applyLayerEdit,
   isLayerEdit,
@@ -28,6 +28,8 @@ const secondsSchema = z.number().finite().nonnegative();
 
 /** Clips shorter than this are dropped: they are too short to see or hear. */
 export const MIN_CLIP_SECONDS = 0.04;
+export { MAX_SPEED, MIN_SPEED, SPEED_STEPS };
+const speedSchema = z.number().min(MIN_SPEED).max(MAX_SPEED);
 /** Neighbouring clips from one source closer than this are one clip. */
 const JOIN_EPSILON = 0.001;
 
@@ -37,6 +39,8 @@ export const timelineClipSchema = z
     sourceId: idSchema,
     in: secondsSchema,
     out: secondsSchema,
+    /** Playback speed; left out at 1. */
+    speed: speedSchema.optional(),
   })
   .refine((clip) => clip.out > clip.in, { message: "A clip has to end after it starts." });
 
@@ -98,14 +102,45 @@ export const timelineEditSchema = z.discriminatedUnion("op", [
   }),
   z.object({
     op: z.literal("set_clips"),
-    clips: z.array(z.object({ sourceId: idSchema, in: secondsSchema, out: secondsSchema })).min(1),
+    clips: z
+      .array(
+        z.object({
+          sourceId: idSchema,
+          in: secondsSchema,
+          out: secondsSchema,
+          speed: speedSchema.optional(),
+        }),
+      )
+      .min(1),
+  }),
+  z.object({
+    op: z.literal("set_speed"),
+    speed: speedSchema,
+    /** With a source range, only what the cut plays of it; without one, every clip. */
+    sourceId: idSchema.optional(),
+    start: secondsSchema.optional(),
+    end: secondsSchema.optional(),
   }),
   ...layerEditSchemas,
 ]);
 
 export type TimelineEdit = z.infer<typeof timelineEditSchema>;
 
-type Piece = { sourceId: string; in: number; out: number };
+type Piece = { sourceId: string; in: number; out: number; speed: number };
+
+/** A clip's playback speed: 1 when it has none. */
+export function clipSpeed(clip: { readonly speed?: number | undefined }): number {
+  return clip.speed ?? 1;
+}
+
+/** How long a clip plays in the finished video. */
+export function clipLength(clip: {
+  readonly in: number;
+  readonly out: number;
+  readonly speed?: number | undefined;
+}): number {
+  return (clip.out - clip.in) / clipSpeed(clip);
+}
 
 /** One video track that plays every source in full, in the order given. */
 export function createTimeline(sources: readonly TimelineSource[]): Timeline {
@@ -114,7 +149,12 @@ export function createTimeline(sources: readonly TimelineSource[]): Timeline {
   }
   return withClips(
     { version: 1, revision: 0, tracks: [{ id: "video", kind: "video", clips: [] }] },
-    sources.map((source) => ({ sourceId: source.id, in: 0, out: source.durationSeconds })),
+    sources.map((source) => ({
+      sourceId: source.id,
+      in: 0,
+      out: source.durationSeconds,
+      speed: 1,
+    })),
     0,
   );
 }
@@ -124,17 +164,13 @@ export function appendSource(timeline: Timeline | null, source: TimelineSource):
   if (!timeline) {
     return createTimeline([source]);
   }
-  const pieces = videoClips(timeline).map((clip) => ({
-    sourceId: clip.sourceId,
-    in: clip.in,
-    out: clip.out,
-  }));
+  const pieces = videoClips(timeline).map(pieceOf);
   if (pieces.some((piece) => piece.sourceId === source.id)) {
     throw new TimelineEditError(`${source.id} is already on the timeline.`);
   }
   return withClips(
     timeline,
-    [...pieces, { sourceId: source.id, in: 0, out: source.durationSeconds }],
+    [...pieces, { sourceId: source.id, in: 0, out: source.durationSeconds, speed: 1 }],
     timeline.revision + 1,
   );
 }
@@ -148,7 +184,7 @@ export function videoClips(timeline: Timeline): readonly TimelineClip[] {
 }
 
 export function timelineDuration(timeline: Timeline): number {
-  return round3(videoClips(timeline).reduce((total, clip) => total + (clip.out - clip.in), 0));
+  return round3(videoClips(timeline).reduce((total, clip) => total + clipLength(clip), 0));
 }
 
 export type PlacedClip = TimelineClip & {
@@ -161,7 +197,7 @@ export function placeClips(timeline: Timeline): PlacedClip[] {
   let cursor = 0;
   return videoClips(timeline).map((clip) => {
     const outputStart = cursor;
-    cursor += clip.out - clip.in;
+    cursor += clipLength(clip);
     return { ...clip, outputStart: round3(outputStart), outputEnd: round3(cursor) };
   });
 }
@@ -178,7 +214,10 @@ export function outputToSource(
   if (!clip) {
     return null;
   }
-  return { sourceId: clip.sourceId, sourceTime: round3(clip.in + (outputTime - clip.outputStart)) };
+  return {
+    sourceId: clip.sourceId,
+    sourceTime: round3(clip.in + (outputTime - clip.outputStart) * clipSpeed(clip)),
+  };
 }
 
 /**
@@ -191,11 +230,7 @@ export function applyTimelineEdits(
   sources: readonly TimelineSource[],
 ): Timeline {
   const durations = new Map(sources.map((source) => [source.id, source.durationSeconds]));
-  let pieces: Piece[] = videoClips(timeline).map((clip) => ({
-    sourceId: clip.sourceId,
-    in: clip.in,
-    out: clip.out,
-  }));
+  let pieces: Piece[] = videoClips(timeline).map(pieceOf);
   let layers: LayerTrack[] = [...layerTracks(timeline)];
   for (const edit of edits) {
     if (isLayerEdit(edit)) {
@@ -234,10 +269,13 @@ function applyEdit(
       const spans = mergeRanges(
         edit.spans.map((span) => checkRange(span.start, span.end, duration, edit.sourceId)),
       );
+      // A new cut of a source keeps the speed its first clip had.
+      const speed = pieces.find((piece) => piece.sourceId === edit.sourceId)?.speed ?? 1;
       const kept = spans.map((span) => ({
         sourceId: edit.sourceId,
         in: span.start,
         out: span.end,
+        speed,
       }));
       // The kept spans take the place of the source's first clip.
       const first = pieces.findIndex((piece) => piece.sourceId === edit.sourceId);
@@ -264,22 +302,60 @@ function applyEdit(
       let cursor = 0;
       return pieces.flatMap((piece) => {
         const outputStart = cursor;
-        cursor += piece.out - piece.in;
+        cursor += clipLength(piece);
         const from = Math.max(edit.start, outputStart);
         const to = Math.min(edit.end, cursor);
         if (to <= from) {
           return [piece];
         }
-        return subtract(piece, piece.in + (from - outputStart), piece.in + (to - outputStart));
+        return subtract(
+          piece,
+          piece.in + (from - outputStart) * piece.speed,
+          piece.in + (to - outputStart) * piece.speed,
+        );
       });
     }
     case "set_clips":
       return edit.clips.map((clip) => {
         const duration = sourceDuration(durations, clip.sourceId);
         const range = checkRange(clip.in, clip.out, duration, clip.sourceId);
-        return { sourceId: clip.sourceId, in: range.start, out: range.end };
+        return { sourceId: clip.sourceId, in: range.start, out: range.end, speed: clipSpeed(clip) };
       });
+    case "set_speed":
+      return setSpeed(pieces, edit, durations);
   }
+}
+
+/** Play every clip, or what the cut plays of a source range, at a speed. */
+function setSpeed(
+  pieces: readonly Piece[],
+  edit: Extract<TimelineEdit, { op: "set_speed" }>,
+  durations: ReadonlyMap<string, number>,
+): Piece[] {
+  if (edit.sourceId === undefined) {
+    if (edit.start !== undefined || edit.end !== undefined) {
+      throw new TimelineEditError("A start or end needs the sourceId it is a time in.");
+    }
+    return pieces.map((piece) => ({ ...piece, speed: edit.speed }));
+  }
+  const duration = sourceDuration(durations, edit.sourceId);
+  const range = checkRange(edit.start ?? 0, edit.end ?? duration, duration, edit.sourceId);
+  return pieces.flatMap((piece) => {
+    if (piece.sourceId !== edit.sourceId || range.end <= piece.in || range.start >= piece.out) {
+      return [piece];
+    }
+    const from = Math.max(piece.in, range.start);
+    const to = Math.min(piece.out, range.end);
+    return [
+      { ...piece, out: from },
+      { ...piece, in: from, out: to, speed: edit.speed },
+      { ...piece, in: to },
+    ].filter((part) => part.out - part.in > 0);
+  });
+}
+
+function pieceOf(clip: TimelineClip): Piece {
+  return { sourceId: clip.sourceId, in: clip.in, out: clip.out, speed: clipSpeed(clip) };
 }
 
 /** Put back the parts of a source range no clip already plays, beside their neighbours. */
@@ -296,15 +372,18 @@ function restore(
   let missing = [{ start: range.start, end: range.end }];
   for (const span of covered) {
     missing = missing.flatMap((gap) =>
-      subtract({ sourceId, in: gap.start, out: gap.end }, span.start, span.end).map((piece) => ({
-        start: piece.in,
-        end: piece.out,
-      })),
+      subtract({ sourceId, in: gap.start, out: gap.end, speed: 1 }, span.start, span.end).map(
+        (piece) => ({
+          start: piece.in,
+          end: piece.out,
+        }),
+      ),
     );
   }
   const result = [...pieces];
   for (const gap of missing) {
     let at = -1;
+    let speed = 1;
     let bestOut = Number.NEGATIVE_INFINITY;
     result.forEach((piece, index) => {
       if (
@@ -314,13 +393,16 @@ function restore(
       ) {
         bestOut = piece.out;
         at = index + 1;
+        speed = piece.speed;
       }
     });
     if (at === -1) {
       const next = result.findIndex((piece) => piece.sourceId === sourceId && piece.in >= gap.end);
       at = next === -1 ? result.length : next;
+      speed = result[next]?.speed ?? 1;
     }
-    result.splice(at, 0, { sourceId, in: gap.start, out: gap.end });
+    // A part put back plays at the speed of the clip it rejoins.
+    result.splice(at, 0, { sourceId, in: gap.start, out: gap.end, speed });
   }
   return result;
 }
@@ -329,12 +411,12 @@ function subtract(piece: Piece, start: number, end: number): Piece[] {
   if (end <= piece.in || start >= piece.out) {
     return [piece];
   }
-  const left = { sourceId: piece.sourceId, in: piece.in, out: Math.max(piece.in, start) };
-  const right = { sourceId: piece.sourceId, in: Math.min(piece.out, end), out: piece.out };
+  const left = { ...piece, out: Math.max(piece.in, start) };
+  const right = { ...piece, in: Math.min(piece.out, end) };
   return [left, right].filter((part) => part.out - part.in > 0);
 }
 
-/** Drop slivers and join neighbouring clips that continue the same source. */
+/** Drop slivers and join neighbouring clips that continue the same source at the same speed. */
 function normalize(pieces: readonly Piece[]): Piece[] {
   const result: Piece[] = [];
   for (const piece of pieces) {
@@ -342,7 +424,12 @@ function normalize(pieces: readonly Piece[]): Piece[] {
       continue;
     }
     const last = result.at(-1);
-    if (last && last.sourceId === piece.sourceId && Math.abs(last.out - piece.in) <= JOIN_EPSILON) {
+    if (
+      last &&
+      last.sourceId === piece.sourceId &&
+      last.speed === piece.speed &&
+      Math.abs(last.out - piece.in) <= JOIN_EPSILON
+    ) {
       last.out = piece.out;
     } else {
       result.push({ ...piece });
@@ -357,6 +444,7 @@ function withClips(timeline: Timeline, pieces: readonly Piece[], revision: numbe
     sourceId: piece.sourceId,
     in: round3(piece.in),
     out: round3(piece.out),
+    ...(piece.speed === 1 ? {} : { speed: piece.speed }),
   }));
   return timelineSchema.parse({
     ...timeline,

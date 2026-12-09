@@ -16,8 +16,18 @@ export type CutSource = {
   readonly fps: number | null;
 };
 
-/** A span of one video that plays. */
-export type Piece = Span & { readonly sourceId: string };
+/** A span of one video that plays, and how fast; no speed is 1. */
+export type Piece = Span & { readonly sourceId: string; readonly speed?: number };
+
+/** A piece's playback speed. */
+export function speedOf(piece: { readonly speed?: number | undefined }): number {
+  return piece.speed ?? 1;
+}
+
+/** How long a piece plays in the finished video. */
+export function playLength(piece: Piece): number {
+  return (piece.end - piece.start) / speedOf(piece);
+}
 
 export type Cut = {
   /** What plays, in order. Two pieces of one video never overlap. */
@@ -31,7 +41,12 @@ export type Cut = {
   readonly kept: Readonly<Record<string, readonly Span[]>>;
 };
 
-export type CutClip = { readonly sourceId: string; readonly in: number; readonly out: number };
+export type CutClip = {
+  readonly sourceId: string;
+  readonly in: number;
+  readonly out: number;
+  readonly speed?: number;
+};
 
 export type Word = {
   readonly text: string;
@@ -57,7 +72,14 @@ export function cutFromClips(sources: readonly CutSource[], clips: readonly CutC
       const duration = durations.get(clip.sourceId);
       return duration === undefined
         ? []
-        : [{ sourceId: clip.sourceId, start: clip.in, end: Math.min(clip.out, duration) }];
+        : [
+            {
+              sourceId: clip.sourceId,
+              start: clip.in,
+              end: Math.min(clip.out, duration),
+              ...(clip.speed && clip.speed !== 1 ? { speed: clip.speed } : {}),
+            },
+          ];
     }),
   );
 }
@@ -67,6 +89,7 @@ export function clipsFromCut(cut: Cut): CutClip[] {
     sourceId: piece.sourceId,
     in: round3(piece.start),
     out: round3(piece.end),
+    ...(speedOf(piece) === 1 ? {} : { speed: speedOf(piece) }),
   }));
 }
 
@@ -92,6 +115,8 @@ export type PlacedSpan = Span & {
   readonly index: number;
   readonly outputStart: number;
   readonly outputEnd: number;
+  /** Playback speed: source seconds per second of the finished video. */
+  readonly speed: number;
 };
 
 /** Every kept span in playing order, with where it starts and ends in the finished video. */
@@ -99,7 +124,7 @@ export function placeCut(cut: Cut): PlacedSpan[] {
   let cursor = 0;
   return cut.pieces.map((piece) => {
     const outputStart = cursor;
-    cursor += piece.end - piece.start;
+    cursor += playLength(piece);
     return {
       start: piece.start,
       end: piece.end,
@@ -107,12 +132,13 @@ export function placeCut(cut: Cut): PlacedSpan[] {
       index: keptIndex(cut, piece),
       outputStart,
       outputEnd: cursor,
+      speed: speedOf(piece),
     };
   });
 }
 
 export function cutDuration(cut: Cut): number {
-  return cut.pieces.reduce((total, piece) => total + (piece.end - piece.start), 0);
+  return cut.pieces.reduce((total, piece) => total + playLength(piece), 0);
 }
 
 /** The video and source time shown at a time in the finished video, or null past its end. */
@@ -131,7 +157,7 @@ export function outputToSource(
       : null;
   }
   const span = placed[position]!;
-  return { span, position, time: span.start + (time - span.outputStart) };
+  return { span, position, time: span.start + (time - span.outputStart) * span.speed };
 }
 
 /**
@@ -150,7 +176,7 @@ export function sourceToOutput(
       continue;
     }
     if (time >= span.start && time <= span.end) {
-      return span.outputStart + (time - span.start);
+      return span.outputStart + (time - span.start) / span.speed;
     }
     if (span.start > time && (resume === null || span.start < resume.start)) {
       resume = span;
@@ -207,13 +233,14 @@ export function moveEdge(
         };
   const at = pieceAt(cut, source.id, index);
   const pieces = cut.pieces.map((piece, position) =>
-    position === at ? { sourceId: source.id, ...moved } : piece,
+    position === at ? { ...piece, ...moved } : piece,
   );
   const neighbour = side === "end" ? next : previous;
   const partner = pieceAt(cut, source.id, side === "end" ? index + 1 : index - 1);
   const closes =
     neighbour !== undefined &&
     partner === at + (side === "end" ? 1 : -1) &&
+    speedOf(cut.pieces[partner]!) === speedOf(cut.pieces[at]!) &&
     (side === "end"
       ? span.end < neighbour.start - TOUCH_SECONDS && moved.end >= neighbour.start - TOUCH_SECONDS
       : span.start > neighbour.end + TOUCH_SECONDS && moved.start <= neighbour.end + TOUCH_SECONDS);
@@ -222,7 +249,7 @@ export function moveEdge(
   }
   const first = Math.min(at, partner);
   const joined = {
-    sourceId: source.id,
+    ...cut.pieces[at]!,
     start: Math.min(moved.start, neighbour.start),
     end: Math.max(moved.end, neighbour.end),
   };
@@ -248,10 +275,32 @@ export function splitSpan(cut: Cut, sourceId: string, time: number): Cut | null 
   }
   return withPieces(cut, [
     ...cut.pieces.slice(0, position),
-    { sourceId, start: piece.start, end: at },
-    { sourceId, start: at, end: piece.end },
+    { ...piece, end: at },
+    { ...piece, start: at },
     ...cut.pieces.slice(position + 1),
   ]);
+}
+
+/** Play one kept span, or with no target every piece of the cut, at a speed. */
+export function setSpeed(
+  cut: Cut,
+  speed: number,
+  target?: { readonly sourceId: string; readonly index: number },
+): Cut {
+  const at = target ? pieceAt(cut, target.sourceId, target.index) : -1;
+  if (target && at === -1) {
+    return cut;
+  }
+  return withPieces(
+    cut,
+    cut.pieces.map((piece, position) => {
+      if (target && position !== at) {
+        return piece;
+      }
+      const plain = { sourceId: piece.sourceId, start: piece.start, end: piece.end };
+      return speed === 1 ? plain : { ...plain, speed };
+    }),
+  );
 }
 
 /** The edge's time after stepping whole frames, snapped to the video's frame grid. */
@@ -278,7 +327,11 @@ export function restoreGap(cut: Cut, sourceId: string, gap: Span): Cut {
   const after = pieces.findIndex(
     (piece) => piece.sourceId === sourceId && Math.abs(piece.start - gap.end) <= TOUCH_SECONDS,
   );
-  if (before !== -1 && after === before + 1) {
+  if (
+    before !== -1 &&
+    after === before + 1 &&
+    speedOf(pieces[before]!) === speedOf(pieces[after]!)
+  ) {
     pieces.splice(before, 2, { ...pieces[before]!, end: pieces[after]!.end });
   } else if (before !== -1) {
     pieces[before] = { ...pieces[before]!, end: gap.end };
@@ -385,6 +438,8 @@ export type Segment = {
   readonly width: number;
   /** Where a kept span starts in the finished video. */
   readonly outputStart: number;
+  /** A kept span's playback speed; 1 for a removed part. */
+  readonly speed: number;
 };
 
 export type Block = {
@@ -445,8 +500,9 @@ export function layoutCut(
   const block = (sourceId: string, add: (push: Push) => void) => {
     const blockX = x;
     const segments: Segment[] = [];
-    add((kind, index, span, outputStart) => {
-      const length = span.end - span.start;
+    add((kind, index, span, outputStart, speed) => {
+      // A kept span is as wide as it plays; a removed part shows its source length.
+      const length = (span.end - span.start) / speed;
       const width = kind === "kept" || showRemoved ? length * pixelsPerSecond : FOLDED_GAP_PX;
       segments.push({
         kind,
@@ -457,6 +513,7 @@ export function layoutCut(
         x,
         width,
         outputStart,
+        speed,
       });
       x += width;
     });
@@ -482,13 +539,13 @@ export function layoutCut(
       for (const piece of pieces) {
         for (const part of parts) {
           if (part.span === piece.index && part.side === "before") {
-            push("gap", part.index, part.gap, 0);
+            push("gap", part.index, part.gap, 0, 1);
           }
         }
-        push("kept", piece.index, piece, piece.outputStart);
+        push("kept", piece.index, piece, piece.outputStart, piece.speed);
         for (const part of parts) {
           if (part.span === piece.index && part.side === "after") {
-            push("gap", part.index, part.gap, 0);
+            push("gap", part.index, part.gap, 0, 1);
           }
         }
       }
@@ -499,7 +556,7 @@ export function layoutCut(
     if ((cut.kept[sourceId] ?? []).length === 0 && parts.length > 0) {
       block(sourceId, (push) => {
         for (const part of parts) {
-          push("gap", part.index, part.gap, 0);
+          push("gap", part.index, part.gap, 0, 1);
         }
       });
     }
@@ -507,7 +564,13 @@ export function layoutCut(
   return { blocks, width: Math.max(0, x - BLOCK_GAP_PX) };
 }
 
-type Push = (kind: "kept" | "gap", index: number, span: Span, outputStart: number) => void;
+type Push = (
+  kind: "kept" | "gap",
+  index: number,
+  span: Span,
+  outputStart: number,
+  speed: number,
+) => void;
 
 /** The strip position of a time in the finished video. */
 export function outputToX(layout: Layout, time: number): number {
@@ -517,7 +580,7 @@ export function outputToX(layout: Layout, time: number): number {
       if (segment.kind !== "kept") {
         continue;
       }
-      const length = segment.end - segment.start;
+      const length = (segment.end - segment.start) / segment.speed;
       if (time >= segment.outputStart && time < segment.outputStart + length) {
         return segment.x + ((time - segment.outputStart) / length) * segment.width;
       }
@@ -573,14 +636,10 @@ function makeCut(videos: readonly string[], join: boolean, pieces: readonly Piec
         last !== undefined &&
         last.sourceId === piece.sourceId &&
         Math.abs(part.start - last.end) <= TOUCH_SECONDS;
-      if (touches && join) {
+      if (touches && join && speedOf(last) === speedOf(piece)) {
         kept[kept.length - 1] = { ...last, end: part.end };
       } else {
-        kept.push({
-          sourceId: piece.sourceId,
-          start: touches ? last.end : part.start,
-          end: part.end,
-        });
+        kept.push({ ...piece, start: touches ? last.end : part.start, end: part.end });
       }
       covered.set(piece.sourceId, [...(covered.get(piece.sourceId) ?? []), part]);
     }

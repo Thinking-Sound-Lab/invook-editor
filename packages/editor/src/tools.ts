@@ -167,6 +167,7 @@ function playedSpans(timeline: Timeline): PlayedSpan[] {
     in: clip.in,
     out: clip.out,
     outputStart: clip.outputStart,
+    speed: clip.speed,
   }));
 }
 
@@ -201,11 +202,15 @@ function describeItem(item: LayerItem): string {
       const values = item.params.map((param) => `${param.key}=${JSON.stringify(param.value)}`);
       return `${item.id} motion "${item.name}" ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)}${values.length > 0 ? ` settings ${values.join(" ")}` : ""}`;
     }
+    case "image":
+      return `${item.id} image "${item.name}" (asset ${item.assetId}) ${item.sourceId} ${fixed(item.start)}-${fixed(item.end)} ${item.layout === "top" ? "50/50 on top" : item.layout === "box" ? `box at ${fixed(item.x)},${fixed(item.y)} width ${item.scale}` : "full"}`;
+    case "audio":
+      return `${item.id} audio "${item.name}" (asset ${item.assetId}) from output ${fixed(item.at)} for ${fixed(item.length)}s, ${fixed(item.from)}s into the file, volume ${item.volume}`;
   }
 }
 
 const LAYERS_NOT_RENDERED =
-  "Layers (captions, zooms, text and motion) are not drawn in server renders yet. The person exports them from the editor, which draws them on their device.";
+  "Layers (captions, zooms, text, motion, pictures and added audio) are not in server renders yet. The person exports them from the editor, which draws and mixes them on their device.";
 
 type Draft = {
   readonly video: SourceVideo;
@@ -366,19 +371,31 @@ async function roughCutOf(
 function placeBlocks(
   timeline: Timeline,
   blocks: readonly Block[],
-): { sourceId: string; in: number; out: number }[] {
+): { sourceId: string; in: number; out: number; speed?: number | undefined }[] {
   const placed = new Set<Block>();
-  const result: { sourceId: string; in: number; out: number }[] = [];
+  const result: { sourceId: string; in: number; out: number; speed?: number | undefined }[] = [];
+  // A new cut of a source keeps the speed its first clip had.
+  const speeds = new Map<string, number | undefined>();
+  for (const clip of videoClips(timeline)) {
+    if (!speeds.has(clip.sourceId)) {
+      speeds.set(clip.sourceId, clip.speed);
+    }
+  }
   const put = (block: Block) => {
     placed.add(block);
     result.push(
-      ...block.clips.map((clip) => ({ sourceId: clip.sourceId, in: clip.start, out: clip.end })),
+      ...block.clips.map((clip) => ({
+        sourceId: clip.sourceId,
+        in: clip.start,
+        out: clip.end,
+        speed: speeds.get(clip.sourceId),
+      })),
     );
   };
   for (const clip of videoClips(timeline)) {
     const block = blocks.find((item) => item.sourceIds.includes(clip.sourceId));
     if (!block) {
-      result.push({ sourceId: clip.sourceId, in: clip.in, out: clip.out });
+      result.push({ sourceId: clip.sourceId, in: clip.in, out: clip.out, speed: clip.speed });
     } else if (!placed.has(block)) {
       put(block);
     }
@@ -607,11 +624,14 @@ export const editingTools: readonly EditingTool[] = [
       "keep_source_spans replaces one source's clips with these source spans. " +
       "remove_source_range / restore_source_range take out or put back a span of one source wherever it plays. " +
       "remove_output_range cuts a span of the current cut, in output time (what the user sees in the player). " +
-      "set_clips replaces the whole cut with clips in the given order (use it to reorder or combine sources). " +
+      "set_clips replaces the whole cut with clips in the given order (use it to reorder or combine sources); a clip's speed is optional. " +
+      "set_speed plays every clip at a speed from 0.5 to 3 (1.25 or 1.5 tightens a talk), or with sourceId and a start and end, only what the cut plays of that source span; the sound keeps its pitch, and layers follow. " +
       "Layer tracks sit over the cut in layer order and hold items, pinned to source time so they follow their words through every cut (get_timeline lists them by id). " +
       "add_item adds an item: kind=captions (preset pop, clean or highlight; position 0.1 top to 0.9 bottom; words) or kind=zoom (a punch-in, or motion=push to ease in, over a source span; scale 1.02-2 around focus x,y from 0 to 1, default 0.5,0.4) " +
       "or kind=text (text over a source span, so it follows the words it belongs to; preset headline = big word pop, label = a pill that slides up, lower-third = a name bar wiped in from the left, typewriter = typed a letter at a time; x,y place it from 0 to 1, the centre or for lower-third the left edge, defaulting to the preset's place; scale 0.5-2). " +
-      "or kind=motion (motion graphics written as code over a source span: name, code, params). " +
+      "or kind=motion (motion graphics written as code over a source span: name, code, params) " +
+      "or kind=image (a picture uploaded to the project, by assetId, over a source span; layout top = a 50/50 with the picture in the top half and the speaker moved into the bottom half, full = over the whole picture, box = a card centred at x,y with width scale 0.2-1) " +
+      "or kind=audio (music or a voiceover uploaded to the project, by assetId; unlike the others it is pinned to output time: at = output seconds where it starts, from = seconds into the file, length = seconds it plays, volume 0-1, default 0.3 under a voice). " +
       "Motion code is a plain script that defines function draw(ctx, frame) and draws one frame on a 2D canvas (ctx), transparent where nothing is drawn. " +
       "frame has t (seconds on screen so far), duration, progress (t/duration, 0-1), width and height in pixels, and params (the settings' values by key). " +
       "Draw from frame alone so the same t always draws the same frame: no timers, no network, no DOM; Math.random is seeded per frame. Size everything from width and height. " +
@@ -658,7 +678,7 @@ export const editingTools: readonly EditingTool[] = [
             : " (no speech)";
         }
         lines.push(
-          `#${index + 1} ${clock(clip.outputStart)}-${clock(clip.outputEnd)} <- ${clip.sourceId} ${fixed(clip.in)}-${fixed(clip.out)}${said}`,
+          `#${index + 1} ${clock(clip.outputStart)}-${clock(clip.outputEnd)} <- ${clip.sourceId} ${fixed(clip.in)}-${fixed(clip.out)}${clip.speed ? ` at ${clip.speed}x` : ""}${said}`,
         );
       }
       if (placed.length > MAX_LISTED_CLIPS) {

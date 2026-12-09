@@ -15,6 +15,8 @@ import {
   setCaptions,
   setZooms,
   momentIn,
+  soundTime,
+  splitShift,
   motionValues,
   textDraft,
   textItems,
@@ -64,6 +66,7 @@ function played(timeline: Timeline): PlayedSpan[] {
     in: clip.in,
     out: clip.out,
     outputStart: clip.outputStart,
+    speed: clip.speed,
   }));
 }
 
@@ -345,6 +348,61 @@ describe("layer edits", () => {
         sources,
       ),
     ).toThrow();
+  });
+
+  it("add a picture that follows its words, and music pinned to the finished video", () => {
+    let timeline = applyTimelineEdits(
+      createTimeline(sources),
+      [
+        // As an agent sends them: the schema fills in the layout, box and volume.
+        timelineEditSchema.parse({
+          op: "add_item",
+          item: { kind: "image", assetId: "ast_1", sourceId: "a", start: 2, end: 6 },
+        }),
+        timelineEditSchema.parse({
+          op: "add_item",
+          item: { kind: "audio", assetId: "ast_2", name: "Song", at: 1, length: 100 },
+        }),
+      ],
+      sources,
+    );
+    const tracks = layerTracks(timeline);
+    expect(tracks.map((track) => track.name)).toEqual(["Overlays", "Audio"]);
+    expect(tracks[0]!.items[0]).toMatchObject({ id: "i1", layout: "top", scale: 0.7 });
+    expect(tracks[1]!.items[0]).toMatchObject({ id: "a1", volume: 0.3, from: 0 });
+    // Cutting 3-4 s out of take a: the picture follows its words, the music keeps its time.
+    timeline = applyTimelineEdits(
+      timeline,
+      [{ op: "remove_source_range", sourceId: "a", start: 3, end: 4 }],
+      sources,
+    );
+    const plan = renderPlan(played(timeline), layerTracks(timeline));
+    const picture = plan.overlays.find((overlay) => overlay.kind === "image");
+    expect(picture?.kind === "image" && picture.pieces.map((piece) => piece.outputStart)).toEqual([
+      2, 3,
+    ]);
+    // The music is cut short at the end of the video: 29 s long now.
+    expect(plan.sounds.map((sound) => [sound.outputStart, sound.outputEnd])).toEqual([[1, 29]]);
+    expect(soundTime(plan.sounds[0]!, 11)).toBe(10);
+    expect(soundTime(plan.sounds[0]!, 0.5)).toBeNull();
+    // Under a 50/50 the speaker moves down; not before or after it.
+    expect(splitShift(plan.overlays, 2.5)).toBeCloseTo(0.35);
+    expect(splitShift(plan.overlays, 8)).toBeNull();
+    timeline = applyTimelineEdits(
+      timeline,
+      [{ op: "update_item", id: "i1", changes: { layout: "box", scale: 0.4 } }],
+      sources,
+    );
+    expect(
+      splitShift(renderPlan(played(timeline), layerTracks(timeline)).overlays, 2.5),
+    ).toBeNull();
+    expect(() =>
+      applyTimelineEdits(
+        timeline,
+        [{ op: "update_item", id: "a1", changes: { volume: 2 } }],
+        sources,
+      ),
+    ).toThrow(TimelineEditError);
   });
 
   it("make a text draft at the preset's place", () => {

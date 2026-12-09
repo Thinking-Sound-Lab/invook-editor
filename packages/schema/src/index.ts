@@ -17,10 +17,15 @@ export {
 export type { ProjectDocument, ProjectEditing, ProjectSettings } from "./document.js";
 
 export {
+  MAX_SPEED,
   MIN_CLIP_SECONDS,
+  MIN_SPEED,
+  SPEED_STEPS,
   TimelineEditError,
   appendSource,
   applyTimelineEdits,
+  clipLength,
+  clipSpeed,
   createTimeline,
   layerTracks,
   outputToSource,

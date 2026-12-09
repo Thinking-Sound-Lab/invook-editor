@@ -72,9 +72,37 @@ export async function uploadPhoneVideo(
   onProgress?: (sent: number) => void,
   onReserved?: () => void,
 ): Promise<string> {
-  const client = authedClient(token);
   const contentType =
     file.type || (file.name.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4");
+  return uploadFile(token, projectId, file, contentType, onProgress, onReserved);
+}
+
+/**
+ * Upload a picture or a sound file into a project, for an image or audio item.
+ * It is not a take: it joins no cut and does not count as footage.
+ */
+export async function uploadMedia(
+  token: string,
+  projectId: string,
+  file: File,
+  kind: "image" | "audio",
+  onProgress?: (sent: number) => void,
+): Promise<string> {
+  if (!file.type.startsWith(`${kind}/`)) {
+    throw new Error(`${file.name} is not ${kind === "image" ? "a picture" : "a sound file"}.`);
+  }
+  return uploadFile(token, projectId, file, file.type, onProgress);
+}
+
+async function uploadFile(
+  token: string,
+  projectId: string,
+  file: File,
+  contentType: string,
+  onProgress?: (sent: number) => void,
+  onReserved?: () => void,
+): Promise<string> {
+  const client = authedClient(token);
   const created = (await client.call("create_upload", {
     projectId,
     filename: file.name,
@@ -268,7 +296,13 @@ export type EditorSource = {
   readonly words: readonly EditorWord[] | null;
 };
 
-export type EditorClip = { readonly sourceId: string; readonly in: number; readonly out: number };
+export type EditorClip = {
+  readonly sourceId: string;
+  readonly in: number;
+  readonly out: number;
+  /** Playback speed; left out at 1. */
+  readonly speed?: number;
+};
 
 export type EditorState = {
   readonly projectId: string;
@@ -284,6 +318,16 @@ export type EditorState = {
   readonly clips: readonly EditorClip[];
   /** Layer tracks over the cut, in layer order (ADR 0046), pinned to source time. */
   readonly tracks: readonly LayerTrack[];
+  /** Pictures and sound files uploaded to the project, for image and audio items. */
+  readonly media: readonly EditorMedia[];
+};
+
+export type EditorMedia = {
+  readonly assetId: string;
+  readonly kind: "image" | "audio";
+  readonly filename: string;
+  /** A signed link to the file. */
+  readonly url: string;
 };
 
 /** A project's videos and its cut. Opening it adds new uploads to the end of the cut. */

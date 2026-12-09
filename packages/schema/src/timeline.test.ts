@@ -35,6 +35,45 @@ describe("timeline", () => {
     expect(timeline.revision).toBe(0);
   });
 
+  it("plays clips at a speed, through every edit", () => {
+    const fast = applyTimelineEdits(
+      createTimeline(sources),
+      [{ op: "set_speed", speed: 2, sourceId: "a", start: 4, end: 8 }],
+      sources,
+    );
+    expect(videoClips(fast).map((clip) => [clip.sourceId, clip.in, clip.out, clip.speed])).toEqual([
+      ["a", 0, 4, undefined],
+      ["a", 4, 8, 2],
+      ["a", 8, 10, undefined],
+      ["b", 0, 6, undefined],
+    ]);
+    // 4 s at 2x plays 2 s, so the cut is 2 s shorter, and output time maps through it.
+    expect(timelineDuration(fast)).toBe(14);
+    expect(outputToSource(fast, 5)).toEqual({ sourceId: "a", sourceTime: 6 });
+    expect(outputToSource(fast, 7)).toEqual({ sourceId: "a", sourceTime: 9 });
+    // Removing output time inside the fast clip removes twice as much source.
+    const trimmed = applyTimelineEdits(
+      fast,
+      [{ op: "remove_output_range", start: 4, end: 5 }],
+      sources,
+    );
+    expect(spans(trimmed).slice(0, 3)).toEqual([
+      ["a", 0, 4],
+      ["a", 6, 8],
+      ["a", 8, 10],
+    ]);
+    // Back at one speed, neighbours join again.
+    const all = applyTimelineEdits(fast, [{ op: "set_speed", speed: 1 }], sources);
+    expect(spans(all)).toEqual([
+      ["a", 0, 10],
+      ["b", 0, 6],
+    ]);
+    expect(() =>
+      applyTimelineEdits(fast, [{ op: "set_speed", speed: 1.5, start: 1 }], sources),
+    ).toThrow("sourceId");
+    expect(timelineEditSchema.safeParse({ op: "set_speed", speed: 4 }).success).toBe(false);
+  });
+
   it("keeps spans of one source where that source was", () => {
     const next = applyTimelineEdits(
       createTimeline(sources),

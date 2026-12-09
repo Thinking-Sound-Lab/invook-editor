@@ -53,9 +53,21 @@ export type EditorState = {
     readonly sourceId: string;
     readonly in: number;
     readonly out: number;
+    /** Playback speed; left out at 1. */
+    readonly speed?: number;
   }[];
   /** Layer tracks over the cut, in layer order (ADR 0046), pinned to source time. */
   readonly tracks: readonly LayerTrack[];
+  /** Pictures and sound files uploaded to the project, for image and audio items. */
+  readonly media: readonly EditorMedia[];
+};
+
+export type EditorMedia = {
+  readonly assetId: string;
+  readonly kind: "image" | "audio";
+  readonly filename: string;
+  /** A signed link to the file that works without signing in, like a source's. */
+  readonly url: string;
 };
 
 function requireRead(principal: Principal): void {
@@ -110,6 +122,19 @@ export function editorRoutes(
           words: await workspaces.storedWords(platform, asset, source.id),
         });
       }
+      const media: EditorMedia[] = [];
+      for (const kind of ["image", "audio"] as const) {
+        for (const asset of await platform.assets.list({ projectId, kind })) {
+          if (asset.status === "ready" && asset.originalKey) {
+            media.push({
+              assetId: asset.id,
+              kind,
+              filename: asset.filename,
+              url: workspaces.mediaUrl(asset.id),
+            });
+          }
+        }
+      }
       const timeline = workspace.hasTimeline() ? workspace.timeline() : null;
       const state: EditorState = {
         projectId,
@@ -123,9 +148,11 @@ export function editorRoutes(
               sourceId: clip.sourceId,
               in: clip.in,
               out: clip.out,
+              ...(clip.speed === undefined ? {} : { speed: clip.speed }),
             }))
           : [],
         tracks: timeline ? layerTracks(timeline) : [],
+        media,
       };
       return context.json(state);
     } catch (error) {

@@ -11,16 +11,24 @@
 /** `1080p` and `720p` cap the short side of the picture; `source` keeps the first clip's size. */
 export type ExportSize = "720p" | "1080p" | "source";
 
-export type ExportClip = { readonly sourceId: string; readonly in: number; readonly out: number };
+export type ExportClip = {
+  readonly sourceId: string;
+  readonly in: number;
+  readonly out: number;
+  /** Playback speed; 1 when left out. */
+  readonly speed?: number;
+};
 
 export type ExportPiece = {
   readonly sourceId: string;
-  /** Source seconds, on the output's frame grid. */
+  /** Source seconds. The start is on the output's frame grid; at speed 1, so is the end. */
   readonly in: number;
   readonly out: number;
+  /** Output frames: the span's length over its speed. */
   readonly frames: number;
   /** Where the piece starts in the export, in seconds. */
   readonly outputStart: number;
+  readonly speed: number;
 };
 
 /**
@@ -64,18 +72,20 @@ export function planExport(clips: readonly ExportClip[], fps: number): ExportPie
   const pieces: ExportPiece[] = [];
   let frameCursor = 0;
   for (const clip of clips) {
+    const speed = clip.speed ?? 1;
     const start = Math.round(clip.in * fps) / fps;
-    const end = Math.round(clip.out * fps) / fps;
-    const frames = Math.round((end - start) * fps);
+    // As on the server: whole output frames, so another speed moves the end instead.
+    const frames = Math.round(((Math.round(clip.out * fps) / fps - start) * fps) / speed);
     if (frames < 1) {
       continue;
     }
     pieces.push({
       sourceId: clip.sourceId,
       in: start,
-      out: end,
+      out: Math.round((start + (frames / fps) * speed) * 1e6) / 1e6,
       frames,
       outputStart: frameCursor / fps,
+      speed,
     });
     frameCursor += frames;
   }
@@ -204,4 +214,112 @@ export class SoundMixer {
     this.start = until;
     return { data, start };
   }
+}
+
+/** Each grain of sound stretchSound moves, in seconds; half of it overlaps the next. */
+const GRAIN_SECONDS = 0.03;
+/** How far stretchSound looks around a grain's place for where it continues the last one best. */
+const SEARCH_SECONDS = 0.01;
+/** stretchSound compares grains on every few samples, which is plenty to line up a voice. */
+const SEARCH_STEP = 4;
+
+/**
+ * Stretch planar sound to `frames` samples a channel without changing its
+ * pitch, so a sped-up voice does not sound higher (WSOLA). Grains of the
+ * input are overlap-added on Hann windows; each is taken from where it best
+ * continues the one before, near its place in time, so the waveform has no
+ * seams. ffmpeg's atempo does the same for the server's render.
+ */
+export function stretchSound(
+  planar: Float32Array,
+  channels: number,
+  frames: number,
+  sampleRate: number,
+): Float32Array {
+  const input = planar.length / channels;
+  const out = new Float32Array(frames * channels);
+  if (input === 0 || frames === 0) {
+    return out;
+  }
+  const speed = input / frames;
+  const grain = 2 * Math.max(2, Math.round((GRAIN_SECONDS / 2) * sampleRate));
+  const hop = grain / 2;
+  const reach = Math.round(SEARCH_SECONDS * sampleRate);
+  // A periodic Hann window: at half overlap, neighbours add up to exactly one.
+  const window = new Float32Array(grain);
+  for (let index = 0; index < grain; index += 1) {
+    window[index] = 0.5 - 0.5 * Math.cos((2 * Math.PI * index) / grain);
+  }
+  const mono = new Float32Array(input);
+  for (let channel = 0; channel < channels; channel += 1) {
+    const plane = planar.subarray(channel * input, (channel + 1) * input);
+    for (let index = 0; index < input; index += 1) {
+      mono[index]! += plane[index]! / channels;
+    }
+  }
+  const weight = new Float32Array(frames + grain);
+  const sums = Array.from({ length: channels }, () => new Float32Array(frames + grain));
+  let previous = 0;
+  for (let step = 0, at = 0; at < frames; step += 1, at += hop) {
+    const nominal = Math.round(step * hop * speed);
+    const position =
+      step === 0 ? 0 : bestContinuation(mono, previous + hop, nominal, reach, hop, input);
+    for (let channel = 0; channel < channels; channel += 1) {
+      const plane = planar.subarray(channel * input, (channel + 1) * input);
+      const sum = sums[channel]!;
+      for (let index = 0; index < grain && position + index < input; index += 1) {
+        sum[at + index]! += plane[position + index]! * window[index]!;
+      }
+    }
+    for (let index = 0; index < grain; index += 1) {
+      weight[at + index]! += window[index]!;
+    }
+    previous = position;
+  }
+  for (let channel = 0; channel < channels; channel += 1) {
+    const sum = sums[channel]!;
+    const plane = out.subarray(channel * frames, (channel + 1) * frames);
+    for (let index = 0; index < frames; index += 1) {
+      // Only the very first samples have less than a full window's weight.
+      plane[index] = sum[index]! / Math.max(weight[index]!, 1e-3);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where near `nominal` the input best matches the sound at `natural`, the
+ * samples that would have followed the last grain, over `length` samples.
+ */
+function bestContinuation(
+  mono: Float32Array,
+  natural: number,
+  nominal: number,
+  reach: number,
+  length: number,
+  input: number,
+): number {
+  const last = input - length;
+  if (natural > last || last < 0) {
+    return Math.max(0, Math.min(nominal, input - 1));
+  }
+  let best = Math.max(0, Math.min(nominal, last));
+  let bestScore = Number.NEGATIVE_INFINITY;
+  const from = Math.max(0, nominal - reach);
+  const to = Math.min(last, nominal + reach);
+  for (let candidate = from; candidate <= to; candidate += SEARCH_STEP) {
+    let product = 0;
+    let energy = 1e-9;
+    for (let index = 0; index < length; index += SEARCH_STEP) {
+      const value = mono[candidate + index]!;
+      product += value * mono[natural + index]!;
+      energy += value * value;
+    }
+    const score = product / Math.sqrt(energy);
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  return best;
 }

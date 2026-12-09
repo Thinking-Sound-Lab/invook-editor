@@ -335,7 +335,64 @@ export type MotionDraft = Omit<MotionItem, "id">;
 export const MAX_MOTION_CODE = 64 * 1024;
 export const MAX_MOTION_PARAMS = 20;
 
-export type LayerItem = CaptionsItem | ZoomItem | TextItem | MotionItem;
+/**
+ * How a picture sits over the video: over all of it, in the top half with the
+ * speaker moved into the bottom half (a 50/50), or in a box.
+ */
+export type ImageLayout = "full" | "top" | "box";
+export const IMAGE_LAYOUTS: readonly ImageLayout[] = ["full", "top", "box"];
+
+/**
+ * A picture uploaded to the project (a screenshot, a photo), over a source
+ * span like text, so it stays with the words it belongs to.
+ */
+export type ImageItem = {
+  readonly id: string;
+  readonly kind: "image";
+  /** The project's image asset. */
+  readonly assetId: string;
+  readonly name: string;
+  readonly sourceId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly layout: ImageLayout;
+  /** A box's centre, 0 to 1 across and down. */
+  readonly x: number;
+  readonly y: number;
+  /** A box's width, as a share of the picture's. */
+  readonly scale: number;
+};
+
+export type ImageDraft = Omit<ImageItem, "id">;
+export const MIN_IMAGE_SCALE = 0.2;
+export const MAX_IMAGE_SCALE = 1;
+export const DEFAULT_IMAGE_BOX = { x: 0.5, y: 0.32, scale: 0.7 } as const;
+
+/**
+ * Music or a voiceover uploaded to the project. Unlike the other items it is
+ * pinned to the finished video's time, so music runs on over every cut.
+ */
+export type AudioItem = {
+  readonly id: string;
+  readonly kind: "audio";
+  /** The project's audio asset. */
+  readonly assetId: string;
+  readonly name: string;
+  /** Finished-video seconds where it starts. */
+  readonly at: number;
+  /** Seconds into the file where it starts playing. */
+  readonly from: number;
+  /** Seconds it plays. The end of the video stops it sooner. */
+  readonly length: number;
+  /** 0 silent to 1 as loud as the file. */
+  readonly volume: number;
+};
+
+export type AudioDraft = Omit<AudioItem, "id">;
+/** Music sits under a voice at about this level. */
+export const DEFAULT_MUSIC_VOLUME = 0.3;
+
+export type LayerItem = CaptionsItem | ZoomItem | TextItem | MotionItem | ImageItem | AudioItem;
 
 /** The settings' values by key, as the drawing code reads them. */
 export function motionValues(params: readonly MotionParam[]): Record<string, string | number> {
@@ -350,14 +407,24 @@ export type LayerTrack = {
   readonly items: readonly LayerItem[];
 };
 
-/** Id prefixes: c1 for captions, z1 for zooms, x1 for text, m1 for motion, t1 for tracks. */
-export const ID_PREFIX = { captions: "c", zoom: "z", text: "x", motion: "m", track: "t" } as const;
+/** Id prefixes: c1 for captions, z1 zooms, x1 text, m1 motion, i1 images, a1 audio, t1 tracks. */
+export const ID_PREFIX = {
+  captions: "c",
+  zoom: "z",
+  text: "x",
+  motion: "m",
+  image: "i",
+  audio: "a",
+  track: "t",
+} as const;
 /** The track an item kind goes on when no track is named. */
 export const TRACK_NAMES = {
   captions: "Captions",
   zoom: "Zoom",
   text: "Text",
   motion: "Motion",
+  image: "Overlays",
+  audio: "Audio",
 } as const;
 
 export const DEFAULT_CAPTION_POSITION = 0.72;
@@ -368,13 +435,29 @@ export const DEFAULT_ZOOM_FOCUS = { x: 0.5, y: 0.4 } as const;
 export const MIN_ZOOM_SCALE = 1.02;
 export const MAX_ZOOM_SCALE = 2;
 
+/**
+ * How fast a clip can play: half speed to three times. The sound keeps its
+ * pitch. A clip without a speed plays at 1.
+ */
+export const MIN_SPEED = 0.5;
+export const MAX_SPEED = 3;
+/** The speeds the editor offers. Any value between MIN_SPEED and MAX_SPEED is allowed. */
+export const SPEED_STEPS: readonly number[] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
+
 /** A clip as it plays: its source span and where it starts in the finished video. */
 export type PlayedSpan = {
   readonly sourceId: string;
   readonly in: number;
   readonly out: number;
   readonly outputStart: number;
+  /** Playback speed; 1 when left out. */
+  readonly speed?: number | undefined;
 };
+
+/** Where a source time inside a played span lands in the finished video. */
+export function playedTime(span: PlayedSpan, time: number): number {
+  return span.outputStart + (time - span.in) / (span.speed ?? 1);
+}
 
 /** A caption word as the finished video shows it. */
 export type ShownWord = {
@@ -415,8 +498,8 @@ export function placeCaptionWords(
       }
       shown.push({
         text: word.text,
-        start: round3(span.outputStart + Math.max(word.start, span.in) - span.in),
-        end: round3(span.outputStart + Math.min(word.end, span.out) - span.in),
+        start: round3(playedTime(span, Math.max(word.start, span.in))),
+        end: round3(playedTime(span, Math.min(word.end, span.out))),
         sourceId: word.sourceId,
         sourceStart: word.start,
         sourceEnd: word.end,
@@ -523,8 +606,8 @@ export function placeSpan(
       continue;
     }
     pieces.push({
-      outputStart: round3(played.outputStart + from - played.in),
-      outputEnd: round3(played.outputStart + to - played.in),
+      outputStart: round3(playedTime(played, from)),
+      outputEnd: round3(playedTime(played, to)),
       sourceAt: from,
     });
   }
@@ -850,18 +933,35 @@ export type Overlay =
       readonly trackId: string;
       readonly item: MotionItem;
       readonly pieces: readonly ShownPiece[];
+    }
+  | {
+      readonly kind: "image";
+      readonly trackId: string;
+      readonly item: ImageItem;
+      readonly pieces: readonly ShownPiece[];
     };
 
-/** What the cut shows over its picture, and how the picture moves. */
+/** An audio item as the finished video plays it. */
+export type ShownSound = {
+  readonly trackId: string;
+  readonly item: AudioItem;
+  /** Finished-video seconds it plays, cut short by the end of the video. */
+  readonly outputStart: number;
+  readonly outputEnd: number;
+};
+
+/** What the cut shows over its picture, how the picture moves, and the sound laid under it. */
 export type RenderPlan = {
   readonly zooms: readonly ShownZoom[];
   /** In drawing order: track by track, item by item. */
   readonly overlays: readonly Overlay[];
+  readonly sounds: readonly ShownSound[];
   /** The same, track by track, for the timeline's rows. */
   readonly tracks: readonly {
     readonly track: LayerTrack;
     readonly overlays: readonly Overlay[];
     readonly zooms: readonly ShownZoom[];
+    readonly sounds: readonly ShownSound[];
   }[];
 };
 
@@ -870,9 +970,12 @@ export function renderPlan(
   spans: readonly PlayedSpan[],
   tracks: readonly LayerTrack[],
 ): RenderPlan {
+  const last = spans.at(-1);
+  const total = last ? playedTime(last, last.out) : 0;
   const rows = tracks.map((track) => {
     const overlays: Overlay[] = [];
     const zooms: ZoomItem[] = [];
+    const sounds: ShownSound[] = [];
     for (const item of track.items) {
       if (item.kind === "captions") {
         overlays.push({
@@ -891,19 +994,51 @@ export function renderPlan(
         if (pieces.length > 0) {
           overlays.push({ kind: "motion", trackId: track.id, item, pieces });
         }
+      } else if (item.kind === "image") {
+        const pieces = placeSpan(spans, item);
+        if (pieces.length > 0) {
+          overlays.push({ kind: "image", trackId: track.id, item, pieces });
+        }
+      } else if (item.kind === "audio") {
+        const outputEnd = round3(Math.min(item.at + item.length, total));
+        if (outputEnd - item.at > 0.02) {
+          sounds.push({ trackId: track.id, item, outputStart: item.at, outputEnd });
+        }
       } else {
         zooms.push(item);
       }
     }
-    return { track, overlays, zooms: placeZooms(spans, zooms) };
+    return { track, overlays, zooms: placeZooms(spans, zooms), sounds };
   });
   return {
     zooms: rows
       .flatMap((row) => row.zooms)
       .sort((left, right) => left.outputStart - right.outputStart),
     overlays: rows.flatMap((row) => row.overlays),
+    sounds: rows.flatMap((row) => row.sounds),
     tracks: rows,
   };
+}
+
+/**
+ * Whether a 50/50 picture is on screen at a finished-video time: then the
+ * speaker plays in the bottom half, under it. Returns how far down the video
+ * moves, as a share of the picture's height, so the face (DEFAULT_ZOOM_FOCUS)
+ * sits in the middle of that half; or null when no picture is split above it.
+ */
+export function splitShift(overlays: readonly Overlay[], time: number): number | null {
+  const split = overlays.some(
+    (overlay) =>
+      overlay.kind === "image" && overlay.item.layout === "top" && momentIn(overlay.pieces, time),
+  );
+  return split ? clamp(0.75 - DEFAULT_ZOOM_FOCUS.y, 0, 0.5) : null;
+}
+
+/** Where a sound's file is at a finished-video time, or null when it is not playing then. */
+export function soundTime(sound: ShownSound, time: number): number | null {
+  return time >= sound.outputStart && time < sound.outputEnd
+    ? sound.item.from + (time - sound.outputStart)
+    : null;
 }
 
 /** Caption words from transcripts, in source order. */

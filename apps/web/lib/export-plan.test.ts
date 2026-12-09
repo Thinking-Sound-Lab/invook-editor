@@ -9,8 +9,51 @@ import {
   planExport,
   shapeEnds,
   SoundMixer,
+  stretchSound,
   textureCoordinate,
 } from "./export-plan";
+
+/** How many times a plane crosses zero going up, per second: its pitch, for a pure tone. */
+function risingCrossings(plane: Float32Array, sampleRate: number): number {
+  let count = 0;
+  for (let index = 1; index < plane.length; index += 1) {
+    if (plane[index - 1]! < 0 && plane[index]! >= 0) {
+      count += 1;
+    }
+  }
+  return count / (plane.length / sampleRate);
+}
+
+describe("sound at another speed", () => {
+  const rate = 48_000;
+  const tone = (seconds: number) => {
+    const length = seconds * rate;
+    const planar = new Float32Array(length * 2);
+    for (let index = 0; index < length; index += 1) {
+      const value = 0.5 * Math.sin((2 * Math.PI * 220 * index) / rate);
+      planar[index] = value;
+      planar[length + index] = value;
+    }
+    return planar;
+  };
+
+  it("keeps the pitch when it plays faster or slower", () => {
+    for (const speed of [1.5, 2, 0.75]) {
+      const frames = Math.round((2 * rate) / speed);
+      const out = stretchSound(tone(2), 2, frames, rate);
+      expect(out.length).toBe(frames * 2);
+      const left = out.subarray(0, frames);
+      // Still 220 Hz, not 220 times the speed.
+      expect(Math.abs(risingCrossings(left, rate) - 220)).toBeLessThan(220 * 0.03);
+      // And as loud: the grains line up instead of cancelling.
+      const middle = left.subarray(Math.round(frames / 4), Math.round((frames * 3) / 4));
+      const peak = middle.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+      expect(peak).toBeGreaterThan(0.45);
+      expect(peak).toBeLessThan(0.55);
+      expect(out.subarray(frames)).toEqual(left);
+    }
+  });
+});
 
 describe("export plan", () => {
   it("caps the short side and keeps the shape", () => {
@@ -33,8 +76,23 @@ describe("export plan", () => {
         30,
       ),
     ).toEqual([
-      { sourceId: "s1", in: 1, out: 2.5, frames: 45, outputStart: 0 },
-      { sourceId: "s1", in: 3.2, out: 4, frames: 24, outputStart: 1.5 },
+      { sourceId: "s1", in: 1, out: 2.5, frames: 45, outputStart: 0, speed: 1 },
+      { sourceId: "s1", in: 3.2, out: 4, frames: 24, outputStart: 1.5, speed: 1 },
+    ]);
+  });
+
+  it("plays a clip faster in fewer frames, as the server does", () => {
+    expect(
+      planExport(
+        [
+          { sourceId: "s1", in: 0, out: 3, speed: 1.5 },
+          { sourceId: "s1", in: 3, out: 4, speed: 0.5 },
+        ],
+        30,
+      ),
+    ).toEqual([
+      { sourceId: "s1", in: 0, out: 3, frames: 60, outputStart: 0, speed: 1.5 },
+      { sourceId: "s1", in: 3, out: 4, frames: 60, outputStart: 2, speed: 0.5 },
     ]);
   });
 

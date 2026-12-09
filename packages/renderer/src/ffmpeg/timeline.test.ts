@@ -169,6 +169,43 @@ describe("timeline render", () => {
     expect(() => planRender([], [], "1080p")).toThrow("nothing on the timeline");
   });
 
+  it("plays a clip faster or slower, keeping the sound's pitch", () => {
+    const info = { durationSeconds: 60, width: 1080, height: 1920, hasAudio: true, fps: 30 };
+    const source = { id: "a", path: "/a.mov", info };
+    const plan = planRender(
+      [source],
+      [
+        { sourceId: "a", in: 0, out: 3, speed: 1.5 },
+        { sourceId: "a", in: 3, out: 4 },
+        { sourceId: "a", in: 4, out: 5, speed: 0.5 },
+      ],
+      "1080p",
+    );
+    // 3 s at 1.5x plays 2 s; 1 s at half speed plays 2 s.
+    expect(plan.parts[0]!.pieces).toEqual([
+      { in: 0, out: 3, frames: 60, speed: 1.5 },
+      { in: 3, out: 4, frames: 30 },
+      { in: 4, out: 5, frames: 60, speed: 0.5 },
+    ]);
+    const graph = partArgs(plan, plan.parts[0]!, source, "/out.nut");
+    const filters = graph[graph.indexOf("-filter_complex") + 1]!;
+    expect(filters).toContain("trim=start=0.000:end=3.000,setpts=(PTS-STARTPTS)/1.5,fps=30");
+    expect(filters).toContain("trim=start=3.000:end=4.000,setpts=PTS-STARTPTS,fps=30");
+    const pieces = soundPieces(plan);
+    expect(pieces.map((piece) => [piece.samples, piece.speed])).toEqual([
+      [96000, 1.5],
+      [48000, undefined],
+      [96000, 0.5],
+    ]);
+    const sound = soundArgs(pieces, [source], { lead: false, tail: false }, "/sound.wav");
+    const mix = sound[sound.indexOf("-filter_complex") + 1]!;
+    // The sped-up piece reads 1.5 times its output length of sound, plus half a crossfade.
+    expect(mix).toContain(
+      "[s0_0]atrim=start=0.000000:end=3.087500,asetpts=PTS-STARTPTS,atempo=1.5,apad=whole_len=97200",
+    );
+    expect(mix).toContain("asetpts=PTS-STARTPTS,atempo=0.5,");
+  });
+
   it("crossfades the sound over every join, centred on the cut", () => {
     const info = { durationSeconds: 60, width: 1080, height: 1920, hasAudio: true, fps: 30 };
     const sources = [
