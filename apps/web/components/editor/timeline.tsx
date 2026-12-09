@@ -3,7 +3,18 @@
 
 "use client";
 
-import { Captions, Film, Focus, Layers, Plus, Shapes, Type, Volume2, VolumeX } from "lucide-react";
+import {
+  ClosedCaptioningIcon,
+  FilmStripIcon,
+  MagnifyingGlassPlusIcon,
+  PlusIcon,
+  ShapesIcon,
+  SpeakerHighIcon,
+  SpeakerSlashIcon,
+  StackIcon,
+  TextTIcon,
+  type Icon,
+} from "@phosphor-icons/react";
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CaptionPage, Overlay, ShownZoom } from "@invook/schema/layer-math";
@@ -58,18 +69,31 @@ export function onCut(selection: Selection | null): selection is CutSelection {
 }
 
 const RULER_TOP = 4;
-const VIDEO_TOP = 24;
-const VIDEO_HEIGHT = 52;
-const AUDIO_TOP = VIDEO_TOP + VIDEO_HEIGHT + 6;
-const AUDIO_HEIGHT = 34;
-const TRACKS_BOTTOM = AUDIO_TOP + AUDIO_HEIGHT;
-/** Layer rows under the audio track, shown when the layer exists. */
+/** Layer rows sit above the video, as in phone editors, starting here. */
+const LANES_TOP = 26;
+/** A piece's pictures, then a band with the take's name, inside its blue frame. */
+const VIDEO_HEIGHT = 56;
+const THUMB_HEIGHT = 40;
+/** The take's sound, drawn under its pictures as part of the same clip. */
+const AUDIO_HEIGHT = 30;
 const LANE_GAP = 6;
-const CAPTION_HEIGHT = 22;
-const ZOOM_HEIGHT = 18;
+const CAPTION_HEIGHT = 24;
+const ZOOM_HEIGHT = 20;
+
+/** Each kind of track has its own colour, on the strip and on its button at the side. */
+const VIDEO_COLOR = "oklch(0.56 0.12 250)";
+const VIDEO_EDGE = "oklch(0.72 0.11 250)";
+const AUDIO_COLOR = "oklch(0.6 0.11 150)";
+const AUDIO_EDGE = "oklch(0.72 0.1 150)";
+const WAVE_COLOR = "oklch(0.32 0.07 150)";
+const CAPTION_COLOR = "oklch(0.54 0.09 40)";
+const TEXT_COLOR = "oklch(0.55 0.15 300)";
 const ZOOM_COLOR = "oklch(0.78 0.14 75)";
-const TEXT_COLOR = "oklch(0.72 0.12 265)";
-const MOTION_COLOR = "oklch(0.74 0.12 175)";
+const MOTION_COLOR = "oklch(0.7 0.11 185)";
+/** The selected piece's frame and trim handles. */
+const SELECT_COLOR = "oklch(0.87 0.17 92)";
+/** The column of track buttons, which the strip slides under. */
+const HEADER_CLASS = "w-12 sm:w-36";
 
 /** One layer track as a row under the audio, with its items placed through the cut. */
 export type LayerRow = {
@@ -80,24 +104,52 @@ export type LayerRow = {
 };
 
 type Lane = { readonly row: LayerRow; readonly top: number; readonly height: number };
-type Lanes = { readonly rows: readonly Lane[]; readonly height: number };
+type Lanes = {
+  readonly rows: readonly Lane[];
+  readonly videoTop: number;
+  readonly audioTop: number;
+  readonly tracksBottom: number;
+  readonly height: number;
+};
 
-/** Where each layer row sits, and the timeline's height with them. */
+/** How a layer row looks: its icon and colour, from what it holds. */
+function rowLook(row: LayerRow): {
+  readonly icon: Icon;
+  readonly color: string;
+  readonly ink: string;
+} {
+  if (row.overlays.some((overlay) => overlay.kind === "captions")) {
+    return { icon: ClosedCaptioningIcon, color: CAPTION_COLOR, ink: "#fff" };
+  }
+  if (row.overlays.some((overlay) => overlay.kind === "text")) {
+    return { icon: TextTIcon, color: TEXT_COLOR, ink: "#fff" };
+  }
+  if (row.overlays.length > 0) {
+    return { icon: ShapesIcon, color: MOTION_COLOR, ink: "rgba(0,0,0,0.85)" };
+  }
+  if (row.zooms.length > 0) {
+    return { icon: MagnifyingGlassPlusIcon, color: ZOOM_COLOR, ink: "rgba(0,0,0,0.85)" };
+  }
+  return { icon: StackIcon, color: "oklch(0.45 0 0)", ink: "#fff" };
+}
+
+/** Where each row sits: layer rows on top, then the video, then its sound. */
 function lanesFor(rows: readonly LayerRow[]): Lanes {
-  let bottom = TRACKS_BOTTOM;
+  let bottom = LANES_TOP - LANE_GAP;
   const lanes = rows.map((row) => {
     const top = bottom + LANE_GAP;
     const height = row.overlays.length > 0 ? CAPTION_HEIGHT : ZOOM_HEIGHT;
     bottom = top + height;
     return { row, top, height };
   });
-  return { rows: lanes, height: bottom + 10 };
+  const videoTop = lanes.length > 0 ? bottom + 10 : LANES_TOP;
+  const audioTop = videoTop + VIDEO_HEIGHT + 2;
+  const tracksBottom = audioTop + AUDIO_HEIGHT;
+  return { rows: lanes, videoTop, audioTop, tracksBottom, height: tracksBottom + 12 };
 }
 
 /** Width of a trim handle on the selected piece. */
 const HANDLE = 12;
-/** The audio track's colour, as in phone editors. */
-const AUDIO_COLOR = "oklch(0.62 0.24 350)";
 /** After the person scrolls, the playhead does not pull the strip back for this long. */
 const HOLD_MS = 250;
 
@@ -154,6 +206,7 @@ type TimelineProps = {
 export function Timeline(props: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const expected = useRef(0);
   const lastUser = useRef(0);
@@ -176,7 +229,13 @@ export function Timeline(props: TimelineProps) {
     const element = canvas.current;
     const box = scroller.current;
     if (element && box) {
-      paint(element, box.scrollLeft, box.clientWidth, latest.current);
+      paint(
+        element,
+        box.scrollLeft,
+        box.clientWidth,
+        header.current?.offsetWidth ?? 0,
+        latest.current,
+      );
     }
   }, []);
 
@@ -293,7 +352,7 @@ export function Timeline(props: TimelineProps) {
       current.onSelect(layerAt(strip, lane.row, x));
       return;
     }
-    if (y < VIDEO_TOP - 4 || y > TRACKS_BOTTOM + 4) {
+    if (y < rows.videoTop - 4 || y > rows.tracksBottom + 4) {
       current.onSelect(null);
       return;
     }
@@ -434,58 +493,109 @@ export function Timeline(props: TimelineProps) {
         </div>
       </div>
 
-      {/* Track buttons sit over the start of each track, as in phone editors. */}
+      {/* Track buttons in a solid column at the side; the strip slides under it. */}
       <div
-        className="pointer-events-none absolute left-0 flex w-12 flex-col items-center bg-linear-to-r from-background via-background/90 to-transparent"
-        style={{ top: VIDEO_TOP, height: lanes.height - 10 - VIDEO_TOP }}
+        ref={header}
+        className={`absolute top-0 left-0 z-10 border-r border-white/10 bg-background ${HEADER_CLASS}`}
+        style={{ height: lanes.height }}
       >
-        <span
-          className="grid w-full place-items-center text-muted-foreground"
-          style={{ height: VIDEO_HEIGHT }}
-          title="Video"
-        >
-          <Film className="size-4" />
-        </span>
-        <button
-          type="button"
-          className="pointer-events-auto mt-1.5 grid w-full place-items-center text-muted-foreground hover:text-foreground"
-          style={{ height: AUDIO_HEIGHT }}
-          aria-label={props.muted ? "Turn the preview sound on" : "Mute the preview"}
-          aria-pressed={props.muted}
-          onClick={props.onToggleMute}
-        >
-          {props.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
-        </button>
         {lanes.rows.map((lane) => {
-          const Icon = lane.row.overlays.some((overlay) => overlay.kind === "captions")
-            ? Captions
-            : lane.row.overlays.some((overlay) => overlay.kind === "text")
-              ? Type
-              : lane.row.overlays.length > 0
-                ? Shapes
-                : lane.row.zooms.length > 0
-                  ? Focus
-                  : Layers;
+          const look = rowLook(lane.row);
           return (
-            <span
+            <TrackButton
               key={lane.row.trackId}
-              className="grid w-full place-items-center text-muted-foreground"
-              style={{ height: lane.height, marginTop: LANE_GAP }}
-              title={lane.row.name}
-            >
-              <Icon className="size-3.5" />
-            </span>
+              top={lane.top}
+              height={lane.height}
+              icon={look.icon}
+              color={look.color}
+              ink={look.ink}
+              label={lane.row.name}
+            />
           );
         })}
+        <TrackButton
+          top={lanes.videoTop}
+          height={VIDEO_HEIGHT}
+          icon={FilmStripIcon}
+          color={VIDEO_COLOR}
+          ink="#fff"
+          label="Video"
+        />
+        <TrackButton
+          top={lanes.audioTop}
+          height={AUDIO_HEIGHT}
+          icon={props.muted ? SpeakerSlashIcon : SpeakerHighIcon}
+          color={AUDIO_COLOR}
+          ink="#fff"
+          label={props.muted ? "Sound off" : "Sound"}
+          muted={props.muted}
+          onClick={props.onToggleMute}
+          action={props.muted ? "Turn the preview sound on" : "Mute the preview"}
+        />
       </div>
       <Link
         href={props.addHref}
         aria-label="Add a video"
         className="absolute right-3 grid size-9 place-items-center rounded-lg bg-white text-black shadow-md transition-transform hover:scale-105"
-        style={{ top: VIDEO_TOP + (VIDEO_HEIGHT - 36) / 2 }}
+        style={{ top: lanes.videoTop + (VIDEO_HEIGHT - 36) / 2 }}
       >
-        <Plus className="size-5" />
+        <PlusIcon weight="bold" className="size-5" />
       </Link>
+    </div>
+  );
+}
+
+/** One track's button in the side column: a coloured chip, and its name on wider screens. */
+function TrackButton(props: {
+  readonly top: number;
+  readonly height: number;
+  readonly icon: Icon;
+  readonly color: string;
+  readonly ink: string;
+  readonly label: string;
+  readonly muted?: boolean;
+  readonly onClick?: () => void;
+  /** What clicking does, for screen readers; without it the button is only a label. */
+  readonly action?: string;
+}) {
+  const Glyph = props.icon;
+  const size = Math.min(24, props.height);
+  const content = (
+    <>
+      <span
+        className="grid shrink-0 place-items-center rounded-md"
+        style={{
+          width: size,
+          height: size,
+          background: props.muted ? "transparent" : props.color,
+          color: props.muted ? props.color : props.ink,
+          boxShadow: props.muted ? `inset 0 0 0 1.5px ${props.color}` : undefined,
+        }}
+      >
+        <Glyph weight="bold" className="size-3.5" />
+      </span>
+      <span className="hidden min-w-0 truncate text-[11px] font-medium text-muted-foreground sm:block">
+        {props.label}
+      </span>
+    </>
+  );
+  const place =
+    "absolute inset-x-0 flex items-center justify-center gap-2 px-2 sm:justify-start sm:px-3";
+  return props.onClick ? (
+    <button
+      type="button"
+      className={`${place} hover:bg-white/5`}
+      style={{ top: props.top, height: props.height }}
+      aria-label={props.action}
+      aria-pressed={props.muted}
+      title={props.action}
+      onClick={props.onClick}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={place} style={{ top: props.top, height: props.height }} title={props.label}>
+      {content}
     </div>
   );
 }
@@ -496,8 +606,24 @@ function movedSpan(active: Extract<Drag, { mode: "edge" }>, cut: Cut): Span | un
   if (!original) {
     return undefined;
   }
-  const anchor = active.side === "start" ? original.end : original.start;
-  return cut.kept[active.source.id]?.find((span) => anchor >= span.start && anchor <= span.end);
+  return spanHolding(cut.kept[active.source.id] ?? [], active.side, original);
+}
+
+/**
+ * The span that still holds the side of `original` an edge drag did not move.
+ * Split parts touch, so the anchor must sit inside the span, not on its far edge.
+ */
+export function spanHolding(
+  spans: readonly Span[],
+  side: "start" | "end",
+  original: Span,
+): Span | undefined {
+  const anchor = side === "start" ? original.end : original.start;
+  return spans.find((span) =>
+    side === "start"
+      ? anchor > span.start && anchor <= span.end
+      : anchor >= span.start && anchor < span.end,
+  );
 }
 
 type State = {
@@ -575,7 +701,7 @@ function selectedSegment(state: State): Segment | null {
 /** A trim handle of the selected piece under a strip position, if any. */
 function handleAt(state: State, x: number, y: number): EdgeSelection | null {
   const segment = selectedSegment(state);
-  if (!segment || y < VIDEO_TOP - 6 || y > TRACKS_BOTTOM + 6) {
+  if (!segment || y < state.lanes.videoTop - 6 || y > state.lanes.tracksBottom + 6) {
     return null;
   }
   const reach = 6;
@@ -621,7 +747,14 @@ function colors(element: HTMLElement): Colors {
   };
 }
 
-function paint(element: HTMLCanvasElement, scroll: number, width: number, state: State): void {
+/** Draw the strip. `inset` is how much of its left side the track buttons cover. */
+function paint(
+  element: HTMLCanvasElement,
+  scroll: number,
+  width: number,
+  inset: number,
+  state: State,
+): void {
   const ratio = window.devicePixelRatio || 1;
   const height = state.lanes.height;
   const pixelWidth = Math.max(1, Math.round(width * ratio));
@@ -635,14 +768,21 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
     return;
   }
   const palette = colors(element);
-  const { props, layout, sourceById } = state;
+  const { props, layout, sourceById, lanes } = state;
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   context.font = "10px ui-sans-serif, system-ui, sans-serif";
   context.textBaseline = "middle";
   const center = width / 2;
   const toScreen = (x: number) => x - scroll + center;
-  const visible = (left: number, size: number) => left < width && left + size > 0;
+  const visible = (left: number, size: number) => left < width && left + size > inset;
+
+  // Each track's lane, faintly, so its empty stretches still read as a track.
+  context.fillStyle = "rgba(255,255,255,0.035)";
+  for (const lane of lanes.rows) {
+    context.fillRect(0, lane.top - 2, width, lane.height + 4);
+  }
+  context.fillRect(0, lanes.videoTop - 3, width, lanes.tracksBottom - lanes.videoTop + 6);
 
   // Ruler: finished-video time over the parts that play, a label then a dot.
   const step = tickStep(props.pixelsPerSecond);
@@ -687,18 +827,18 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
         continue;
       }
       if (segment.kind === "kept") {
-        drawPiece(context, source, segment, left, width);
+        drawPiece(context, lanes, source, segment, left, width, inset);
       } else if (props.showRemoved) {
-        drawCutPart(context, source, segment, left, width, palette.destructive);
+        drawCutPart(context, lanes, source, segment, left, width, palette.destructive);
       } else {
         // A folded cut part: a red mark between the pieces.
         context.fillStyle = palette.destructive;
         roundRect(
           context,
           left + segment.width / 2 - 1.5,
-          VIDEO_TOP + 8,
+          lanes.videoTop + 8,
           3,
-          TRACKS_BOTTOM - VIDEO_TOP - 16,
+          lanes.tracksBottom - lanes.videoTop - 16,
           2,
         );
         context.fill();
@@ -715,9 +855,9 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
         roundRect(
           context,
           left - 1,
-          VIDEO_TOP - 3,
+          lanes.videoTop - 3,
           segment.width + 2,
-          TRACKS_BOTTOM - VIDEO_TOP + 6,
+          lanes.tracksBottom - lanes.videoTop + 6,
           7,
         );
         context.stroke();
@@ -728,29 +868,33 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
       const left = toScreen(block.x);
       const label = String(block.take);
       context.fillStyle = "rgba(0,0,0,0.72)";
-      roundRect(context, left + 4, VIDEO_TOP + 4, 16, 16, 8);
+      roundRect(context, left + 5, lanes.videoTop + 5, 16, 16, 8);
       context.fill();
       context.fillStyle = "#fff";
-      context.fillText(label, left + 12 - context.measureText(label).width / 2, VIDEO_TOP + 12.5);
+      context.fillText(
+        label,
+        left + 13 - context.measureText(label).width / 2,
+        lanes.videoTop + 13.5,
+      );
     }
   }
 
-  // The selected piece: a white frame with a trim handle at each end.
+  // The selected piece: a yellow frame with a trim handle at each end, as in phone editors.
   const selected = selectedSegment(state);
   if (selected) {
     const left = toScreen(selected.x);
-    const top = VIDEO_TOP - 3;
-    const height = TRACKS_BOTTOM - VIDEO_TOP + 6;
-    context.strokeStyle = "#fff";
-    context.lineWidth = 2;
-    context.strokeRect(left, top + 1, selected.width, height - 2);
+    const top = lanes.videoTop - 3;
+    const height = lanes.tracksBottom - lanes.videoTop + 6;
+    context.strokeStyle = SELECT_COLOR;
+    context.lineWidth = 3;
+    context.strokeRect(left, top + 1.5, selected.width, height - 3);
     const active = props.selection?.kind === "edge" ? props.selection.side : null;
     for (const side of ["start", "end"] as const) {
       const x = side === "start" ? left - HANDLE : left + selected.width;
-      context.fillStyle = active === side ? palette.primary : "#fff";
+      context.fillStyle = active === side ? "#fff" : SELECT_COLOR;
       roundRect(context, x, top, HANDLE, height, side === "start" ? [6, 0, 0, 6] : [0, 6, 6, 0]);
       context.fill();
-      context.fillStyle = "#111";
+      context.fillStyle = "rgba(0,0,0,0.75)";
       roundRect(context, x + HANDLE / 2 - 1, top + height / 2 - 9, 2, 18, 1);
       context.fill();
     }
@@ -758,9 +902,16 @@ function paint(element: HTMLCanvasElement, scroll: number, width: number, state:
 
   drawLayers(context, state, toScreen, width);
 
-  // The playhead, fixed in the middle.
+  // The playhead, fixed in the middle, with a small head on the ruler.
+  const middle = Math.round(center);
   context.fillStyle = "#fff";
-  roundRect(context, Math.round(center) - 1, RULER_TOP + 13, 2, height - RULER_TOP - 15, 1);
+  roundRect(context, middle - 1, RULER_TOP + 14, 2, height - RULER_TOP - 16, 1);
+  context.fill();
+  context.beginPath();
+  context.moveTo(middle - 5, RULER_TOP + 11);
+  context.lineTo(middle + 5, RULER_TOP + 11);
+  context.lineTo(middle, RULER_TOP + 17);
+  context.closePath();
   context.fill();
 }
 
@@ -773,6 +924,8 @@ function drawLayers(
 ): void {
   const { props, layout, lanes } = state;
   const selection = props.selection;
+  context.save();
+  context.font = "600 10px ui-sans-serif, system-ui, sans-serif";
   for (const { row, top, height } of lanes.rows) {
     for (const overlay of row.overlays) {
       if (overlay.kind === "text" || overlay.kind === "motion") {
@@ -806,9 +959,11 @@ function drawLayers(
           selection?.kind === "caption" &&
           selection.itemId === overlay.item.id &&
           Math.abs(selection.start - page.start) < 0.001;
-        context.fillStyle = selected ? "rgba(255,255,255,0.32)" : "rgba(255,255,255,0.14)";
+        context.globalAlpha = selected ? 1 : 0.92;
+        context.fillStyle = CAPTION_COLOR;
         roundRect(context, left + 1, top, size, height, 5);
         context.fill();
+        context.globalAlpha = 1;
         if (selected) {
           context.strokeStyle = "#fff";
           context.lineWidth = 1.5;
@@ -818,7 +973,7 @@ function drawLayers(
           context.save();
           roundRect(context, left + 1, top, size, height, 5);
           context.clip();
-          context.fillStyle = "rgba(255,255,255,0.9)";
+          context.fillStyle = "rgba(255,255,255,0.95)";
           context.fillText(
             page.words.map((word) => word.text).join(" "),
             left + 6,
@@ -843,6 +998,7 @@ function drawLayers(
       });
     }
   }
+  context.restore();
 }
 
 /** A layer item's block on its row, with a label when it fits. */
@@ -864,7 +1020,7 @@ function drawBlock(
   if (block.left > block.width || block.left + size < 0) {
     return;
   }
-  context.globalAlpha = block.selected ? 1 : 0.78;
+  context.globalAlpha = block.selected ? 1 : 0.9;
   context.fillStyle = block.color;
   roundRect(context, block.left + 1, block.top, size, block.height, 5);
   context.fill();
@@ -884,33 +1040,68 @@ function drawBlock(
   }
 }
 
-/** A kept piece: thumbnails on the video track and the waveform on the audio track. */
+/**
+ * A kept piece: thumbnails and the take's name in a blue frame, and its sound
+ * in green under it.
+ */
 function drawPiece(
   context: CanvasRenderingContext2D,
+  lanes: Lanes,
   source: TimelineSource,
   segment: Segment,
   left: number,
   width: number,
+  inset: number,
 ): void {
-  // A hairline between neighbouring pieces shows where each cut is.
+  // A hairline between neighbouring pieces shows where each cut or split is.
   const x = left + 1;
   const w = Math.max(1, segment.width - 2);
-  context.save();
-  roundRect(context, x, VIDEO_TOP, w, VIDEO_HEIGHT, 6);
-  context.clip();
-  context.fillStyle = "#262626";
-  context.fillRect(x, VIDEO_TOP, w, VIDEO_HEIGHT);
-  drawFilmstrip(context, source, segment, left, width, 1);
-  context.restore();
-  context.fillStyle = AUDIO_COLOR;
-  roundRect(context, x, AUDIO_TOP, w, AUDIO_HEIGHT, 6);
+  const top = lanes.videoTop;
+  context.fillStyle = VIDEO_COLOR;
+  roundRect(context, x, top, w, VIDEO_HEIGHT, [6, 6, 2, 2]);
   context.fill();
-  drawWave(context, source, segment, left, width, "rgba(255,255,255,0.85)");
+  if (w > 6) {
+    context.save();
+    roundRect(context, x + 2, top + 2, w - 4, THUMB_HEIGHT - 2, [4, 4, 1, 1]);
+    context.clip();
+    context.fillStyle = "#1c1c1c";
+    context.fillRect(x + 2, top + 2, w - 4, THUMB_HEIGHT - 2);
+    drawFilmstrip(context, source, segment, left, width, top + 2, THUMB_HEIGHT - 2, 1);
+    context.restore();
+  }
+  context.strokeStyle = VIDEO_EDGE;
+  context.lineWidth = 1;
+  roundRect(context, x + 0.5, top + 0.5, w - 1, VIDEO_HEIGHT - 1, [6, 6, 2, 2]);
+  context.stroke();
+  if (w > 30) {
+    // The take's name, kept in view while the piece's start is under the track buttons.
+    const band = VIDEO_HEIGHT - THUMB_HEIGHT;
+    context.save();
+    context.beginPath();
+    context.rect(x + 2, top + THUMB_HEIGHT, w - 4, band);
+    context.clip();
+    context.font = "600 10px ui-sans-serif, system-ui, sans-serif";
+    context.fillStyle = "#fff";
+    context.fillText(
+      source.filename.replace(/\.[^.]+$/, ""),
+      Math.max(x + 6, inset + 6),
+      top + THUMB_HEIGHT + band / 2 + 0.5,
+    );
+    context.restore();
+  }
+  context.fillStyle = AUDIO_COLOR;
+  roundRect(context, x, lanes.audioTop, w, AUDIO_HEIGHT, [2, 2, 6, 6]);
+  context.fill();
+  context.strokeStyle = AUDIO_EDGE;
+  roundRect(context, x + 0.5, lanes.audioTop + 0.5, w - 1, AUDIO_HEIGHT - 1, [2, 2, 6, 6]);
+  context.stroke();
+  drawWave(context, lanes, source, segment, left, width, WAVE_COLOR);
 }
 
 /** A cut part drawn to scale: dimmed, hatched red, and labelled with what it held. */
 function drawCutPart(
   context: CanvasRenderingContext2D,
+  lanes: Lanes,
   source: TimelineSource,
   segment: Segment,
   left: number,
@@ -918,18 +1109,18 @@ function drawCutPart(
   red: string,
 ): void {
   for (const [top, height] of [
-    [VIDEO_TOP, VIDEO_HEIGHT],
-    [AUDIO_TOP, AUDIO_HEIGHT],
+    [lanes.videoTop, VIDEO_HEIGHT],
+    [lanes.audioTop, AUDIO_HEIGHT],
   ] as const) {
     context.save();
     roundRect(context, left + 1, top, segment.width - 2, height, 6);
     context.clip();
     context.fillStyle = "#171717";
     context.fillRect(left, top, segment.width, height);
-    if (top === VIDEO_TOP) {
-      drawFilmstrip(context, source, segment, left, width, 0.22);
+    if (top === lanes.videoTop) {
+      drawFilmstrip(context, source, segment, left, width, top, height, 0.22);
     } else {
-      drawWave(context, source, segment, left, width, "rgba(255,255,255,0.25)");
+      drawWave(context, lanes, source, segment, left, width, "rgba(255,255,255,0.25)");
     }
     stripes(context, left, top, segment.width, height, red);
     context.restore();
@@ -943,19 +1134,22 @@ function drawCutPart(
   if (textWidth + 12 < segment.width) {
     const x = left + (segment.width - textWidth) / 2;
     context.fillStyle = "rgba(0,0,0,0.7)";
-    roundRect(context, x - 5, VIDEO_TOP + 5, textWidth + 10, 15, 7);
+    roundRect(context, x - 5, lanes.videoTop + 5, textWidth + 10, 15, 7);
     context.fill();
     context.fillStyle = red;
-    context.fillText(label, x, VIDEO_TOP + 12.5);
+    context.fillText(label, x, lanes.videoTop + 12.5);
   }
 }
 
+/** A segment's thumbnails, in a band from `top` that is `height` tall. */
 function drawFilmstrip(
   context: CanvasRenderingContext2D,
   source: TimelineSource,
   segment: Segment,
   left: number,
   width: number,
+  top: number,
+  height: number,
   alpha: number,
 ): void {
   const strip = source.filmstrip;
@@ -963,7 +1157,7 @@ function drawFilmstrip(
     return;
   }
   const length = segment.end - segment.start;
-  const thumb = (VIDEO_HEIGHT * strip.tileWidth) / strip.tileHeight;
+  const thumb = (height * strip.tileWidth) / strip.tileHeight;
   // Start at the first thumbnail slot that can be seen.
   const skipped = Math.max(0, Math.floor(-left / thumb));
   context.globalAlpha = alpha;
@@ -977,9 +1171,9 @@ function drawFilmstrip(
       strip.tileWidth,
       strip.tileHeight,
       x,
-      VIDEO_TOP,
+      top,
       thumb,
-      VIDEO_HEIGHT,
+      height,
     );
   }
   context.globalAlpha = 1;
@@ -1002,6 +1196,7 @@ function tileAt(times: readonly number[], time: number): number {
 
 function drawWave(
   context: CanvasRenderingContext2D,
+  lanes: Lanes,
   source: TimelineSource,
   segment: Segment,
   left: number,
@@ -1015,8 +1210,8 @@ function drawWave(
   const length = segment.end - segment.start;
   const from = Math.max(0, Math.floor(left) + 2);
   const to = Math.min(width, Math.ceil(left + segment.width) - 2);
-  const middle = AUDIO_TOP + AUDIO_HEIGHT / 2;
-  const reach = AUDIO_HEIGHT / 2 - 5;
+  const middle = lanes.audioTop + AUDIO_HEIGHT / 2;
+  const reach = AUDIO_HEIGHT / 2 - 4;
   context.fillStyle = color;
   for (let x = from; x < to; x += 2) {
     const t0 = segment.start + ((x - left) / segment.width) * length;

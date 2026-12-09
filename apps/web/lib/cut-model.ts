@@ -24,7 +24,10 @@ export type Cut = {
   readonly pieces: readonly Piece[];
   /** Every video: the ones that play, in the order they first play, then the rest. */
   readonly order: readonly string[];
-  /** Each video's kept spans, in source order: its pieces, sorted. */
+  /**
+   * Each video's kept spans, in source order: its pieces, sorted. Pieces that
+   * touch are one stretch split by hand, so each part can be trimmed or removed alone.
+   */
   readonly kept: Readonly<Record<string, readonly Span[]>>;
 };
 
@@ -40,7 +43,7 @@ export type Word = {
 
 /** No kept span is made shorter than this by dragging an edge. */
 export const MIN_SPAN_SECONDS = 0.1;
-/** Spans closer than this are one span. */
+/** Spans closer than this touch: a split, not a cut. */
 const TOUCH_SECONDS = 0.001;
 /** Gaps shorter than this are not drawn or offered back. */
 const MIN_GAP_SECONDS = 0.01;
@@ -49,6 +52,7 @@ export function cutFromClips(sources: readonly CutSource[], clips: readonly CutC
   const durations = new Map(sources.map((source) => [source.id, source.durationSeconds]));
   return makeCut(
     sources.map((source) => source.id),
+    true,
     clips.flatMap((clip) => {
       const duration = durations.get(clip.sourceId);
       return duration === undefined
@@ -177,8 +181,8 @@ export function gapsOf(cut: Cut, source: CutSource): Span[] {
 /**
  * Move one edge of a kept span to a source time. It stops at the video's
  * neighbouring spans and its ends, and never makes the span shorter than
- * MIN_SPAN_SECONDS. An edge moved onto the span that plays next to it joins
- * the two.
+ * MIN_SPAN_SECONDS. An edge dragged across a cut onto the span that plays next
+ * to it joins the two; parts split by hand already touch and stay apart.
  */
 export function moveEdge(
   cut: Cut,
@@ -202,12 +206,52 @@ export function moveEdge(
           end: clamp(time, span.start + MIN_SPAN_SECONDS, next?.start ?? source.durationSeconds),
         };
   const at = pieceAt(cut, source.id, index);
-  return withPieces(
-    cut,
-    cut.pieces.map((piece, position) =>
-      position === at ? { sourceId: source.id, ...moved } : piece,
-    ),
+  const pieces = cut.pieces.map((piece, position) =>
+    position === at ? { sourceId: source.id, ...moved } : piece,
   );
+  const neighbour = side === "end" ? next : previous;
+  const partner = pieceAt(cut, source.id, side === "end" ? index + 1 : index - 1);
+  const closes =
+    neighbour !== undefined &&
+    partner === at + (side === "end" ? 1 : -1) &&
+    (side === "end"
+      ? span.end < neighbour.start - TOUCH_SECONDS && moved.end >= neighbour.start - TOUCH_SECONDS
+      : span.start > neighbour.end + TOUCH_SECONDS && moved.start <= neighbour.end + TOUCH_SECONDS);
+  if (!closes) {
+    return withPieces(cut, pieces);
+  }
+  const first = Math.min(at, partner);
+  const joined = {
+    sourceId: source.id,
+    start: Math.min(moved.start, neighbour.start),
+    end: Math.max(moved.end, neighbour.end),
+  };
+  return withPieces(cut, [...pieces.slice(0, first), joined, ...pieces.slice(first + 2)]);
+}
+
+/**
+ * Split the piece under a source time in two, so either part can be trimmed or
+ * removed on its own. Null when the time is not inside a piece, or so close to
+ * an edge that a part would be shorter than MIN_SPAN_SECONDS.
+ */
+export function splitSpan(cut: Cut, sourceId: string, time: number): Cut | null {
+  const at = round3(time);
+  const position = cut.pieces.findIndex(
+    (piece) =>
+      piece.sourceId === sourceId &&
+      at >= piece.start + MIN_SPAN_SECONDS &&
+      at <= piece.end - MIN_SPAN_SECONDS,
+  );
+  const piece = cut.pieces[position];
+  if (!piece) {
+    return null;
+  }
+  return withPieces(cut, [
+    ...cut.pieces.slice(0, position),
+    { sourceId, start: piece.start, end: at },
+    { sourceId, start: at, end: piece.end },
+    ...cut.pieces.slice(position + 1),
+  ]);
 }
 
 /** The edge's time after stepping whole frames, snapped to the video's frame grid. */
@@ -222,8 +266,9 @@ export function frameSeconds(source: CutSource): number {
 
 /**
  * Put a removed part back: it plays after the piece that ends where it
- * starts, or before the piece that starts where it ends. A video that plays
- * nothing plays again from the end of the cut.
+ * starts, or before the piece that starts where it ends, and joins the two when
+ * they play one after the other. A video that plays nothing plays again from
+ * the end of the cut.
  */
 export function restoreGap(cut: Cut, sourceId: string, gap: Span): Cut {
   const pieces = [...cut.pieces];
@@ -233,7 +278,9 @@ export function restoreGap(cut: Cut, sourceId: string, gap: Span): Cut {
   const after = pieces.findIndex(
     (piece) => piece.sourceId === sourceId && Math.abs(piece.start - gap.end) <= TOUCH_SECONDS,
   );
-  if (before !== -1) {
+  if (before !== -1 && after === before + 1) {
+    pieces.splice(before, 2, { ...pieces[before]!, end: pieces[after]!.end });
+  } else if (before !== -1) {
     pieces[before] = { ...pieces[before]!, end: gap.end };
   } else if (after !== -1) {
     pieces[after] = { ...pieces[after]!, start: gap.start };
@@ -502,15 +549,17 @@ export function segmentTime(segment: Segment, x: number): number {
 }
 
 function withPieces(cut: Cut, pieces: readonly Piece[]): Cut {
-  return makeCut(cut.order, pieces);
+  return makeCut(cut.order, false, pieces);
 }
 
 /**
  * A cut from pieces in playing order. Sound already played is not played
  * again: a piece loses the part an earlier piece of its video covers. Pieces
- * that play one after the other and continue each other in the video join.
+ * that play one after the other and continue each other in the video join when
+ * `join` is set, as the server joins them when it saves; an edit in the editor
+ * keeps them apart, as a split, so each part can be trimmed or removed alone.
  */
-function makeCut(videos: readonly string[], pieces: readonly Piece[]): Cut {
+function makeCut(videos: readonly string[], join: boolean, pieces: readonly Piece[]): Cut {
   const covered = new Map<string, Span[]>();
   const kept: Piece[] = [];
   for (const piece of pieces) {
@@ -520,14 +569,18 @@ function makeCut(videos: readonly string[], pieces: readonly Piece[]): Cut {
     }
     for (const part of parts.filter((item) => item.end - item.start > TOUCH_SECONDS)) {
       const last = kept.at(-1);
-      if (
-        last &&
+      const touches =
+        last !== undefined &&
         last.sourceId === piece.sourceId &&
-        Math.abs(part.start - last.end) <= TOUCH_SECONDS
-      ) {
+        Math.abs(part.start - last.end) <= TOUCH_SECONDS;
+      if (touches && join) {
         kept[kept.length - 1] = { ...last, end: part.end };
       } else {
-        kept.push({ sourceId: piece.sourceId, ...part });
+        kept.push({
+          sourceId: piece.sourceId,
+          start: touches ? last.end : part.start,
+          end: part.end,
+        });
       }
       covered.set(piece.sourceId, [...(covered.get(piece.sourceId) ?? []), part]);
     }

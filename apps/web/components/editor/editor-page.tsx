@@ -4,42 +4,37 @@
 "use client";
 
 import {
-  ArrowLeft,
-  ArrowRight,
-  Captions,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  Flag,
-  FlagOff,
-  EyeOff,
-  Focus,
-  LoaderCircle,
-  Maximize2,
-  Minus,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  Redo2,
-  RotateCcw,
-  Scissors,
-  Sparkles,
-  Trash2,
-  TrendingUp,
-  Shapes,
-  SlidersHorizontal,
-  Type,
-  Undo2,
-  Upload,
-  WandSparkles,
-  X,
-  Zap,
-  ZoomIn,
-  ZoomOut,
-  type LucideIcon,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowLineLeftIcon,
+  ArrowLineRightIcon,
+  ArrowRightIcon,
+  ArrowUUpLeftIcon,
+  ArrowUUpRightIcon,
+  CaretDoubleLeftIcon,
+  CaretDoubleRightIcon,
+  CaretLeftIcon,
+  CircleNotchIcon,
+  ClosedCaptioningIcon,
+  DownloadSimpleIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  LightningIcon,
+  MinusIcon,
+  PaletteIcon,
+  PauseIcon,
+  PencilSimpleIcon,
+  PlayIcon,
+  PlusCircleIcon,
+  PlusIcon,
+  ScissorsIcon,
+  SlidersHorizontalIcon,
+  TextTIcon,
+  TrashIcon,
+  TrendUpIcon,
+  XIcon,
+  type Icon,
+} from "@phosphor-icons/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -56,27 +51,20 @@ import {
   CAPTION_PRESETS,
   CAPTION_STYLES,
   DEFAULT_CAPTION_POSITION,
-  DEFAULT_ZOOM_FOCUS,
-  DEFAULT_ZOOM_SCALE,
   ID_PREFIX,
   TRACK_NAMES,
   addItems,
   captionWordsFrom,
   captionsItem,
-  planZooms,
-  removeItems,
   renderPlan,
   replaceCaptionText,
   replaceItem,
   setCaptions,
-  setZooms,
   TEXT_PRESETS,
   TEXT_STYLES,
   allItems,
   freshIds,
   textDraft,
-  zoomItems,
-  zoomsWithIds,
   type CaptionStyle,
   type CaptionsItem,
   type LayerItem,
@@ -89,19 +77,13 @@ import {
   type TextStyle,
   type ZoomItem,
 } from "@invook/schema/layer-math";
-import { MOTION_LIBRARY, type LibraryMotion } from "@invook/schema/motion-library";
-import {
-  TEMPLATES,
-  TEMPLATE_NAMES,
-  applyTemplate,
-  type TemplateName,
-} from "@invook/schema/templates";
 import { Button } from "@invook/ui/components/button";
 import { cn } from "@invook/ui/lib/utils";
 import { LayerOverlay } from "@/components/editor/layer-overlay";
 import {
   Timeline,
   clockLabel,
+  spanHolding,
   type LayerRow,
   type Selection,
   type TimelineSource,
@@ -137,6 +119,7 @@ import {
   restoreGap,
   sameCut,
   sourceToOutput,
+  splitSpan,
   stepFrames,
   stretchPlace,
   stretchesOf,
@@ -202,7 +185,8 @@ export function EditorPage() {
   const history = useRef<{ past: Snapshot[]; future: Snapshot[] }>({ past: [], future: [] });
   const [, setHistoryVersion] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [showRemoved, setShowRemoved] = useState(true);
+  // Cut parts fold to a red mark, as a phone editor shows a clean timeline; Cut parts shows them.
+  const [showRemoved, setShowRemoved] = useState(false);
   const [zoom, setZoom] = useState(20);
   const [peaks, setPeaks] = useState<Record<string, TimelineSource["peaks"]>>({});
   const [strips, setStrips] = useState<Record<string, Filmstrip>>({});
@@ -223,8 +207,6 @@ export function EditorPage() {
     | null
   >(null);
   const [textStyleSheet, setTextStyleSheet] = useState<string | null>(null);
-  const [motionSheet, setMotionSheet] = useState(false);
-  const [templateSheet, setTemplateSheet] = useState(false);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const clock = useMemo(() => createTimeStore(), []);
@@ -276,7 +258,8 @@ export function EditorPage() {
   }, []);
 
   const fitZoom = useCallback((state: EditorState, nextCut: Cut, removed: boolean) => {
-    const width = (timelineBox.current?.clientWidth ?? 390) * 0.86;
+    // A tab still loading in the background can report no width yet.
+    const width = (timelineBox.current?.clientWidth || 390) * 0.86;
     const seconds = removed
       ? state.sources.reduce((total, source) => total + source.durationSeconds, 0)
       : cutDuration(nextCut);
@@ -553,7 +536,6 @@ export function EditorPage() {
   const livePlan = useMemo(() => renderPlan(playedSpans(cut), layers), [cut, layers]);
   const layerRows = useMemo(() => rowsOf(livePlan), [livePlan]);
   const captions = useMemo(() => captionsItem(layers), [layers]);
-  const zooms = useMemo(() => zoomItems(layers), [layers]);
   /** Every word the speech service heard, ready to become captions. */
   const transcriptWords = useMemo(
     () =>
@@ -623,61 +605,6 @@ export function EditorPage() {
       }
     },
     [commitLayers, plan],
-  );
-
-  const toggleAutoZoom = useCallback(() => {
-    if (zoomItems(layersRef.current).length > 0) {
-      commitLayers(setZooms(layersRef.current, []), null);
-      return;
-    }
-    const planned = planZooms(
-      playedSpans(committedRef.current),
-      transcriptWords.length > 0 ? transcriptWords : null,
-    );
-    if (planned.length === 0) {
-      setNotice(
-        "Auto zoom changes the framing from one clip to the next, and this cut is one clip. Tap a piece and choose Zoom to add one.",
-      );
-      return;
-    }
-    commitLayers(setZooms(layersRef.current, planned));
-  }, [commitLayers, transcriptWords]);
-
-  /** Zoom in on a piece, or take its zooms away. */
-  const togglePieceZoom = useCallback(
-    (sourceId: string, index: number) => {
-      const span = committedRef.current.kept[sourceId]?.[index];
-      if (!span) {
-        return;
-      }
-      const over = zoomItems(layersRef.current).filter(
-        (zoom) =>
-          zoom.sourceId === sourceId &&
-          zoom.end > span.start + 0.01 &&
-          zoom.start < span.end - 0.01,
-      );
-      if (over.length > 0) {
-        commitLayers(removeItems(layersRef.current, new Set(over.map((zoom) => zoom.id))));
-        return;
-      }
-      const [added] = zoomsWithIds(layersRef.current, [
-        {
-          kind: "zoom",
-          sourceId,
-          start: span.start,
-          end: span.end,
-          scale: DEFAULT_ZOOM_SCALE,
-          x: DEFAULT_ZOOM_FOCUS.x,
-          y: DEFAULT_ZOOM_FOCUS.y,
-          motion: "punch",
-        },
-      ]);
-      commitLayers(addItems(layersRef.current, [added!], { trackName: TRACK_NAMES.zoom }), {
-        kind: "item",
-        id: added!.id,
-      });
-    },
-    [commitLayers],
   );
 
   /** Change or delete (null) one item, keeping it selected. */
@@ -753,67 +680,6 @@ export function EditorPage() {
     [updateItem],
   );
 
-  /** Lay out a template's look over the cut, in place of the layers there were. */
-  const pickTemplate = useCallback(
-    (template: TemplateName, name: string) => {
-      if (
-        layersRef.current.length > 0 &&
-        !window.confirm("Replace your captions, zooms, text and motion with this template?")
-      ) {
-        return;
-      }
-      const tracks = applyTemplate({
-        template,
-        spans: playedSpans(committedRef.current),
-        words: transcriptWords.length > 0 ? transcriptWords : null,
-        name,
-      });
-      if (tracks.length === 0) {
-        setNotice("There is nothing in the cut for this template to work with yet.");
-        return;
-      }
-      commitLayers(tracks, null);
-      setTemplateSheet(false);
-    },
-    [commitLayers, transcriptWords],
-  );
-
-  /** Add a motion graphic from the library at the playhead. */
-  const addMotion = useCallback(
-    (motion: LibraryMotion) => {
-      const found = outputToSource(
-        placeCut(committedRef.current),
-        engine.current?.currentTime() ?? 0,
-      );
-      const source = found ? sourceById.get(found.span.sourceId) : undefined;
-      if (!found || !source) {
-        return;
-      }
-      engine.current?.pause();
-      const start = Math.round(Math.min(found.time, source.durationSeconds - 0.5) * 1000) / 1000;
-      const [id] = freshIds(
-        allItems(layersRef.current).map((item) => item.id),
-        ID_PREFIX.motion,
-      );
-      const item: MotionItem = {
-        id: id!,
-        kind: "motion",
-        name: motion.name,
-        code: motion.code,
-        params: motion.params,
-        sourceId: source.id,
-        start,
-        end: Math.round(Math.min(source.durationSeconds, start + motion.seconds) * 1000) / 1000,
-      };
-      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.motion }), {
-        kind: "item",
-        id: item.id,
-      });
-      setMotionSheet(false);
-    },
-    [commitLayers, sourceById],
-  );
-
   const removePiece = useCallback(
     (sourceId: string, index: number) => {
       if (pieces <= 1) {
@@ -825,6 +691,28 @@ export function EditorPage() {
     [commit, pieces],
   );
 
+  /** Split the piece under the playhead in two, and select the part after the split. */
+  const splitAtPlayhead = useCallback(() => {
+    const found = outputToSource(
+      placeCut(committedRef.current),
+      engine.current?.currentTime() ?? 0,
+    );
+    if (!found) {
+      return;
+    }
+    engine.current?.pause();
+    const next = splitSpan(committedRef.current, found.span.sourceId, found.time);
+    if (!next) {
+      setNotice("Move the playhead further inside a piece to split it there.");
+      return;
+    }
+    const at = Math.round(found.time * 1000) / 1000;
+    const index = (next.kept[found.span.sourceId] ?? []).findIndex(
+      (span) => Math.abs(span.start - at) < 0.0005,
+    );
+    commit(next, index === -1 ? null : { kind: "kept", sourceId: found.span.sourceId, index });
+  }, [commit]);
+
   /** Play the selected piece's stretch one place earlier or later, keeping the piece selected. */
   const moveSelected = useCallback(
     (sourceId: string, index: number, step: -1 | 1) => {
@@ -834,7 +722,7 @@ export function EditorPage() {
       if (!span || next === before) {
         return;
       }
-      // Moving can join the piece to a neighbour from the same take, which renumbers it.
+      // Moving can renumber the piece among its take's spans; find it again by its middle.
       const middle = (span.start + span.end) / 2;
       const at = (next.kept[sourceId] ?? []).findIndex(
         (item) => middle >= item.start && middle <= item.end,
@@ -873,11 +761,9 @@ export function EditorPage() {
       }
       const time = stepFrames(selection.side === "start" ? span.start : span.end, source, frames);
       const next = moveEdge(committedRef.current, source, selection.index, selection.side, time);
-      const anchor = selection.side === "start" ? span.end : span.start;
-      const index = (next.kept[selection.sourceId] ?? []).findIndex(
-        (item) => anchor >= item.start && anchor <= item.end,
-      );
-      const moved = next.kept[selection.sourceId]?.[index];
+      const spans = next.kept[selection.sourceId] ?? [];
+      const moved = spanHolding(spans, selection.side, span);
+      const index = moved ? spans.indexOf(moved) : -1;
       commit(next, index === -1 ? null : { ...selection, index });
       if (moved) {
         const edge = selection.side === "start" ? moved.start : moved.end;
@@ -1019,15 +905,6 @@ export function EditorPage() {
     }
   }, [token, projectId, exportSize]);
 
-  const redoRoughCut = useCallback(() => {
-    if (
-      editor &&
-      window.confirm("Make a fresh rough cut of every video? Your trims will be replaced.")
-    ) {
-      void runRoughCut(editor, "all");
-    }
-  }, [editor, runRoughCut]);
-
   // Keyboard: Space plays, arrows step frames, Delete removes, Enter restores, Cmd+Z undoes.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1160,12 +1037,14 @@ export function EditorPage() {
 
   return (
     <div className="dark flex h-svh flex-col overflow-hidden bg-background text-foreground">
-      <header className="flex h-14 shrink-0 items-center gap-2 px-2 sm:px-4">
-        <Button asChild variant="ghost" size="icon" aria-label="Close the editor">
-          <Link href="/dashboard">
-            <X />
-          </Link>
-        </Button>
+      <header className="flex h-14 shrink-0 items-center gap-1.5 px-2 sm:px-4">
+        <Link
+          href="/dashboard"
+          aria-label="Close the editor"
+          className="grid size-10 place-items-center rounded-full text-foreground hover:bg-white/10"
+        >
+          <XIcon className="size-6" />
+        </Link>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[15px] font-semibold">{editor?.name ?? "Loading…"}</h1>
           <p className="truncate text-[11px] text-muted-foreground">
@@ -1185,9 +1064,9 @@ export function EditorPage() {
             onChange={setChosenSize}
           />
         ) : null}
-        <Button
-          size="sm"
-          className="rounded-lg bg-white px-3 text-black hover:bg-white/90"
+        <button
+          type="button"
+          className="h-8 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-black transition-colors hover:bg-white/90 disabled:opacity-40"
           disabled={
             !editor ||
             busy ||
@@ -1198,7 +1077,7 @@ export function EditorPage() {
           onClick={() => void doExport()}
         >
           Export
-        </Button>
+        </button>
       </header>
 
       <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex flex-col items-center gap-2 px-3">
@@ -1249,7 +1128,7 @@ export function EditorPage() {
 
       <section className="flex min-h-0 flex-1 items-center justify-center px-4 py-2">
         <div
-          className="relative h-full max-w-full overflow-hidden rounded-md bg-black"
+          className="relative h-full max-w-full overflow-hidden rounded-xl bg-black shadow-[0_8px_40px_rgb(0_0_0/0.5)]"
           style={{ aspectRatio: aspect }}
         >
           <video ref={videoA} className="absolute inset-0 size-full object-contain" />
@@ -1268,41 +1147,48 @@ export function EditorPage() {
           />
           {load.state === "loading" ? (
             <span className="absolute inset-0 grid place-items-center text-white/70">
-              <LoaderCircle className="size-6 animate-spin" />
+              <CircleNotchIcon className="size-7 animate-spin" />
             </span>
           ) : null}
         </div>
       </section>
 
-      <div className="flex h-12 shrink-0 items-center gap-1 px-3 sm:px-5">
-        <Button
-          variant="ghost"
-          size="icon"
+      {/* Time, play and undo span the full width, so play sits over the playhead. */}
+      <div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3 sm:px-4">
+        <TimeLabel clock={clock} total={finished} />
+        <button
+          type="button"
+          className="grid size-11 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"
           aria-label={playing ? "Pause" : "Play"}
           onClick={() => engine.current?.toggle()}
           disabled={!editor || busy || finished <= 0}
         >
-          {playing ? <Pause className="fill-current" /> : <Play className="fill-current" />}
-        </Button>
-        <TimeLabel clock={clock} total={finished} />
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={undo}
-          disabled={history.current.past.length === 0 || busy}
-          aria-label="Undo"
-        >
-          <Undo2 />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={redo}
-          disabled={history.current.future.length === 0 || busy}
-          aria-label="Redo"
-        >
-          <Redo2 />
-        </Button>
+          {playing ? (
+            <PauseIcon weight="fill" className="size-7" />
+          ) : (
+            <PlayIcon weight="fill" className="size-7" />
+          )}
+        </button>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            className="grid size-10 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"
+            onClick={undo}
+            disabled={history.current.past.length === 0 || busy}
+            aria-label="Undo"
+          >
+            <ArrowUUpLeftIcon className="size-[22px]" />
+          </button>
+          <button
+            type="button"
+            className="grid size-10 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"
+            onClick={redo}
+            disabled={history.current.future.length === 0 || busy}
+            aria-label="Redo"
+          >
+            <ArrowUUpRightIcon className="size-[22px]" />
+          </button>
+        </div>
       </div>
 
       <div ref={timelineBox} className="relative shrink-0">
@@ -1350,12 +1236,12 @@ export function EditorPage() {
             onToggleMute={() => setMuted((value) => !value)}
           />
         ) : (
-          <div className="mx-4 h-[134px] animate-pulse rounded-lg bg-muted/40" />
+          <div className="mx-4 h-[126px] animate-pulse rounded-lg bg-muted/40" />
         )}
         {cutting.state === "running" ? (
           <div className="absolute inset-0 grid place-items-center bg-background/85 backdrop-blur-sm">
             <p className="flex items-center gap-2 px-4 text-center text-sm font-medium">
-              <LoaderCircle className="size-4 shrink-0 animate-spin" />
+              <CircleNotchIcon className="size-4 shrink-0 animate-spin" />
               {editor?.readsStory
                 ? "Cutting silences, filler words, pauses and retakes, and putting the story in order"
                 : "Cutting silences, filler words and pauses"}
@@ -1365,28 +1251,40 @@ export function EditorPage() {
         ) : null}
       </div>
 
-      <footer className="shrink-0 border-t border-border pb-[env(safe-area-inset-bottom)]">
-        <p className="truncate px-4 pt-2 text-center text-[11px] text-muted-foreground">
-          {describe(selection, committed, sourceById, allItems(layers))}
-        </p>
+      <footer className="shrink-0 pb-[env(safe-area-inset-bottom)]">
+        {selection ? (
+          <p className="truncate px-4 pt-1 text-center text-[11px] text-muted-foreground">
+            {describe(selection, committed, sourceById, allItems(layers))}
+          </p>
+        ) : null}
         <nav
           aria-label="Edit"
-          className="flex gap-1 overflow-x-auto px-2 py-2 [scrollbar-width:none] sm:justify-center [&::-webkit-scrollbar]:hidden"
+          className="flex items-stretch gap-0.5 overflow-x-auto px-2 pt-1.5 pb-2 [scrollbar-width:none] sm:justify-center [&::-webkit-scrollbar]:hidden"
         >
-          {selection?.kind === "gap" ? (
+          {selection ? (
             <>
-              <Tool
-                icon={RotateCcw}
-                label="Restore"
-                onClick={() => restore(selection.sourceId, selection.gap)}
-              />
-              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
+              <button
+                type="button"
+                aria-label="Back"
+                className="grid w-10 shrink-0 place-items-center rounded-lg text-foreground hover:bg-white/5"
+                onClick={() => setSelection(null)}
+              >
+                <CaretLeftIcon className="size-6" />
+              </button>
+              <span aria-hidden className="my-2 mr-1 w-px shrink-0 bg-white/10" />
             </>
+          ) : null}
+          {selection?.kind === "gap" ? (
+            <Tool
+              icon={ArrowCounterClockwiseIcon}
+              label="Restore"
+              onClick={() => restore(selection.sourceId, selection.gap)}
+            />
           ) : selection?.kind === "caption" ? (
             <>
               <Tool
-                icon={Pencil}
-                label="Edit text"
+                icon={PencilSimpleIcon}
+                label="Edit"
                 onClick={() => {
                   const overlay = plan.overlays.find((item) => item.item.id === selection.itemId);
                   const page =
@@ -1403,13 +1301,12 @@ export function EditorPage() {
                   }
                 }}
               />
+              <Tool icon={PaletteIcon} label="Style" onClick={() => setCaptionSheet(true)} />
               <Tool
-                icon={EyeOff}
+                icon={EyeSlashIcon}
                 label="Hide"
                 onClick={() => rewordCaption(selection.itemId, selection.start, "")}
               />
-              <Tool icon={Captions} label="Style" onClick={() => setCaptionSheet(true)} />
-              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
             </>
           ) : selection?.kind === "item" ? (
             <ItemTools
@@ -1421,58 +1318,44 @@ export function EditorPage() {
               onStyle={(item) => setTextStyleSheet(item.id)}
               onEdge={(side) => itemEdge(selection.id, side)}
               onSettings={(item) => setSettingsFor(item.id)}
-              onDone={() => setSelection(null)}
             />
           ) : selection ? (
             <>
+              <Tool icon={ScissorsIcon} label="Split" disabled={busy} onClick={splitAtPlayhead} />
               {selection.kind === "edge" ? (
                 <>
-                  <Tool icon={ChevronLeft} label="−1 frame" onClick={() => nudgeEdge(-1)} />
-                  <Tool icon={ChevronRight} label="+1 frame" onClick={() => nudgeEdge(1)} />
+                  <Tool icon={ArrowLeftIcon} label="−1 frame" onClick={() => nudgeEdge(-1)} />
+                  <Tool icon={ArrowRightIcon} label="+1 frame" onClick={() => nudgeEdge(1)} />
                 </>
               ) : (
                 <>
                   <Tool
-                    icon={ChevronLeft}
-                    label="Start"
+                    icon={ArrowLineLeftIcon}
+                    label="Trim start"
                     onClick={() => setSelection({ ...selection, kind: "edge", side: "start" })}
                   />
                   <Tool
-                    icon={ChevronRight}
-                    label="End"
+                    icon={ArrowLineRightIcon}
+                    label="Trim end"
                     onClick={() => setSelection({ ...selection, kind: "edge", side: "end" })}
                   />
                 </>
               )}
               <Tool
-                icon={Focus}
-                label="Zoom"
-                active={zooms.some((item) => {
-                  const span = committed.kept[selection.sourceId]?.[selection.index];
-                  return (
-                    span !== undefined &&
-                    item.sourceId === selection.sourceId &&
-                    item.end > span.start + 0.01 &&
-                    item.start < span.end - 0.01
-                  );
-                })}
-                onClick={() => togglePieceZoom(selection.sourceId, selection.index)}
-              />
-              <Tool
-                icon={Trash2}
+                icon={TrashIcon}
                 label="Delete"
                 onClick={() => removePiece(selection.sourceId, selection.index)}
               />
               {stretches > 1 ? (
                 <>
                   <Tool
-                    icon={ArrowLeft}
+                    icon={CaretDoubleLeftIcon}
                     label="Earlier"
                     disabled={stretchPlace(committed, selection.sourceId, selection.index) <= 0}
                     onClick={() => moveSelected(selection.sourceId, selection.index, -1)}
                   />
                   <Tool
-                    icon={ArrowRight}
+                    icon={CaretDoubleRightIcon}
                     label="Later"
                     disabled={
                       stretchPlace(committed, selection.sourceId, selection.index) >= stretches - 1
@@ -1481,51 +1364,31 @@ export function EditorPage() {
                   />
                 </>
               ) : null}
-              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
             </>
           ) : (
             <>
-              <Tool icon={Upload} label="Add video" href={addHref} />
+              <Tool icon={PlusCircleIcon} label="Add video" href={addHref} />
               <Tool
-                icon={Sparkles}
-                label="Rough cut"
-                disabled={!editor || busy}
-                onClick={redoRoughCut}
-              />
-              <Tool
-                icon={WandSparkles}
-                label="Templates"
+                icon={ScissorsIcon}
+                label="Split"
                 disabled={!editor || busy || finished <= 0}
-                onClick={() => setTemplateSheet(true)}
+                onClick={splitAtPlayhead}
               />
               <Tool
-                icon={Captions}
+                icon={ClosedCaptioningIcon}
                 label="Captions"
                 active={captions !== null}
                 disabled={!editor || busy}
                 onClick={() => setCaptionSheet(true)}
               />
               <Tool
-                icon={Focus}
-                label="Auto zoom"
-                active={zooms.length > 0}
-                disabled={!editor || busy || finished <= 0}
-                onClick={toggleAutoZoom}
-              />
-              <Tool
-                icon={Type}
+                icon={TextTIcon}
                 label="Text"
                 disabled={!editor || busy || finished <= 0}
                 onClick={addText}
               />
               <Tool
-                icon={Shapes}
-                label="Motion"
-                disabled={!editor || busy || finished <= 0}
-                onClick={() => setMotionSheet(true)}
-              />
-              <Tool
-                icon={Scissors}
+                icon={showRemoved ? EyeSlashIcon : EyeIcon}
                 label={showRemoved ? "Hide cuts" : "Show cuts"}
                 active={showRemoved}
                 onClick={() => {
@@ -1535,13 +1398,6 @@ export function EditorPage() {
                     fitZoom(editor, committed, next);
                   }
                 }}
-              />
-              <Tool icon={ZoomOut} label="Zoom out" onClick={() => changeZoom(zoom / 1.5)} />
-              <Tool icon={ZoomIn} label="Zoom in" onClick={() => changeZoom(zoom * 1.5)} />
-              <Tool
-                icon={Maximize2}
-                label="Fit"
-                onClick={() => editor && fitZoom(editor, committed, showRemoved)}
               />
             </>
           )}
@@ -1586,19 +1442,6 @@ export function EditorPage() {
           }}
           onClose={() => setEditingText(null)}
         />
-      ) : null}
-
-      {templateSheet ? (
-        <TemplateSheet
-          name={session?.displayName ?? ""}
-          withWords={transcriptWords.length > 0}
-          onPick={pickTemplate}
-          onClose={() => setTemplateSheet(false)}
-        />
-      ) : null}
-
-      {motionSheet ? (
-        <MotionSheet onPick={addMotion} onClose={() => setMotionSheet(false)} />
       ) : null}
 
       {settingsFor
@@ -1699,7 +1542,7 @@ function describe(
 }
 
 function Tool(props: {
-  readonly icon: LucideIcon;
+  readonly icon: Icon;
   readonly label: string;
   readonly onClick?: () => void;
   readonly href?: string;
@@ -1708,12 +1551,12 @@ function Tool(props: {
 }) {
   const Icon = props.icon;
   const className = cn(
-    "flex min-w-16 shrink-0 flex-col items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-    props.active && "text-foreground",
+    "flex min-w-[62px] shrink-0 flex-col items-center gap-1.5 rounded-lg px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-foreground/90 transition-colors hover:bg-white/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+    props.active && "text-[oklch(0.87_0.17_92)] hover:text-[oklch(0.87_0.17_92)]",
   );
   const body = (
     <>
-      <Icon className="size-5" />
+      <Icon className="size-6" weight={props.active ? "fill" : "regular"} />
       <span className="whitespace-nowrap">{props.label}</span>
     </>
   );
@@ -1772,7 +1615,7 @@ function ExportSheet(props: {
         ) : exporting.state === "server" ? (
           <>
             <p className="flex items-center gap-2 text-sm font-medium">
-              <LoaderCircle className="size-4 animate-spin" />
+              <CircleNotchIcon className="size-4 animate-spin" />
               Rendering on the server…
             </p>
             {exporting.reason ? (
@@ -1823,14 +1666,14 @@ function ExportSheet(props: {
               <Button asChild className="flex-1">
                 {exporting.local ? (
                   <a href={exporting.video.url} download={exporting.video.filename}>
-                    <Download data-icon="inline-start" />
+                    <DownloadSimpleIcon data-icon="inline-start" />
                     Download
                   </a>
                 ) : (
                   <a
                     href={`${exporting.video.url}${exporting.video.url.includes("?") ? "&" : "?"}download=1`}
                   >
-                    <Download data-icon="inline-start" />
+                    <DownloadSimpleIcon data-icon="inline-start" />
                     Download
                   </a>
                 )}
@@ -1869,7 +1712,7 @@ function rowsOf(plan: RenderPlan): LayerRow[] {
 const SMALLEST_TEXT = 0.5;
 const LARGEST_TEXT = 2;
 
-/** What a selected layer item offers, by its kind. */
+/** What a selected layer item offers, by its kind. The back button leaves it. */
 function ItemTools(props: {
   readonly item: LayerItem | undefined;
   readonly onChange: <T extends LayerItem>(change: (item: T) => T | null) => void;
@@ -1877,30 +1720,28 @@ function ItemTools(props: {
   readonly onStyle: (item: TextItem) => void;
   readonly onEdge: (side: "start" | "end") => void;
   readonly onSettings: (item: MotionItem) => void;
-  readonly onDone: () => void;
 }) {
   const { item } = props;
   if (item?.kind === "zoom") {
-    return <ZoomTools zoom={item} onChange={props.onChange} onDone={props.onDone} />;
+    return <ZoomTools zoom={item} onChange={props.onChange} />;
   }
   if (item?.kind === "motion") {
     return (
       <>
         <Tool
-          icon={SlidersHorizontal}
+          icon={SlidersHorizontalIcon}
           label="Settings"
           disabled={item.params.length === 0}
           onClick={() => props.onSettings(item)}
         />
-        <Tool icon={Flag} label="Start here" onClick={() => props.onEdge("start")} />
-        <Tool icon={FlagOff} label="End here" onClick={() => props.onEdge("end")} />
-        <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
-        <Tool icon={Check} label="Done" onClick={props.onDone} />
+        <Tool icon={ArrowLineLeftIcon} label="Start here" onClick={() => props.onEdge("start")} />
+        <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onEdge("end")} />
+        <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
       </>
     );
   }
   if (item?.kind !== "text") {
-    return <Tool icon={Check} label="Done" onClick={props.onDone} />;
+    return null;
   }
   const sized = (step: number) =>
     props.onChange<TextItem>((text) => ({
@@ -1910,184 +1751,24 @@ function ItemTools(props: {
     }));
   return (
     <>
-      <Tool icon={Pencil} label="Edit text" onClick={() => props.onEditText(item)} />
-      <Tool icon={Type} label="Style" onClick={() => props.onStyle(item)} />
-      <Tool icon={Flag} label="Start here" onClick={() => props.onEdge("start")} />
-      <Tool icon={FlagOff} label="End here" onClick={() => props.onEdge("end")} />
+      <Tool icon={PencilSimpleIcon} label="Edit" onClick={() => props.onEditText(item)} />
+      <Tool icon={PaletteIcon} label="Style" onClick={() => props.onStyle(item)} />
+      <Tool icon={ArrowLineLeftIcon} label="Start here" onClick={() => props.onEdge("start")} />
+      <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onEdge("end")} />
       <Tool
-        icon={Plus}
+        icon={PlusIcon}
         label="Bigger"
         disabled={item.scale >= LARGEST_TEXT}
         onClick={() => sized(0.1)}
       />
       <Tool
-        icon={Minus}
+        icon={MinusIcon}
         label="Smaller"
         disabled={item.scale <= SMALLEST_TEXT}
         onClick={() => sized(-0.1)}
       />
-      <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
-      <Tool icon={Check} label="Done" onClick={props.onDone} />
+      <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
     </>
-  );
-}
-
-/** Pick a template: a whole look laid out at once, every part editable after. */
-function TemplateSheet(props: {
-  readonly name: string;
-  /** Whether word times exist, which captions and hooks need. */
-  readonly withWords: boolean;
-  readonly onPick: (template: TemplateName, name: string) => void;
-  readonly onClose: () => void;
-}) {
-  const [name, setName] = useState(props.name);
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Templates"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onClick={(event) => event.target === event.currentTarget && props.onClose()}
-    >
-      <div className="flex max-h-[90svh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
-        <div className="flex items-center justify-between">
-          <p className="font-medium">Templates</p>
-          <button
-            type="button"
-            aria-label="Close"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={props.onClose}
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {props.withWords
-            ? "Captions, zooms, text and motion in one tap. Change any part after; undo takes it all back."
-            : "No word times yet, so a template adds zooms and motion but no captions or hook."}
-        </p>
-        <ul className="flex flex-col gap-2">
-          {TEMPLATE_NAMES.map((template) => (
-            <li key={template}>
-              <button
-                type="button"
-                onClick={() => props.onPick(template, name)}
-                className="flex w-full items-center gap-3 rounded-xl border border-border p-2.5 text-left transition-colors hover:border-foreground/40"
-              >
-                <TemplatePreview template={template} />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm font-medium">{TEMPLATES[template].label}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {TEMPLATES[template].description}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-          Your name, for templates with a lower third
-          <input
-            value={name}
-            maxLength={80}
-            onChange={(event) => setName(event.target.value)}
-            className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </label>
-      </div>
-    </div>
-  );
-}
-
-/** A small phone-shaped picture of each template, drawn in CSS. */
-function TemplatePreview(props: { readonly template: TemplateName }) {
-  return (
-    <span className="relative flex aspect-[9/16] w-14 shrink-0 flex-col items-center overflow-hidden rounded-lg bg-[linear-gradient(160deg,#3a3f4a,#15171c)] px-1 py-2">
-      {props.template === "bold" ? (
-        <>
-          <span className="mt-2 font-title text-[9px] leading-none font-extrabold text-white uppercase [text-shadow:0_0_1px_#000,0_0_1px_#000]">
-            3 tips
-          </span>
-          <span className="mt-auto mb-3 font-title text-[7px] font-extrabold text-white uppercase [text-shadow:0_0_1px_#000]">
-            Film <span className="text-[#ffd84d]">it</span>
-          </span>
-          <span className="absolute bottom-1 rounded-full bg-[#dd41c6] px-1 text-[5px] text-white">
-            Follow
-          </span>
-        </>
-      ) : props.template === "clean" ? (
-        <>
-          <span className="mt-auto rounded-[2px] bg-black/60 px-1 text-[5.5px] font-semibold text-white">
-            Talk to camera
-          </span>
-          <span className="absolute bottom-6 left-1 flex overflow-hidden rounded-[1px] bg-white text-[5px] font-semibold text-[#171717]">
-            <span className="w-0.5 bg-[#dd41c6]" />
-            <span className="px-0.5">Your name</span>
-          </span>
-        </>
-      ) : (
-        <>
-          <span className="font-title text-[6.5px] font-bold text-white">
-            the <span className="rounded-[1px] bg-[#dd41c6] px-0.5">story</span>
-          </span>
-          <span className="mt-auto mb-auto rounded-[2px] bg-black/60 px-1 font-title text-[6px] text-white">
-            Typed in|
-          </span>
-        </>
-      )}
-    </span>
-  );
-}
-
-/** The motion graphics that come with the editor, to add at the playhead. */
-function MotionSheet(props: {
-  readonly onPick: (motion: LibraryMotion) => void;
-  readonly onClose: () => void;
-}) {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Motion"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onClick={(event) => event.target === event.currentTarget && props.onClose()}
-    >
-      <div className="flex w-full max-w-md flex-col gap-3 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
-        <div className="flex items-center justify-between">
-          <p className="font-medium">Motion</p>
-          <button
-            type="button"
-            aria-label="Close"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={props.onClose}
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Added at the playhead. An agent connected to Invook can write new ones.
-        </p>
-        <ul className="flex flex-col gap-1.5">
-          {MOTION_LIBRARY.map((motion) => (
-            <li key={motion.name}>
-              <button
-                type="button"
-                onClick={() => props.onPick(motion)}
-                className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left transition-colors hover:border-foreground/40"
-              >
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
-                  <Shapes className="size-4" />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-sm font-medium">{motion.name}</span>
-                  <span className="text-xs text-muted-foreground">{motion.description}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
   );
 }
 
@@ -2125,7 +1806,7 @@ function MotionSettingsSheet(props: {
             className="text-muted-foreground hover:text-foreground"
             onClick={props.onClose}
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
         {draft.map((param) => (
@@ -2225,7 +1906,7 @@ function TextStyleSheet(props: {
             className="text-muted-foreground hover:text-foreground"
             onClick={props.onClose}
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Text style">
@@ -2300,11 +1981,10 @@ function TextPreview(props: { readonly preset: TextStyle }) {
 function ZoomTools(props: {
   readonly zoom: ZoomItem | undefined;
   readonly onChange: (change: (zoom: ZoomItem) => ZoomItem | null) => void;
-  readonly onDone: () => void;
 }) {
   const { zoom } = props;
   if (!zoom) {
-    return <Tool icon={Check} label="Done" onClick={props.onDone} />;
+    return null;
   }
   const scaled = (step: number) =>
     props.onChange((item) => ({
@@ -2315,26 +1995,25 @@ function ZoomTools(props: {
   return (
     <>
       <Tool
-        icon={Plus}
+        icon={PlusIcon}
         label="Stronger"
         disabled={zoom.scale >= STRONGEST_ZOOM}
         onClick={() => scaled(0.05)}
       />
       <Tool
-        icon={Minus}
+        icon={MinusIcon}
         label="Softer"
         disabled={zoom.scale <= SOFTEST_ZOOM}
         onClick={() => scaled(-0.05)}
       />
       <Tool
-        icon={zoom.motion === "push" ? Zap : TrendingUp}
+        icon={zoom.motion === "push" ? LightningIcon : TrendUpIcon}
         label={zoom.motion === "push" ? "Punch in" : "Push in"}
         onClick={() =>
           props.onChange((item) => ({ ...item, motion: item.motion === "push" ? "punch" : "push" }))
         }
       />
-      <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
-      <Tool icon={Check} label="Done" onClick={props.onDone} />
+      <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
     </>
   );
 }
@@ -2373,7 +2052,7 @@ function CaptionSheet(props: {
             className="text-muted-foreground hover:text-foreground"
             onClick={props.onClose}
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
         {props.unavailable && !current ? (
@@ -2540,7 +2219,7 @@ function SizePicker(props: {
       aria-label="Export size"
       value={props.value}
       onChange={(event) => props.onChange(event.target.value as ExportSize)}
-      className="cursor-pointer rounded-md bg-transparent px-1 py-1 text-xs font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      className="h-8 cursor-pointer appearance-none rounded-lg bg-white/10 px-2.5 text-xs font-semibold outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-ring"
     >
       {short > 720 ? (
         <option className="bg-card" value="720p">
@@ -2598,13 +2277,13 @@ function TimeLabel(props: { readonly clock: TimeStore; readonly total: number })
   const time = useSyncExternalStore(props.clock.subscribe, props.clock.time, () => 0);
   const tenth = Math.floor((Math.max(0, time) % 1) * 10);
   return (
-    <div className="flex flex-1 flex-col items-center font-mono text-[11px] leading-tight tabular-nums">
-      <span>
+    <p className="font-mono text-xs tabular-nums">
+      <span className="text-foreground">
         {clockLabel(time)}
         <span className="text-muted-foreground">.{tenth}</span>
       </span>
-      <span className="text-muted-foreground">{clockLabel(props.total)}</span>
-    </div>
+      <span className="text-muted-foreground"> / {clockLabel(props.total)}</span>
+    </p>
   );
 }
 
@@ -2626,7 +2305,7 @@ function Toast(props: {
       <span className="min-w-0 flex-1">{props.children}</span>
       {props.onClose ? (
         <button type="button" aria-label="Dismiss" onClick={props.onClose}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </button>
       ) : null}
     </div>
