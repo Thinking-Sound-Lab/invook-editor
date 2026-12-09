@@ -108,7 +108,6 @@ import {
   fetchEditor,
   fetchFilmstrip,
   fetchPeaks,
-  roughCut,
   saveEdits,
   uploadMedia,
   type EditorEdit,
@@ -125,7 +124,6 @@ import {
   cutFromClips,
   frameSeconds,
   gapLabel,
-  isUncut,
   layoutCut,
   moveEdge,
   moveStretch,
@@ -154,11 +152,6 @@ type Load =
   | { readonly state: "loading" }
   | { readonly state: "failed"; readonly message: string }
   | { readonly state: "ready"; readonly editor: EditorState };
-
-type Cutting =
-  | { readonly state: "idle" }
-  | { readonly state: "running"; readonly videos: number }
-  | { readonly state: "failed"; readonly message: string };
 
 type Save = "saved" | "unsaved" | "saving" | "failed";
 
@@ -192,12 +185,15 @@ const MAX_ZOOM = 400;
  * and zooms sit on the timeline as layers. The preview plays the cut and its
  * layers from the uploaded files; Export renders it once.
  */
-export function EditorPage() {
+/**
+ * The editor. It opens on a finished cut: the server's first pass (EditGate)
+ * has already run, and `story` is what its language model made of the takes.
+ */
+export function EditorPage(props: { readonly story?: StoryNote | null }) {
   const session = useSession();
   const token = session?.token ?? null;
   const projectId = useSearchParams().get("project")?.trim() || null;
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  const [cutting, setCutting] = useState<Cutting>({ state: "idle" });
   const [cut, setCut] = useState<Cut>(EMPTY_CUT);
   const [committed, setCommitted] = useState<Cut>(EMPTY_CUT);
   const [layers, setLayers] = useState<Layers>(NO_LAYERS);
@@ -213,7 +209,7 @@ export function EditorPage() {
   const [exporting, setExporting] = useState<Exporting>({ state: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
   /** What the rough cut's language model made of the takes, until dismissed. */
-  const [story, setStory] = useState<StoryNote | null>(null);
+  const [story, setStory] = useState<StoryNote | null>(props.story ?? null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [timelineHeight, setTimelineHeight] = useTimelineHeight();
@@ -300,45 +296,8 @@ export function EditorPage() {
     }
   }, []);
 
-  const runRoughCut = useCallback(
-    async (state: EditorState, which: "uncut" | "all") => {
-      if (!token || !projectId) {
-        return;
-      }
-      const current = cutFromClips(state.sources, state.clips);
-      const targets =
-        which === "all"
-          ? state.sources
-          : state.sources.filter((source) => isUncut(current, source));
-      if (targets.length === 0) {
-        return;
-      }
-      engine.current?.pause();
-      setCutting({ state: "running", videos: targets.length });
-      setStory(null);
-      try {
-        const notes: StoryNote[] = [];
-        if (targets.length === state.sources.length) {
-          notes.push(await roughCut(token, projectId));
-        } else {
-          for (const source of targets) {
-            notes.push(await roughCut(token, projectId, source.id));
-          }
-        }
-        setStory([...notes].reverse().find((note) => note.summary || note.failure) ?? null);
-        const fresh = await fetchEditor(token, projectId);
-        adopt(fresh);
-        fitZoom(fresh, cutFromClips(fresh.sources, fresh.clips), true);
-        setCutting({ state: "idle" });
-      } catch (error) {
-        setCutting({ state: "failed", message: message(error) });
-      }
-    },
-    [token, projectId, adopt, fitZoom],
-  );
-
-  // Load the project, cut any video that still plays in full, and fetch each
-  // video's waveform and thumbnails.
+  // Load the project, already cut by the first pass, and fetch each video's
+  // waveform and thumbnails.
   useEffect(() => {
     if (!token || !projectId) {
       return;
@@ -352,7 +311,6 @@ export function EditorPage() {
         }
         adopt(state);
         fitZoom(state, cutFromClips(state.sources, state.clips), true);
-        void runRoughCut(state, "uncut");
         for (const source of state.sources) {
           fetchFilmstrip(token, projectId, source.id)
             .then((strip) => {
@@ -380,7 +338,7 @@ export function EditorPage() {
     return () => {
       cancel = true;
     };
-  }, [token, projectId, adopt, fitZoom, runRoughCut]);
+  }, [token, projectId, adopt, fitZoom]);
 
   // The preview engine lives as long as the page.
   useEffect(() => {
@@ -1118,9 +1076,6 @@ export function EditorPage() {
       ) {
         return;
       }
-      if (cutting.state === "running") {
-        return;
-      }
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key.toLowerCase() === "z") {
         event.preventDefault();
@@ -1199,7 +1154,6 @@ export function EditorPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    cutting.state,
     selection,
     undo,
     redo,
@@ -1233,7 +1187,6 @@ export function EditorPage() {
   const finished = cutDuration(cut);
   const first = editor?.sources[0];
   const aspect = first?.width && first.height ? `${first.width} / ${first.height}` : "9 / 16";
-  const busy = cutting.state === "running";
   const addHref = `/upload?project=${encodeURIComponent(projectId)}&then=edit`;
   /** Stretches of one take that play in a row: each video, unless the order mixes them. */
   const stretches = stretchesOf(committed).length;
@@ -1271,11 +1224,7 @@ export function EditorPage() {
           type="button"
           className="h-8 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-black transition-colors hover:bg-white/90 disabled:opacity-40"
           disabled={
-            !editor ||
-            busy ||
-            exporting.state === "device" ||
-            exporting.state === "server" ||
-            finished <= 0
+            !editor || exporting.state === "device" || exporting.state === "server" || finished <= 0
           }
           onClick={() => void doExport()}
         >
@@ -1296,18 +1245,6 @@ export function EditorPage() {
               <CircleNotchIcon className="size-4 shrink-0 animate-spin" />
               Adding {sending}…
             </span>
-          </Toast>
-        ) : null}
-        {cutting.state === "failed" ? (
-          <Toast tone="error" onClose={() => setCutting({ state: "idle" })}>
-            The rough cut failed: {cutting.message}{" "}
-            <button
-              type="button"
-              className="font-medium underline"
-              onClick={() => editor && void runRoughCut(editor, "uncut")}
-            >
-              Try again
-            </button>
           </Toast>
         ) : null}
         {story ? (
@@ -1373,7 +1310,7 @@ export function EditorPage() {
           className="grid size-11 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"
           aria-label={playing ? "Pause" : "Play"}
           onClick={() => engine.current?.toggle()}
-          disabled={!editor || busy || finished <= 0}
+          disabled={!editor || finished <= 0}
         >
           {playing ? (
             <PauseIcon weight="fill" className="size-7" />
@@ -1386,7 +1323,7 @@ export function EditorPage() {
             type="button"
             className="grid size-10 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"
             onClick={undo}
-            disabled={history.current.past.length === 0 || busy}
+            disabled={history.current.past.length === 0}
             aria-label="Undo"
           >
             <ArrowUUpLeftIcon className="size-[22px]" />
@@ -1395,7 +1332,7 @@ export function EditorPage() {
             type="button"
             className="grid size-10 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"
             onClick={redo}
-            disabled={history.current.future.length === 0 || busy}
+            disabled={history.current.future.length === 0}
             aria-label="Redo"
           >
             <ArrowUUpRightIcon className="size-[22px]" />
@@ -1455,17 +1392,6 @@ export function EditorPage() {
         ) : (
           <div className="mx-4 h-[126px] animate-pulse rounded-lg bg-muted/40" />
         )}
-        {cutting.state === "running" ? (
-          <div className="absolute inset-0 grid place-items-center bg-background/85 backdrop-blur-sm">
-            <p className="flex items-center gap-2 px-4 text-center text-sm font-medium">
-              <CircleNotchIcon className="size-4 shrink-0 animate-spin" />
-              {editor?.readsStory
-                ? "Cutting silences, filler words, pauses and retakes, and putting the story in order"
-                : "Cutting silences, filler words and pauses"}
-              {cutting.videos > 1 ? ` from ${cutting.videos} videos` : ""}…
-            </p>
-          </div>
-        ) : null}
       </div>
 
       <footer className="shrink-0 pb-[env(safe-area-inset-bottom)]">
@@ -1540,7 +1466,7 @@ export function EditorPage() {
             />
           ) : selection ? (
             <>
-              <Tool icon={ScissorsIcon} label="Split" disabled={busy} onClick={splitAtPlayhead} />
+              <Tool icon={ScissorsIcon} label="Split" onClick={splitAtPlayhead} />
               <Tool
                 icon={GaugeIcon}
                 label={(() => {
@@ -1552,7 +1478,6 @@ export function EditorPage() {
                   const speed = piece ? speedOf(piece) : 1;
                   return speed === 1 ? "Speed" : `${speed}×`;
                 })()}
-                disabled={busy}
                 onClick={() => setSpeedSheet(true)}
               />
               {selection.kind === "edge" ? (
@@ -1604,32 +1529,32 @@ export function EditorPage() {
               <Tool
                 icon={ScissorsIcon}
                 label="Split"
-                disabled={!editor || busy || finished <= 0}
+                disabled={!editor || finished <= 0}
                 onClick={splitAtPlayhead}
               />
               <Tool
                 icon={ClosedCaptioningIcon}
                 label="Captions"
                 active={captions !== null}
-                disabled={!editor || busy}
+                disabled={!editor}
                 onClick={() => setCaptionSheet(true)}
               />
               <Tool
                 icon={TextTIcon}
                 label="Text"
-                disabled={!editor || busy || finished <= 0}
+                disabled={!editor || finished <= 0}
                 onClick={addText}
               />
               <Tool
                 icon={ImageIcon}
                 label="Overlay"
-                disabled={!editor || busy || finished <= 0 || sending !== null}
+                disabled={!editor || finished <= 0 || sending !== null}
                 onClick={() => pictureInput.current?.click()}
               />
               <Tool
                 icon={MusicNotesIcon}
                 label="Audio"
-                disabled={!editor || busy || finished <= 0 || sending !== null}
+                disabled={!editor || finished <= 0 || sending !== null}
                 onClick={() => soundInput.current?.click()}
               />
               <Tool

@@ -93,18 +93,6 @@ export function clipsFromCut(cut: Cut): CutClip[] {
   }));
 }
 
-/** Whether a video still plays in full, as uploaded, so the rough cut has not run on it. */
-export function isUncut(cut: Cut, source: CutSource): boolean {
-  const spans = cut.kept[source.id] ?? [];
-  const only = spans[0];
-  return (
-    spans.length === 1 &&
-    only !== undefined &&
-    only.start <= TOUCH_SECONDS &&
-    only.end >= source.durationSeconds - 0.05
-  );
-}
-
 export function sameCut(left: Cut, right: Cut): boolean {
   return JSON.stringify(clipsFromCut(left)) === JSON.stringify(clipsFromCut(right));
 }

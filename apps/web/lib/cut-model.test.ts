@@ -9,7 +9,6 @@ import {
   cutFromClips,
   gapLabel,
   gapsOf,
-  isUncut,
   layoutCut,
   moveEdge,
   moveStretch,
@@ -48,11 +47,6 @@ describe("cut model", () => {
     const left = cutFromClips(sources, [{ sourceId: "s2", in: 0, out: 4 }]);
     expect(left.order).toEqual(["s2", "s1"]);
     expect(left.kept["s1"]).toEqual([]);
-  });
-
-  it("knows a video the rough cut has not touched", () => {
-    expect(isUncut(roughCut, broll)).toBe(true);
-    expect(isUncut(roughCut, talk)).toBe(false);
   });
 
   it("maps finished-video time to source time and back", () => {

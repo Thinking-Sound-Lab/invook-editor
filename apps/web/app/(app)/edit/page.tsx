@@ -3,15 +3,15 @@
 
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { EditorPage } from "@/components/editor/editor-page";
+import { EditGate } from "@/components/editor/prepare-gate";
 
 export const metadata: Metadata = { title: "Edit" };
 
-// EditorPage reads ?project= from the link.
+// The page waits for the first pass on new videos, then opens the editor. Both read ?project=.
 export default function Page() {
   return (
     <Suspense>
-      <EditorPage />
+      <EditGate />
     </Suspense>
   );
 }

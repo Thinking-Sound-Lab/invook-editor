@@ -330,6 +330,38 @@ export type EditorMedia = {
   readonly url: string;
 };
 
+/**
+ * Where a project's first pass stands: the rough cut of every video that still
+ * plays in full, which the server runs in the background before the editor opens.
+ */
+export type Preparation = (
+  | {
+      readonly state: "ready";
+      /** The rough cut's reply, once, right after it ran. */
+      readonly reply: string | null;
+    }
+  | { readonly state: "cutting"; readonly videos: number; readonly startedAt: string }
+  | { readonly state: "failed"; readonly message: string }
+) & {
+  /** Whether filler words are found, and whether a language model drops retakes and orders the story. */
+  readonly transcribes: boolean;
+  readonly readsStory: boolean;
+};
+
+/** Start the first pass on the project's new videos, unless it is running. Returns at once. */
+export function prepareProject(token: string, projectId: string): Promise<Preparation> {
+  return withSignIn(
+    apiJson("POST", `/v1/projects/${encodeURIComponent(projectId)}/prepare`, { token, body: {} }),
+  );
+}
+
+/** How the project's first pass stands. */
+export function preparation(token: string, projectId: string): Promise<Preparation> {
+  return withSignIn(
+    apiJson("GET", `/v1/projects/${encodeURIComponent(projectId)}/prepare`, { token }),
+  );
+}
+
 /** A project's videos and its cut. Opening it adds new uploads to the end of the cut. */
 export function fetchEditor(token: string, projectId: string): Promise<EditorState> {
   return withSignIn(
@@ -428,19 +460,6 @@ export type StoryNote = {
   /** Why the model did not read the takes, when it failed. */
   readonly failure: string | null;
 };
-
-/**
- * Cut silence, filler words, pauses and retakes, tight, from one video or from
- * every video when none is named, and put the pieces in story order.
- */
-export async function roughCut(
-  token: string,
-  projectId: string,
-  sourceId?: string,
-): Promise<StoryNote> {
-  const reply = await runTool(token, projectId, "rough_cut", sourceId ? { sourceId } : {});
-  return storyNote(reply.text);
-}
 
 /** The story lines of a rough cut's reply. */
 export function storyNote(text: string): StoryNote {

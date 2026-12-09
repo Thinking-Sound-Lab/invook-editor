@@ -19,8 +19,10 @@ The web app is the editor for talking-head video. The MCP servers and the CLI st
 - **New video.** Upload takes one video or several.
   - Without `?project=`, it starts a project named after the first file. It reserves the files in name order, sends them all at once, and opens `/edit?project=<id>`.
   - With `?project=`, it adds to that project. `&then=edit` returns to the editor.
-- **Rough cut on open.**
-  - The editor runs `rough_cut` on every video that still plays in full.
+- **Rough cut before the editor opens.**
+  - `POST /v1/projects/:projectId/prepare` starts `rough_cut` in the background on every video that still plays in full; `GET` on the same path says how it stands (`apps/api/src/preparations.ts`). The upload page starts it as soon as the files are in.
+  - `/edit` waits on that pass, saying what it does and for how long, and opens the editor on the finished cut. The page can close meanwhile: the cut runs on the server, and opening the project again picks it up. A failed pass offers Try again, or the editor without the cut.
+  - All new videos are cut in one call, so the language model reads every take together; a video added later is cut on its own. The pass lives in the API's memory, so a restart forgets one that was running and the next visit starts it again.
   - Leaving out `sourceId` now cuts every source on the timeline in one revision. Their transcriptions run at the same time.
   - When a transcription fails, that source is cut from the sound level and the reply says why.
 - **Layout.** The editor is full screen and always dark, laid out like a phone video editor: a close button, the project name, the export size and Export on top; the preview; the time, play and undo on one row, with play over the playhead; the timeline; and a toolbar of icons with labels along the bottom.
