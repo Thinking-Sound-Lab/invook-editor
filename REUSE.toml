@@ -55,6 +55,11 @@ path = [
   ".changeset/google-sign-in.md",
   ".changeset/tight-story-order.md",
   ".changeset/paid-plans.md",
+  ".changeset/edits-style-editor.md",
+  ".changeset/speed-pictures-sound.md",
+  ".changeset/cut-before-editor.md",
+  ".changeset/cleaner-rough-cut.md",
+  ".changeset/smoother-joins.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

@@ -18,6 +18,7 @@
     "@invook/schema": "workspace:*",
     "@invook/sdk": "workspace:*",
     "@invook/ui": "workspace:*",
+    "@phosphor-icons/react": "2.1.10",
     "@supabase/supabase-js": "2.119.2",
     "lucide-react": "1.80.0",
     "mediabunny": "1.66.0",

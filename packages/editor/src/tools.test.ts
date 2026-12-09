@@ -285,7 +285,7 @@ describe("editing tools", () => {
     );
     const rendered = await editingTool("render")!.run(ws, {});
     expect(rendered.text).toContain(
-      "Layers (captions, zooms, text and motion) are not drawn in server renders yet.",
+      "Layers (captions, zooms, text, motion, pictures and added audio) are not in server renders yet.",
     );
   });
 

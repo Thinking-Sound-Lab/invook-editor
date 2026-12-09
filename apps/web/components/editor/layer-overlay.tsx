@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import {
   momentIn,
+  splitShift,
   zoomAt,
   type MotionItem,
   type Overlay,
@@ -24,6 +25,8 @@ type OverlayProps = {
   readonly videos: readonly React.RefObject<HTMLVideoElement | null>[];
   /** A motion item's code failed or hung, and it stopped. */
   readonly onMotionFailure?: (itemId: string, reason: string) => void;
+  /** Image items' pictures, by asset id, as they finish loading. */
+  readonly pictures: ReadonlyMap<string, ImageBitmap>;
 };
 
 /** Motion frames are asked for on this grid, so a still playhead asks once. */
@@ -56,12 +59,22 @@ export function LayerOverlay(props: OverlayProps) {
     if (!element) {
       return;
     }
-    const { clock, overlays, zooms, videos } = latest.current;
+    const { clock, overlays, zooms, videos, pictures } = latest.current;
     const time = clock.time();
     const framing = zoomAt(zooms, time);
+    // Under a 50/50 picture the speaker moves into the bottom half, as the export draws it.
+    const shift = splitShift(overlays, time);
     for (const ref of videos) {
       const video = ref.current;
-      if (video) {
+      if (!video) {
+        continue;
+      }
+      if (shift !== null) {
+        video.style.transformOrigin = "50% 50%";
+        video.style.transform = `translateY(${shift * 100}%)`;
+        video.style.clipPath = `inset(${(0.5 - shift) * 100}% 0 0 0)`;
+      } else {
+        video.style.clipPath = "";
         video.style.transformOrigin = `${framing.x * 100}% ${framing.y * 100}%`;
         video.style.transform = framing.scale === 1 ? "" : `scale(${framing.scale})`;
       }
@@ -116,11 +129,17 @@ export function LayerOverlay(props: OverlayProps) {
     }
 
     context.clearRect(0, 0, width, height);
-    drawOverlays(context, { width, height, time, fonts: fonts.current }, overlays, motion);
+    drawOverlays(
+      context,
+      { width, height, time, fonts: fonts.current },
+      overlays,
+      motion,
+      pictures,
+    );
   }, []);
 
   useEffect(() => props.clock.subscribe(draw), [props.clock, draw]);
-  useLayoutEffect(draw, [draw, props.overlays, props.zooms]);
+  useLayoutEffect(draw, [draw, props.overlays, props.zooms, props.pictures]);
 
   // Let go of the workers and frames of motion items that are gone.
   useEffect(() => {
@@ -157,6 +176,7 @@ export function LayerOverlay(props: OverlayProps) {
       for (const ref of latest.current.videos) {
         if (ref.current) {
           ref.current.style.transform = "";
+          ref.current.style.clipPath = "";
         }
       }
       runner.current?.dispose();

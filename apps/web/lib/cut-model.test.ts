@@ -9,7 +9,6 @@ import {
   cutFromClips,
   gapLabel,
   gapsOf,
-  isUncut,
   layoutCut,
   moveEdge,
   moveStretch,
@@ -20,6 +19,7 @@ import {
   restoreGap,
   segmentAt,
   sourceToOutput,
+  splitSpan,
   stepFrames,
   stretchPlace,
   stretchesOf,
@@ -47,11 +47,6 @@ describe("cut model", () => {
     const left = cutFromClips(sources, [{ sourceId: "s2", in: 0, out: 4 }]);
     expect(left.order).toEqual(["s2", "s1"]);
     expect(left.kept["s1"]).toEqual([]);
-  });
-
-  it("knows a video the rough cut has not touched", () => {
-    expect(isUncut(roughCut, broll)).toBe(true);
-    expect(isUncut(roughCut, talk)).toBe(false);
   });
 
   it("maps finished-video time to source time and back", () => {
@@ -100,6 +95,35 @@ describe("cut model", () => {
     expect(floor.kept["s1"]![0]!.start).toBeCloseTo(2.9);
     const past = moveEdge(roughCut, talk, 1, "end", 20);
     expect(past.kept["s1"]![1]!.end).toBe(10);
+  });
+
+  it("splits a piece so each part can be trimmed or removed alone", () => {
+    const split = splitSpan(roughCut, "s1", 6)!;
+    expect(split.kept["s1"]).toEqual([
+      { start: 1, end: 3 },
+      { start: 4, end: 6 },
+      { start: 6, end: 9 },
+    ]);
+    // The parts touch, so the finished video is unchanged...
+    expect(cutDuration(split)).toBe(cutDuration(roughCut));
+    expect(gapsOf(split, talk)).toEqual(gapsOf(roughCut, talk));
+    // ...and saved clips read back joined, as the server joins them, since they play the same.
+    expect(cutFromClips(sources, clipsFromCut(split)).kept["s1"]).toHaveLength(2);
+    // Removing one part leaves the other.
+    expect(removeSpan(split, "s1", 2).kept["s1"]).toEqual([
+      { start: 1, end: 3 },
+      { start: 4, end: 6 },
+    ]);
+    // Trimming next to the split does not join the parts back.
+    expect(moveEdge(split, talk, 1, "end", 7).kept["s1"]).toHaveLength(3);
+    // Too near an edge, or outside a piece: nothing to split.
+    expect(splitSpan(roughCut, "s1", 4.05)).toBeNull();
+    expect(splitSpan(roughCut, "s1", 3.5)).toBeNull();
+    // Restoring the cut before the split joins only that cut.
+    expect(restoreGap(split, "s1", { start: 3, end: 4 }).kept["s1"]).toEqual([
+      { start: 1, end: 6 },
+      { start: 6, end: 9 },
+    ]);
   });
 
   it("steps whole frames on the video's frame grid", () => {

@@ -8,6 +8,7 @@ import {
   pageAt,
   type CaptionPage,
   type CaptionPreset,
+  type ImageItem,
   type Overlay,
   type ShownPiece,
   type ShownWord,
@@ -67,6 +68,8 @@ export function drawOverlays(
   overlays: readonly Overlay[],
   /** Motion items' frames for this moment, drawn by their code in a worker (motion-runner). */
   motion: ReadonlyMap<string, CanvasImageSource> = new Map(),
+  /** Image items' pictures, by asset id. One still loading is left out. */
+  pictures: ReadonlyMap<string, ImageBitmap> = new Map(),
 ): void {
   for (const overlay of overlays) {
     switch (overlay.kind) {
@@ -89,8 +92,81 @@ export function drawOverlays(
         }
         break;
       }
+      case "image": {
+        const picture = pictures.get(overlay.item.assetId);
+        if (picture) {
+          drawPicture(context, frame, overlay.item, overlay.pieces, picture);
+        }
+        break;
+      }
     }
   }
+}
+
+/** How long a full-screen picture or a box takes to come in and go, at most. */
+const PICTURE_FADE = 0.18;
+
+/**
+ * Draw a picture when the cut plays it. A 50/50 fills the top half and cuts in
+ * with the video moving down (splitShift); a full-screen picture covers the
+ * frame; both crop to fill. A box keeps the picture's shape, with rounded
+ * corners and a shadow, and both fade and grow in.
+ */
+function drawPicture(
+  context: Context,
+  frame: OverlayFrame,
+  item: ImageItem,
+  pieces: readonly ShownPiece[],
+  picture: ImageBitmap,
+): void {
+  const moment = momentIn(pieces, frame.time);
+  if (!moment || picture.width === 0 || picture.height === 0) {
+    return;
+  }
+  const fade = Math.min(PICTURE_FADE, moment.duration / 4);
+  const shown = clamp(Math.min(moment.t, moment.duration - moment.t) / fade, 0, 1);
+  const { width, height } = frame;
+  context.save();
+  if (item.layout === "box") {
+    const boxWidth = item.scale * width;
+    const boxHeight = (boxWidth * picture.height) / picture.width;
+    const grow = lerp(0.9, 1, easeOut(shown));
+    context.globalAlpha = shown;
+    context.translate(item.x * width, item.y * height);
+    context.scale(grow, grow);
+    const radius = Math.min(boxWidth, boxHeight) * 0.06;
+    context.shadowColor = "rgba(0,0,0,0.45)";
+    context.shadowBlur = width * 0.03;
+    context.shadowOffsetY = width * 0.008;
+    context.beginPath();
+    context.roundRect(-boxWidth / 2, -boxHeight / 2, boxWidth, boxHeight, radius);
+    context.fillStyle = "#000";
+    context.fill();
+    context.shadowColor = "transparent";
+    context.clip();
+    context.drawImage(picture, -boxWidth / 2, -boxHeight / 2, boxWidth, boxHeight);
+  } else {
+    const areaHeight = item.layout === "top" ? height / 2 : height;
+    if (item.layout === "full") {
+      context.globalAlpha = shown;
+    }
+    // Crop to fill the area, keeping the middle of the picture.
+    const scale = Math.max(width / picture.width, areaHeight / picture.height);
+    const cropWidth = width / scale;
+    const cropHeight = areaHeight / scale;
+    context.drawImage(
+      picture,
+      (picture.width - cropWidth) / 2,
+      (picture.height - cropHeight) / 2,
+      cropWidth,
+      cropHeight,
+      0,
+      0,
+      width,
+      areaHeight,
+    );
+  }
+  context.restore();
 }
 
 /** Seconds between letters when text types itself in, at most. */

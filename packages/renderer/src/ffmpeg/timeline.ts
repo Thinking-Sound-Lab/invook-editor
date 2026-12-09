@@ -19,6 +19,8 @@ export type RenderClip = {
   readonly sourceId: string;
   readonly in: number;
   readonly out: number;
+  /** Playback speed, 1 when left out. The sound keeps its pitch. */
+  readonly speed?: number | undefined;
 };
 
 /**
@@ -78,10 +80,13 @@ export async function probeMediaFile(runner: FfmpegRunner, path: string): Promis
 }
 
 export type PlannedPiece = {
-  /** Source seconds, on the output's frame grid. */
+  /** Source seconds. At speed 1 they are on the output's frame grid. */
   readonly in: number;
   readonly out: number;
+  /** Output frames: the span's length over its speed, in whole frames. */
   readonly frames: number;
+  /** Playback speed; left out at 1, so parts cached before speeds existed stay valid. */
+  readonly speed?: number;
 };
 
 /** One run of clips from one source, rendered by one ffmpeg process. */
@@ -134,13 +139,20 @@ export function planRender(
     if (!byId.has(clip.sourceId)) {
       throw new Error(`There is no source video called ${clip.sourceId}.`);
     }
+    const speed = clip.speed ?? 1;
     const start = Math.round(clip.in * fps) / fps;
-    const end = Math.round(clip.out * fps) / fps;
-    const frames = Math.round((end - start) * fps);
+    // At another speed the edge lands on the output grid instead: whole output frames.
+    const frames = Math.round(((Math.round(clip.out * fps) / fps - start) * fps) / speed);
     if (frames < 1) {
       continue;
     }
-    const piece = { in: round6(start), out: round6(end), frames };
+    const end = start + (frames / fps) * speed;
+    const piece = {
+      in: round6(start),
+      out: round6(end),
+      frames,
+      ...(speed === 1 ? {} : { speed }),
+    };
     const part = parts.at(-1);
     if (
       part &&
@@ -180,8 +192,11 @@ export function partArgs(
   part.pieces.forEach((piece, index) => {
     const from = seconds(piece.in - part.start);
     const to = seconds(piece.out - part.start);
+    const speed = piece.speed ?? 1;
     filters.push(
-      `[0:v:0]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,fps=${fps},` +
+      `[0:v:0]trim=start=${from}:end=${to},` +
+        (speed === 1 ? "setpts=PTS-STARTPTS" : `setpts=(PTS-STARTPTS)/${speed}`) +
+        `,fps=${fps},` +
         `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
         `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,` +
         // Exactly `frames` frames: repeat the last one if the source runs short.
@@ -227,8 +242,10 @@ export type SoundPiece = {
   readonly sourceId: string;
   /** Source seconds where the piece starts. */
   readonly in: number;
-  /** How many samples it plays, at SAMPLE_RATE. */
+  /** How many samples it plays, at SAMPLE_RATE, after its speed. */
   readonly samples: number;
+  /** Playback speed, 1 when left out; the pitch stays. */
+  readonly speed?: number;
 };
 
 /** Every piece of the plan in playing order, with its length in samples. */
@@ -238,6 +255,7 @@ export function soundPieces(plan: RenderPlan): SoundPiece[] {
       sourceId: part.sourceId,
       in: piece.in,
       samples: Math.round((piece.frames * SAMPLE_RATE) / plan.fps),
+      ...(piece.speed ? { speed: piece.speed } : {}),
     })),
   );
 }
@@ -287,13 +305,17 @@ export function soundArgs(
     } else {
       const use = taken.get(piece.sourceId) ?? 0;
       taken.set(piece.sourceId, use + 1);
-      const from = piece.in - before / SAMPLE_RATE;
+      // Output samples cover `speed` times as much source sound.
+      const speed = piece.speed ?? 1;
+      const from = piece.in - (before / SAMPLE_RATE) * speed;
       const start = Math.max(0, from);
       // Sound before the source starts is silence, so the piece keeps its length.
-      const missing = Math.round((start - from) * SAMPLE_RATE);
-      const end = piece.in + (piece.samples + after) / SAMPLE_RATE + 0.05;
+      const missing = Math.round(((start - from) / speed) * SAMPLE_RATE);
+      const end = piece.in + ((piece.samples + after) / SAMPLE_RATE) * speed + 0.05;
       chain =
         `[s${input}_${use}]atrim=start=${exact(start)}:end=${exact(end)},asetpts=PTS-STARTPTS` +
+        // atempo changes the speed and keeps the pitch.
+        (speed === 1 ? "" : `,atempo=${speed}`) +
         (missing > 0 ? `,adelay=delays=${missing}S:all=1` : "") +
         `,apad=whole_len=${total},atrim=end_sample=${total}`;
     }

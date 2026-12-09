@@ -25,6 +25,7 @@ import {
   createProject,
   listProjects,
   listUploads,
+  prepareProject,
   uploadPhoneVideo,
   type ProjectSummary,
   type ProjectVideo,
@@ -207,6 +208,8 @@ export function UploadPage() {
     if (sent === 0) {
       return;
     }
+    // The cut starts on the server now, so it keeps going if this page closes.
+    void prepareProject(token, projectId).catch(() => undefined);
     if ((!asked || backToEditor) && sent === results.length) {
       router.push(`/edit?project=${encodeURIComponent(projectId)}`);
       return;

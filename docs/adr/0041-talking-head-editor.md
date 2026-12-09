@@ -19,15 +19,21 @@ The web app is the editor for talking-head video. The MCP servers and the CLI st
 - **New video.** Upload takes one video or several.
   - Without `?project=`, it starts a project named after the first file. It reserves the files in name order, sends them all at once, and opens `/edit?project=<id>`.
   - With `?project=`, it adds to that project. `&then=edit` returns to the editor.
-- **Rough cut on open.**
-  - The editor runs `rough_cut` on every video that still plays in full.
+- **Rough cut before the editor opens.**
+  - `POST /v1/projects/:projectId/prepare` starts `rough_cut` in the background on every video that still plays in full; `GET` on the same path says how it stands (`apps/api/src/preparations.ts`). The upload page starts it as soon as the files are in.
+  - `/edit` waits on that pass, saying what it does and for how long, and opens the editor on the finished cut. The page can close meanwhile: the cut runs on the server, and opening the project again picks it up. A failed pass offers Try again, or the editor without the cut.
+  - All new videos are cut in one call, so the language model reads every take together; a video added later is cut on its own. The pass lives in the API's memory, so a restart forgets one that was running and the next visit starts it again.
   - Leaving out `sourceId` now cuts every source on the timeline in one revision. Their transcriptions run at the same time.
   - When a transcription fails, that source is cut from the sound level and the reply says why.
-- **Layout.** The editor is full screen and always dark, laid out like a phone video editor: a close button, the project name, the export size and Export on top; the preview; play, the time and undo on one row; the timeline; and a toolbar along the bottom whose buttons follow the selection.
+- **Layout.** The editor is full screen and always dark, laid out like a phone video editor: a close button, the project name, the export size and Export on top; the preview; the time, play and undo on one row, with play over the playhead; the timeline; and a toolbar of icons with labels along the bottom.
+  - With nothing selected the toolbar offers Add video, Split, Captions, Text and Show cuts. A selection swaps in a back button and that selection's own tools, such as Split, Trim start, Trim end and Delete for a piece.
+  - Templates, zooms and motion graphics have no buttons in the editor; agents add them, and the editor shows them on the timeline to change or delete.
 - **Timeline.** The playhead stays in the middle and the tracks slide under it. Scrolling or dragging the strip moves through the video.
-  - A video track shows thumbnails and an audio track shows the waveform. Each video plays in order, with its number at its start.
-  - Cut parts are drawn to scale or folded to a red mark, and show what they held: the filler said, the words, or the length of the pause.
-  - Tapping a piece selects it and shows a trim handle at each end. Dragging a handle trims the piece, and the preview shows the frame at the edge. The toolbar or the arrow keys move a selected edge one frame on that video's frame grid, or ten with Shift.
+  - Each kind of track has its own colour: video blue, its sound green, captions brown, text purple, zooms amber and motion teal. Layer tracks sit above the video.
+  - A column of track buttons in the same colours sits at the left, and the strip slides under it. The sound's button mutes the preview.
+  - A video track shows thumbnails with the video's name under them, and its sound shows the waveform. Each video plays in order, with its number at its start.
+  - Cut parts are folded to a red mark until Show cuts draws them to scale, and show what they held: the filler said, the words, or the length of the pause.
+  - Tapping a piece selects it in a yellow frame with a trim handle at each end. Split cuts the piece under the playhead in two, so either part can be trimmed or deleted alone; the saved timeline joins parts that still touch, since they play the same. Dragging a handle trims the piece, and the preview shows the frame at the edge. The toolbar or the arrow keys move a selected edge one frame on that video's frame grid, or ten with Shift.
   - Tapping a cut part offers Restore; double-click or Enter also puts it back. Delete removes a piece. The toolbar plays a selected piece's video earlier or later.
   - Undo and redo cover every change.
 - **Preview.** The browser plays the cut from the uploaded files, with nothing rendered. Two video elements take turns: while one plays a piece, the other waits on the first frame of the next.

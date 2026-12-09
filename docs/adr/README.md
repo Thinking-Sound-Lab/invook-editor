@@ -43,3 +43,4 @@ A later change to a port, the project document schema, the public tool contract,
 | [0048-sign-in-with-google](0048-sign-in-with-google.md)                               | Sign in with Google through Supabase                                   |
 | [0049-tight-first-pass-in-story-order](0049-tight-first-pass-in-story-order.md)       | A tight first pass, in story order                                     |
 | [0050-paid-plans-with-dodo-payments](0050-paid-plans-with-dodo-payments.md)           | Paid plans with Dodo Payments, measured in footage hours               |
+| [0051-speed-pictures-and-sound](0051-speed-pictures-and-sound.md)                     | Speed, pictures and added sound                                        |

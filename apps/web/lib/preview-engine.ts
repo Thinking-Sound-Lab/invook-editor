@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { outputToSource, type PlacedSpan } from "./cut-model";
-import { JOIN_CROSSFADE_SECONDS, crossfadeGains } from "./export-plan";
+import {
+  JOIN_CROSSFADE_SECONDS,
+  crossfadeGains,
+  joinSides,
+  type JoinSides,
+  type Levels,
+} from "./export-plan";
 
-/** Half the crossfade: how far each side of a cut the two spans' sound overlaps. */
-const HALF_CROSSFADE = JOIN_CROSSFADE_SECONDS / 2;
+/** The shortest fade either side of a cut, where the sound beside it is not quiet. */
+const LEAST_SIDE = JOIN_CROSSFADE_SECONDS / 2;
 /**
  * The next span starts this early, silent and hidden, so it is already
  * playing when the join comes, however long the browser takes to start it.
@@ -25,12 +31,21 @@ const CATCH_UP_RATE = 2;
  *
  * Two video elements take turns. While one plays a kept span, the other is
  * parked a moment before the next span. Shortly before the join it starts,
- * silent, and the two crossfade over the cut as the export does, so the sound
- * runs on without a gap. A join the other element is not ready for switches
+ * silent, and the two overlap over the cut as the export does (`joinSides`):
+ * the next span fades in over the quiet sound before it while this one plays
+ * on at full volume, and this one fades out over the quiet sound after it once
+ * the next has taken over. A join the other element is not ready for switches
  * at the end of the span instead.
+ *
+ * A span with a speed plays at that playback rate, with the pitch kept. Times
+ * compared with an element's clock are source seconds, so the crossfade and the
+ * early start are scaled by the span's speed to last as long in the video.
  */
 export class PreviewEngine {
   private placed: readonly PlacedSpan[] = [];
+  /** How far each span's sound runs past its edges at the joins, in seconds of the video. */
+  private sides: readonly JoinSides[] = [];
+  private readonly levels = new Map<string, Levels>();
   private readonly urls = new Map<string, string>();
   private readonly fps = new Map<string, number>();
   private readonly pending = new WeakMap<HTMLVideoElement, number>();
@@ -50,7 +65,13 @@ export class PreviewEngine {
   /** Index in `placed` of the span the standby element is already playing towards, or -1. */
   private early = -1;
   /** The element that played the last span, fading out past its end. */
-  private fading: { readonly video: HTMLVideoElement; readonly from: number } | null = null;
+  private fading: {
+    readonly video: HTMLVideoElement;
+    /** Source time where the fade starts: the end of its span. */
+    readonly from: number;
+    /** How long it lasts, in the element's source seconds. */
+    readonly length: number;
+  } | null = null;
   /** Whether the active element is still fading in after a crossfaded join. */
   private rising = false;
 
@@ -62,6 +83,8 @@ export class PreviewEngine {
     for (const video of videos) {
       video.playsInline = true;
       video.preload = "auto";
+      // A faster or slower span keeps its voice's pitch.
+      video.preservesPitch = true;
       video.addEventListener("error", () => {
         const sourceId = video.dataset["source"];
         if (sourceId) {
@@ -89,6 +112,7 @@ export class PreviewEngine {
    */
   setCut(placed: readonly PlacedSpan[]): void {
     this.placed = placed;
+    this.measureJoins();
     const total = this.duration();
     if (total <= 0) {
       this.pause();
@@ -104,6 +128,24 @@ export class PreviewEngine {
     } else {
       this.seek(time);
     }
+  }
+
+  /** A source's sound level, so its joins overlap over the quiet sound beside each cut. */
+  setLevels(sourceId: string, levels: Levels): void {
+    this.levels.set(sourceId, levels);
+    this.measureJoins();
+  }
+
+  private measureJoins(): void {
+    this.sides = joinSides(
+      this.placed.map((span) => ({
+        sourceId: span.sourceId,
+        in: span.start,
+        out: span.end,
+        speed: span.speed,
+      })),
+      (sourceId) => this.levels.get(sourceId) ?? null,
+    );
   }
 
   duration(): number {
@@ -139,6 +181,7 @@ export class PreviewEngine {
     this.playing = true;
     const video = this.videos[this.active];
     video.muted = this.muted;
+    video.playbackRate = this.placed[this.position]?.speed ?? 1;
     video.play().catch(() => {
       // The browser refused to start (for example, no user gesture yet).
       this.pause();
@@ -182,6 +225,7 @@ export class PreviewEngine {
     this.holding = false;
     const video = this.videos[this.active];
     this.load(video, found.span.sourceId, found.time);
+    video.playbackRate = found.span.speed;
     this.time = Math.max(0, Math.min(time, this.duration()));
     this.show();
     if (this.playing) {
@@ -224,21 +268,27 @@ export class PreviewEngine {
       this.pause();
       return;
     }
-    const halfFrame = 0.5 / (this.fps.get(span.sourceId) ?? 30);
+    // Source seconds this span plays per second of video.
+    const rate = span.speed;
+    const halfFrame = (0.5 / (this.fps.get(span.sourceId) ?? 30)) * rate;
     const waiting = this.pending.has(video);
     const now = video.currentTime;
     if (this.rising) {
-      // Finish the fade-in this span started before its cut.
-      const at = (now - (span.start - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS;
+      // Finish the fade-in this span started before its cut, if it arrived late.
+      const before = Math.max(LEAST_SIDE, this.sides[this.position]?.before ?? 0) * rate;
+      const at = (now - (span.start - before)) / before;
       video.volume = crossfadeGains(at).in;
       this.rising = at < 1;
     }
     const index = this.position + 1;
     const next = this.placed[index];
     const standby = this.videos[this.active === 0 ? 1 : 0];
-    // How early the next span can start: as far before it as it was parked.
+    // How early the next span can start, in this span's source seconds: as far before it as it was parked.
     const lead = next
-      ? Math.min(PREROLL_SECONDS, next.start - parkTime(next) + START_DELAY_SECONDS)
+      ? Math.min(
+          PREROLL_SECONDS,
+          (next.start - parkTime(next)) / next.speed + START_DELAY_SECONDS,
+        ) * rate
       : 0;
     if (
       next &&
@@ -261,19 +311,20 @@ export class PreviewEngine {
       });
     }
     if (next && this.early === index) {
+      // The next span fades in over the quiet sound before it, in its own source seconds.
+      const fadeIn = Math.max(LEAST_SIDE, this.sides[index]?.before ?? 0) * next.speed;
       // Where the standby should be if it had started on time; catch up while silent.
-      const behind = next.start - (span.end - now) - standby.currentTime;
+      const behind = next.start - ((span.end - now) / rate) * next.speed - standby.currentTime;
       standby.playbackRate =
-        behind > 0.005 && now < span.end - HALF_CROSSFADE
+        next.speed *
+        (behind > 0.005 && now < span.end - (fadeIn / next.speed) * rate
           ? Math.min(CATCH_UP_RATE, 1 + behind * 12)
-          : 1;
-      // Each side follows its own clock through the crossfade, centred on its cut.
-      video.volume = crossfadeGains(
-        (now - (span.end - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS,
-      ).out;
-      const rising = (standby.currentTime - (next.start - HALF_CROSSFADE)) / JOIN_CROSSFADE_SECONDS;
+          : 1);
+      // This span keeps its own sound at full volume up to its cut; it fades out after it.
+      video.volume = 1;
+      const rising = (standby.currentTime - (next.start - fadeIn)) / fadeIn;
       standby.volume = crossfadeGains(rising).in;
-      // Muted until its crossfade starts: iOS ignores volume, and what comes before is cut.
+      // Muted until its fade starts: iOS ignores volume, and what comes before is cut.
       standby.muted = this.muted || rising < 0;
       // The standby must really be moving: one parked right on its span has not started yet.
       // And the picture changes only at the end of this span, never before it.
@@ -281,18 +332,18 @@ export class PreviewEngine {
         standby.currentTime >= next.start &&
         standby.currentTime > parkTime(next) + 0.001 &&
         now >= span.end - halfFrame;
-      if (arrived || now >= span.end + HALF_CROSSFADE || video.ended) {
+      if (arrived || now >= span.end + LEAST_SIDE * rate || video.ended) {
         this.handOver(span, next, index);
       } else {
         this.time =
-          span.outputStart + Math.min(Math.max(now - span.start, 0), span.end - span.start);
+          span.outputStart + Math.min(Math.max(now - span.start, 0), span.end - span.start) / rate;
         this.onTime(this.time, true);
       }
     } else if (!waiting && (now >= span.end - halfFrame || video.ended)) {
       this.advance();
     } else {
       const into = waiting ? 0 : Math.min(Math.max(now - span.start, 0), span.end - span.start);
-      this.time = span.outputStart + into;
+      this.time = span.outputStart + into / rate;
       this.onTime(this.time, true);
     }
     if (this.playing) {
@@ -304,13 +355,18 @@ export class PreviewEngine {
   private handOver(span: PlacedSpan, next: PlacedSpan, index: number): void {
     const current = this.videos[this.active];
     const standby = this.videos[this.active === 0 ? 1 : 0];
-    standby.playbackRate = 1;
+    standby.playbackRate = next.speed;
     standby.muted = this.muted;
     if (standby.currentTime < next.start - 0.01) {
       // It started too late to catch up: jump to the span, rather than show what was cut.
       standby.currentTime = next.start;
     }
-    this.fading = { video: current, from: span.end - HALF_CROSSFADE };
+    // It plays on past its cut, fading out over the quiet sound after it.
+    this.fading = {
+      video: current,
+      from: span.end,
+      length: Math.max(LEAST_SIDE, this.sides[this.position]?.after ?? 0) * span.speed,
+    };
     this.active = this.active === 0 ? 1 : 0;
     this.show();
     this.early = -1;
@@ -328,7 +384,7 @@ export class PreviewEngine {
     if (!fading) {
       return;
     }
-    const at = (fading.video.currentTime - fading.from) / JOIN_CROSSFADE_SECONDS;
+    const at = (fading.video.currentTime - fading.from) / fading.length;
     if (at >= 1 || fading.video.paused || fading.video.ended) {
       fading.video.pause();
       fading.video.volume = 1;
@@ -383,6 +439,7 @@ export class PreviewEngine {
     if (this.isParked(index)) {
       standby.currentTime = next.start;
       standby.muted = this.muted;
+      standby.playbackRate = next.speed;
       void standby.play().catch(() => this.pause());
       current.pause();
       current.muted = true;
@@ -390,6 +447,7 @@ export class PreviewEngine {
       this.show();
     } else {
       this.load(current, next.sourceId, next.start);
+      current.playbackRate = next.speed;
       void current.play().catch(() => this.pause());
     }
     this.position = index;

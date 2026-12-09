@@ -39,6 +39,7 @@ import { editorRoutes, sendFile } from "./editor-routes.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
 import { handleMcp } from "./mcp.js";
 import { isPublicOAuthPath, oauthRoutes } from "./oauth-routes.js";
+import { Preparations } from "./preparations.js";
 import { ProjectWorkspaces, requireEditingPermission } from "./project-workspaces.js";
 
 export type RequestActor =
@@ -239,6 +240,7 @@ export function createApp(options: AppOptions = {}): Hono {
       },
       uploadPage: (projectId) => `${webOrigin}/upload?project=${encodeURIComponent(projectId)}`,
     });
+  const preparations = new Preparations(workspaces);
   const app = new Hono();
   const allowedOrigins = new Set(
     [origin, webOrigin].filter((value) => value.length > 0).flatMap(loopbackTwins),
@@ -566,6 +568,7 @@ export function createApp(options: AppOptions = {}): Hono {
     unauthorized: (context) => unauthorized(context, origin),
     fail,
     workspaces,
+    preparations,
   });
 
   app.all("/v1/*", async (context) => {

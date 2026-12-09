@@ -72,9 +72,37 @@ export async function uploadPhoneVideo(
   onProgress?: (sent: number) => void,
   onReserved?: () => void,
 ): Promise<string> {
-  const client = authedClient(token);
   const contentType =
     file.type || (file.name.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4");
+  return uploadFile(token, projectId, file, contentType, onProgress, onReserved);
+}
+
+/**
+ * Upload a picture or a sound file into a project, for an image or audio item.
+ * It is not a take: it joins no cut and does not count as footage.
+ */
+export async function uploadMedia(
+  token: string,
+  projectId: string,
+  file: File,
+  kind: "image" | "audio",
+  onProgress?: (sent: number) => void,
+): Promise<string> {
+  if (!file.type.startsWith(`${kind}/`)) {
+    throw new Error(`${file.name} is not ${kind === "image" ? "a picture" : "a sound file"}.`);
+  }
+  return uploadFile(token, projectId, file, file.type, onProgress);
+}
+
+async function uploadFile(
+  token: string,
+  projectId: string,
+  file: File,
+  contentType: string,
+  onProgress?: (sent: number) => void,
+  onReserved?: () => void,
+): Promise<string> {
+  const client = authedClient(token);
   const created = (await client.call("create_upload", {
     projectId,
     filename: file.name,
@@ -268,7 +296,13 @@ export type EditorSource = {
   readonly words: readonly EditorWord[] | null;
 };
 
-export type EditorClip = { readonly sourceId: string; readonly in: number; readonly out: number };
+export type EditorClip = {
+  readonly sourceId: string;
+  readonly in: number;
+  readonly out: number;
+  /** Playback speed; left out at 1. */
+  readonly speed?: number;
+};
 
 export type EditorState = {
   readonly projectId: string;
@@ -284,7 +318,49 @@ export type EditorState = {
   readonly clips: readonly EditorClip[];
   /** Layer tracks over the cut, in layer order (ADR 0046), pinned to source time. */
   readonly tracks: readonly LayerTrack[];
+  /** Pictures and sound files uploaded to the project, for image and audio items. */
+  readonly media: readonly EditorMedia[];
 };
+
+export type EditorMedia = {
+  readonly assetId: string;
+  readonly kind: "image" | "audio";
+  readonly filename: string;
+  /** A signed link to the file. */
+  readonly url: string;
+};
+
+/**
+ * Where a project's first pass stands: the rough cut of every video that still
+ * plays in full, which the server runs in the background before the editor opens.
+ */
+export type Preparation = (
+  | {
+      readonly state: "ready";
+      /** The rough cut's reply, once, right after it ran. */
+      readonly reply: string | null;
+    }
+  | { readonly state: "cutting"; readonly videos: number; readonly startedAt: string }
+  | { readonly state: "failed"; readonly message: string }
+) & {
+  /** Whether filler words are found, and whether a language model drops retakes and orders the story. */
+  readonly transcribes: boolean;
+  readonly readsStory: boolean;
+};
+
+/** Start the first pass on the project's new videos, unless it is running. Returns at once. */
+export function prepareProject(token: string, projectId: string): Promise<Preparation> {
+  return withSignIn(
+    apiJson("POST", `/v1/projects/${encodeURIComponent(projectId)}/prepare`, { token, body: {} }),
+  );
+}
+
+/** How the project's first pass stands. */
+export function preparation(token: string, projectId: string): Promise<Preparation> {
+  return withSignIn(
+    apiJson("GET", `/v1/projects/${encodeURIComponent(projectId)}/prepare`, { token }),
+  );
+}
 
 /** A project's videos and its cut. Opening it adds new uploads to the end of the cut. */
 export function fetchEditor(token: string, projectId: string): Promise<EditorState> {
@@ -384,19 +460,6 @@ export type StoryNote = {
   /** Why the model did not read the takes, when it failed. */
   readonly failure: string | null;
 };
-
-/**
- * Cut silence, filler words, pauses and retakes, tight, from one video or from
- * every video when none is named, and put the pieces in story order.
- */
-export async function roughCut(
-  token: string,
-  projectId: string,
-  sourceId?: string,
-): Promise<StoryNote> {
-  const reply = await runTool(token, projectId, "rough_cut", sourceId ? { sourceId } : {});
-  return storyNote(reply.text);
-}
 
 /** The story lines of a rough cut's reply. */
 export function storyNote(text: string): StoryNote {

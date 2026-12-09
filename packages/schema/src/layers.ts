@@ -6,6 +6,11 @@ import { TimelineEditError } from "./errors.js";
 import {
   CAPTION_STYLES,
   DEFAULT_CAPTION_POSITION,
+  DEFAULT_IMAGE_BOX,
+  DEFAULT_MUSIC_VOLUME,
+  IMAGE_LAYOUTS,
+  MAX_IMAGE_SCALE,
+  MIN_IMAGE_SCALE,
   DEFAULT_ZOOM_FOCUS,
   DEFAULT_ZOOM_SCALE,
   ID_PREFIX,
@@ -27,6 +32,7 @@ import {
   replaceCaptionText,
   replaceItem,
   type CaptionStyle,
+  type ImageLayout,
   type LayerItem,
   type LayerTrack,
   type MotionParam,
@@ -165,11 +171,44 @@ export const motionItemSchema = z.object({
   end: secondsSchema,
 });
 
+const nameSchema = z.string().trim().min(1).max(120);
+const imageLayoutSchema = z.enum(IMAGE_LAYOUTS as [ImageLayout, ...ImageLayout[]]);
+const imageScaleSchema = z.number().min(MIN_IMAGE_SCALE).max(MAX_IMAGE_SCALE);
+const volumeSchema = z.number().min(0).max(1);
+const lengthSchema = z.number().finite().positive();
+
+export const imageItemSchema = z.object({
+  id: idSchema,
+  kind: z.literal("image"),
+  assetId: idSchema,
+  name: nameSchema,
+  sourceId: idSchema,
+  start: secondsSchema,
+  end: secondsSchema,
+  layout: imageLayoutSchema,
+  x: focusSchema,
+  y: focusSchema,
+  scale: imageScaleSchema,
+});
+
+export const audioItemSchema = z.object({
+  id: idSchema,
+  kind: z.literal("audio"),
+  assetId: idSchema,
+  name: nameSchema,
+  at: secondsSchema,
+  from: secondsSchema,
+  length: lengthSchema,
+  volume: volumeSchema,
+});
+
 export const layerItemSchema = z.discriminatedUnion("kind", [
   captionsItemSchema,
   zoomItemSchema,
   textItemSchema,
   motionItemSchema,
+  imageItemSchema,
+  audioItemSchema,
 ]);
 
 export const layerTrackSchema = z.object({
@@ -222,6 +261,29 @@ const newItemSchema = z.discriminatedUnion("kind", [
     start: secondsSchema,
     end: secondsSchema,
   }),
+  z.object({
+    id: idSchema.optional(),
+    kind: z.literal("image"),
+    assetId: idSchema,
+    name: nameSchema.default("Picture"),
+    sourceId: idSchema,
+    start: secondsSchema,
+    end: secondsSchema,
+    layout: imageLayoutSchema.default("top"),
+    x: focusSchema.default(DEFAULT_IMAGE_BOX.x),
+    y: focusSchema.default(DEFAULT_IMAGE_BOX.y),
+    scale: imageScaleSchema.default(DEFAULT_IMAGE_BOX.scale),
+  }),
+  z.object({
+    id: idSchema.optional(),
+    kind: z.literal("audio"),
+    assetId: idSchema,
+    name: nameSchema.default("Audio"),
+    at: secondsSchema.default(0),
+    from: secondsSchema.default(0),
+    length: lengthSchema,
+    volume: volumeSchema.default(DEFAULT_MUSIC_VOLUME),
+  }),
 ]);
 
 /** The settings `update_item` can change. Each applies only to the kinds that have it. */
@@ -237,10 +299,16 @@ const itemChangesSchema = z.object({
   sourceId: idSchema.optional(),
   start: secondsSchema.optional(),
   end: secondsSchema.optional(),
-  scale: z.number().min(MIN_TEXT_SCALE).max(MAX_ZOOM_SCALE).optional(),
+  // Each kind checks its own range: zooms 1.02-2, text 0.5-2, picture boxes 0.2-1.
+  scale: z.number().min(MIN_IMAGE_SCALE).max(MAX_ZOOM_SCALE).optional(),
   x: focusSchema.optional(),
   y: focusSchema.optional(),
   motion: motionSchema.optional(),
+  layout: imageLayoutSchema.optional(),
+  at: secondsSchema.optional(),
+  from: secondsSchema.optional(),
+  length: lengthSchema.optional(),
+  volume: volumeSchema.optional(),
 });
 
 /** The edits to layers that `edit_timeline` takes beside the edits to the cut. */
@@ -433,6 +501,10 @@ function withValues(
 function checkItem(durations: ReadonlyMap<string, number>, item: LayerItem): LayerItem {
   if (item.kind === "captions") {
     item.words.forEach((word) => checkSource(durations, word.sourceId));
+    return item;
+  }
+  if (item.kind === "audio") {
+    // Pinned to the finished video's time, which the cut sets; the end of the video stops it.
     return item;
   }
   const duration = checkSource(durations, item.sourceId);

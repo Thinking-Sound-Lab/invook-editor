@@ -4,42 +4,44 @@
 "use client";
 
 import {
-  ArrowLeft,
-  ArrowRight,
-  Captions,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  Flag,
-  FlagOff,
-  EyeOff,
-  Focus,
-  LoaderCircle,
-  Maximize2,
-  Minus,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  Redo2,
-  RotateCcw,
-  Scissors,
-  Sparkles,
-  Trash2,
-  TrendingUp,
-  Shapes,
-  SlidersHorizontal,
-  Type,
-  Undo2,
-  Upload,
-  WandSparkles,
-  X,
-  Zap,
-  ZoomIn,
-  ZoomOut,
-  type LucideIcon,
-} from "lucide-react";
+  ArrowCounterClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowLineLeftIcon,
+  ArrowLineRightIcon,
+  ArrowRightIcon,
+  ArrowUUpLeftIcon,
+  ArrowUUpRightIcon,
+  CaretDoubleLeftIcon,
+  CaretDoubleRightIcon,
+  CaretLeftIcon,
+  CircleNotchIcon,
+  ClosedCaptioningIcon,
+  DownloadSimpleIcon,
+  CornersOutIcon,
+  EyeIcon,
+  GaugeIcon,
+  ImageIcon,
+  MusicNotesIcon,
+  PictureInPictureIcon,
+  SpeakerHighIcon,
+  SquareSplitVerticalIcon,
+  EyeSlashIcon,
+  LightningIcon,
+  MinusIcon,
+  PaletteIcon,
+  PauseIcon,
+  PencilSimpleIcon,
+  PlayIcon,
+  PlusCircleIcon,
+  PlusIcon,
+  ScissorsIcon,
+  SlidersHorizontalIcon,
+  TextTIcon,
+  TrashIcon,
+  TrendUpIcon,
+  XIcon,
+  type Icon,
+} from "@phosphor-icons/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -56,29 +58,30 @@ import {
   CAPTION_PRESETS,
   CAPTION_STYLES,
   DEFAULT_CAPTION_POSITION,
-  DEFAULT_ZOOM_FOCUS,
-  DEFAULT_ZOOM_SCALE,
   ID_PREFIX,
   TRACK_NAMES,
   addItems,
   captionWordsFrom,
   captionsItem,
-  planZooms,
-  removeItems,
   renderPlan,
   replaceCaptionText,
   replaceItem,
   setCaptions,
-  setZooms,
+  DEFAULT_IMAGE_BOX,
+  DEFAULT_MUSIC_VOLUME,
+  MAX_IMAGE_SCALE,
+  MIN_IMAGE_SCALE,
+  SPEED_STEPS,
   TEXT_PRESETS,
   TEXT_STYLES,
   allItems,
   freshIds,
   textDraft,
-  zoomItems,
-  zoomsWithIds,
+  type AudioItem,
   type CaptionStyle,
   type CaptionsItem,
+  type ImageItem,
+  type ImageLayout,
   type LayerItem,
   type LayerTrack,
   type PlayedSpan,
@@ -89,19 +92,13 @@ import {
   type TextStyle,
   type ZoomItem,
 } from "@invook/schema/layer-math";
-import { MOTION_LIBRARY, type LibraryMotion } from "@invook/schema/motion-library";
-import {
-  TEMPLATES,
-  TEMPLATE_NAMES,
-  applyTemplate,
-  type TemplateName,
-} from "@invook/schema/templates";
 import { Button } from "@invook/ui/components/button";
 import { cn } from "@invook/ui/lib/utils";
 import { LayerOverlay } from "@/components/editor/layer-overlay";
 import {
   Timeline,
   clockLabel,
+  spanHolding,
   type LayerRow,
   type Selection,
   type TimelineSource,
@@ -111,8 +108,8 @@ import {
   fetchEditor,
   fetchFilmstrip,
   fetchPeaks,
-  roughCut,
   saveEdits,
+  uploadMedia,
   type EditorEdit,
   type EditorState,
   type ExportedVideo,
@@ -127,7 +124,6 @@ import {
   cutFromClips,
   frameSeconds,
   gapLabel,
-  isUncut,
   layoutCut,
   moveEdge,
   moveStretch,
@@ -137,6 +133,9 @@ import {
   restoreGap,
   sameCut,
   sourceToOutput,
+  setSpeed,
+  speedOf,
+  splitSpan,
   stepFrames,
   stretchPlace,
   stretchesOf,
@@ -145,6 +144,7 @@ import {
 } from "@/lib/cut-model";
 import type { ExportSize } from "@/lib/export-plan";
 import { PreviewEngine } from "@/lib/preview-engine";
+import { PictureCache, SoundPlayer } from "@/lib/sound-player";
 import { useSession } from "@/lib/session";
 import { createTimeStore, type TimeStore } from "@/lib/time-store";
 
@@ -152,11 +152,6 @@ type Load =
   | { readonly state: "loading" }
   | { readonly state: "failed"; readonly message: string }
   | { readonly state: "ready"; readonly editor: EditorState };
-
-type Cutting =
-  | { readonly state: "idle" }
-  | { readonly state: "running"; readonly videos: number }
-  | { readonly state: "failed"; readonly message: string };
 
 type Save = "saved" | "unsaved" | "saving" | "failed";
 
@@ -190,29 +185,36 @@ const MAX_ZOOM = 400;
  * and zooms sit on the timeline as layers. The preview plays the cut and its
  * layers from the uploaded files; Export renders it once.
  */
-export function EditorPage() {
+/**
+ * The editor. It opens on a finished cut: the server's first pass (EditGate)
+ * has already run, and `story` is what its language model made of the takes.
+ */
+export function EditorPage(props: { readonly story?: StoryNote | null }) {
   const session = useSession();
   const token = session?.token ?? null;
   const projectId = useSearchParams().get("project")?.trim() || null;
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  const [cutting, setCutting] = useState<Cutting>({ state: "idle" });
   const [cut, setCut] = useState<Cut>(EMPTY_CUT);
   const [committed, setCommitted] = useState<Cut>(EMPTY_CUT);
   const [layers, setLayers] = useState<Layers>(NO_LAYERS);
   const history = useRef<{ past: Snapshot[]; future: Snapshot[] }>({ past: [], future: [] });
   const [, setHistoryVersion] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [showRemoved, setShowRemoved] = useState(true);
+  // Cut parts fold to a red mark, as a phone editor shows a clean timeline; Cut parts shows them.
+  const [showRemoved, setShowRemoved] = useState(false);
   const [zoom, setZoom] = useState(20);
   const [peaks, setPeaks] = useState<Record<string, TimelineSource["peaks"]>>({});
+  const peaksRef = useRef(peaks);
+  peaksRef.current = peaks;
   const [strips, setStrips] = useState<Record<string, Filmstrip>>({});
   const [save, setSave] = useState<Save>("saved");
   const [exporting, setExporting] = useState<Exporting>({ state: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
   /** What the rough cut's language model made of the takes, until dismissed. */
-  const [story, setStory] = useState<StoryNote | null>(null);
+  const [story, setStory] = useState<StoryNote | null>(props.story ?? null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [timelineHeight, setTimelineHeight] = useTimelineHeight();
   const [chosenSize, setChosenSize] = useState<ExportSize | null>(null);
   // Plans without 4K export at 1080p at most (ADR 0050).
   const [sizeCapped, setSizeCapped] = useState(false);
@@ -223,8 +225,15 @@ export function EditorPage() {
     | null
   >(null);
   const [textStyleSheet, setTextStyleSheet] = useState<string | null>(null);
-  const [motionSheet, setMotionSheet] = useState(false);
-  const [templateSheet, setTemplateSheet] = useState(false);
+  const [speedSheet, setSpeedSheet] = useState(false);
+  const [volumeFor, setVolumeFor] = useState<string | null>(null);
+  /** The picture or sound file being sent, by name. */
+  const [sending, setSending] = useState<string | null>(null);
+  const pictureInput = useRef<HTMLInputElement>(null);
+  const soundInput = useRef<HTMLInputElement>(null);
+  const [pictures, setPictures] = useState<ReadonlyMap<string, ImageBitmap>>(new Map());
+  const pictureCache = useRef<PictureCache | null>(null);
+  const soundPlayer = useRef<SoundPlayer | null>(null);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const clock = useMemo(() => createTimeStore(), []);
@@ -276,7 +285,8 @@ export function EditorPage() {
   }, []);
 
   const fitZoom = useCallback((state: EditorState, nextCut: Cut, removed: boolean) => {
-    const width = (timelineBox.current?.clientWidth ?? 390) * 0.86;
+    // A tab still loading in the background can report no width yet.
+    const width = (timelineBox.current?.clientWidth || 390) * 0.86;
     const seconds = removed
       ? state.sources.reduce((total, source) => total + source.durationSeconds, 0)
       : cutDuration(nextCut);
@@ -288,45 +298,8 @@ export function EditorPage() {
     }
   }, []);
 
-  const runRoughCut = useCallback(
-    async (state: EditorState, which: "uncut" | "all") => {
-      if (!token || !projectId) {
-        return;
-      }
-      const current = cutFromClips(state.sources, state.clips);
-      const targets =
-        which === "all"
-          ? state.sources
-          : state.sources.filter((source) => isUncut(current, source));
-      if (targets.length === 0) {
-        return;
-      }
-      engine.current?.pause();
-      setCutting({ state: "running", videos: targets.length });
-      setStory(null);
-      try {
-        const notes: StoryNote[] = [];
-        if (targets.length === state.sources.length) {
-          notes.push(await roughCut(token, projectId));
-        } else {
-          for (const source of targets) {
-            notes.push(await roughCut(token, projectId, source.id));
-          }
-        }
-        setStory([...notes].reverse().find((note) => note.summary || note.failure) ?? null);
-        const fresh = await fetchEditor(token, projectId);
-        adopt(fresh);
-        fitZoom(fresh, cutFromClips(fresh.sources, fresh.clips), true);
-        setCutting({ state: "idle" });
-      } catch (error) {
-        setCutting({ state: "failed", message: message(error) });
-      }
-    },
-    [token, projectId, adopt, fitZoom],
-  );
-
-  // Load the project, cut any video that still plays in full, and fetch each
-  // video's waveform and thumbnails.
+  // Load the project, already cut by the first pass, and fetch each video's
+  // waveform and thumbnails.
   useEffect(() => {
     if (!token || !projectId) {
       return;
@@ -340,7 +313,6 @@ export function EditorPage() {
         }
         adopt(state);
         fitZoom(state, cutFromClips(state.sources, state.clips), true);
-        void runRoughCut(state, "uncut");
         for (const source of state.sources) {
           fetchFilmstrip(token, projectId, source.id)
             .then((strip) => {
@@ -368,7 +340,7 @@ export function EditorPage() {
     return () => {
       cancel = true;
     };
-  }, [token, projectId, adopt, fitZoom, runRoughCut]);
+  }, [token, projectId, adopt, fitZoom]);
 
   // The preview engine lives as long as the page.
   useEffect(() => {
@@ -386,6 +358,11 @@ export function EditorPage() {
       (sourceId) => setNotice(`This browser cannot play ${sourceId}. Export still works.`),
     );
     engine.current = created;
+    for (const [sourceId, levels] of Object.entries(peaksRef.current)) {
+      if (levels) {
+        created.setLevels(sourceId, levels);
+      }
+    }
     return () => {
       created.destroy();
       engine.current = null;
@@ -551,9 +528,68 @@ export function EditorPage() {
   // Layers are pinned to source time: place them through the cut as it plays.
   const plan = useMemo(() => renderPlan(playedSpans(committed), layers), [committed, layers]);
   const livePlan = useMemo(() => renderPlan(playedSpans(cut), layers), [cut, layers]);
+  // Each video's sound level, so the preview's joins overlap over the quiet sound at each cut.
+  useEffect(() => {
+    for (const [sourceId, levels] of Object.entries(peaks)) {
+      if (levels) {
+        engine.current?.setLevels(sourceId, levels);
+      }
+    }
+  }, [peaks]);
+
+  /** Each uploaded picture's and sound file's link, by asset id. */
+  const mediaUrls = useMemo(
+    () => new Map((editor?.media ?? []).map((media) => [media.assetId, media.url])),
+    [editor],
+  );
+
+  // Pictures load once each; the overlay redraws as each one arrives.
+  useEffect(() => {
+    const cache = new PictureCache(() => setPictures(new Map(cache.ready)));
+    pictureCache.current = cache;
+    return () => {
+      cache.dispose();
+      pictureCache.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    pictureCache.current?.want(
+      livePlan.overlays.flatMap((overlay) => {
+        const url = overlay.kind === "image" ? mediaUrls.get(overlay.item.assetId) : undefined;
+        return overlay.kind === "image" && url ? [{ assetId: overlay.item.assetId, url }] : [];
+      }),
+    );
+  }, [livePlan, mediaUrls]);
+
+  // Music and voiceovers play beside the video elements, in step with the playhead.
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  const mutedRef = useRef(false);
+  mutedRef.current = muted;
+  useEffect(() => {
+    const player = new SoundPlayer();
+    soundPlayer.current = player;
+    return () => {
+      player.destroy();
+      soundPlayer.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    soundPlayer.current?.setSounds(livePlan.sounds, mediaUrls);
+    soundPlayer.current?.sync(clock.time(), playingRef.current, mutedRef.current);
+  }, [livePlan, mediaUrls, clock]);
+  useEffect(
+    () =>
+      clock.subscribe(() =>
+        soundPlayer.current?.sync(clock.time(), playingRef.current, mutedRef.current),
+      ),
+    [clock],
+  );
+  useEffect(() => {
+    soundPlayer.current?.sync(clock.time(), playing, muted);
+  }, [clock, playing, muted]);
   const layerRows = useMemo(() => rowsOf(livePlan), [livePlan]);
   const captions = useMemo(() => captionsItem(layers), [layers]);
-  const zooms = useMemo(() => zoomItems(layers), [layers]);
   /** Every word the speech service heard, ready to become captions. */
   const transcriptWords = useMemo(
     () =>
@@ -625,61 +661,6 @@ export function EditorPage() {
     [commitLayers, plan],
   );
 
-  const toggleAutoZoom = useCallback(() => {
-    if (zoomItems(layersRef.current).length > 0) {
-      commitLayers(setZooms(layersRef.current, []), null);
-      return;
-    }
-    const planned = planZooms(
-      playedSpans(committedRef.current),
-      transcriptWords.length > 0 ? transcriptWords : null,
-    );
-    if (planned.length === 0) {
-      setNotice(
-        "Auto zoom changes the framing from one clip to the next, and this cut is one clip. Tap a piece and choose Zoom to add one.",
-      );
-      return;
-    }
-    commitLayers(setZooms(layersRef.current, planned));
-  }, [commitLayers, transcriptWords]);
-
-  /** Zoom in on a piece, or take its zooms away. */
-  const togglePieceZoom = useCallback(
-    (sourceId: string, index: number) => {
-      const span = committedRef.current.kept[sourceId]?.[index];
-      if (!span) {
-        return;
-      }
-      const over = zoomItems(layersRef.current).filter(
-        (zoom) =>
-          zoom.sourceId === sourceId &&
-          zoom.end > span.start + 0.01 &&
-          zoom.start < span.end - 0.01,
-      );
-      if (over.length > 0) {
-        commitLayers(removeItems(layersRef.current, new Set(over.map((zoom) => zoom.id))));
-        return;
-      }
-      const [added] = zoomsWithIds(layersRef.current, [
-        {
-          kind: "zoom",
-          sourceId,
-          start: span.start,
-          end: span.end,
-          scale: DEFAULT_ZOOM_SCALE,
-          x: DEFAULT_ZOOM_FOCUS.x,
-          y: DEFAULT_ZOOM_FOCUS.y,
-          motion: "punch",
-        },
-      ]);
-      commitLayers(addItems(layersRef.current, [added!], { trackName: TRACK_NAMES.zoom }), {
-        kind: "item",
-        id: added!.id,
-      });
-    },
-    [commitLayers],
-  );
-
   /** Change or delete (null) one item, keeping it selected. */
   const updateItem = useCallback(
     <T extends LayerItem>(id: string, change: (item: T) => T | null) => {
@@ -723,6 +704,128 @@ export function EditorPage() {
     setEditingText({ kind: "text", itemId: item.id, text: item.text });
   }, [commitLayers, sourceById]);
 
+  /** Send a picture or sound file to the project, then learn its link. Null when it failed. */
+  const sendMedia = useCallback(
+    async (file: File, kind: "image" | "audio"): Promise<string | null> => {
+      if (!token || !projectId) {
+        return null;
+      }
+      setSending(file.name);
+      try {
+        const assetId = await uploadMedia(token, projectId, file, kind);
+        const fresh = await fetchEditor(token, projectId);
+        setLoad((current) =>
+          current.state === "ready"
+            ? { state: "ready", editor: { ...current.editor, media: fresh.media } }
+            : current,
+        );
+        return assetId;
+      } catch (error) {
+        setNotice(`${file.name} could not be added: ${message(error)}`);
+        return null;
+      } finally {
+        setSending(null);
+      }
+    },
+    [token, projectId],
+  );
+
+  /** Put an uploaded picture over the video at the playhead, as a 50/50 to start with. */
+  const addPicture = useCallback(
+    async (file: File) => {
+      engine.current?.pause();
+      const placed = placeCut(committedRef.current);
+      const found = outputToSource(placed, engine.current?.currentTime() ?? 0);
+      const source = found ? sourceById.get(found.span.sourceId) : undefined;
+      if (!found || !source) {
+        return;
+      }
+      const assetId = await sendMedia(file, "image");
+      if (!assetId) {
+        return;
+      }
+      const start = Math.max(0, Math.min(found.time, source.durationSeconds - 1));
+      // About four seconds of the finished video, at the piece's speed.
+      const end = Math.min(source.durationSeconds, start + 4 * found.span.speed);
+      const [id] = freshIds(
+        allItems(layersRef.current).map((item) => item.id),
+        ID_PREFIX.image,
+      );
+      const item: ImageItem = {
+        id: id!,
+        kind: "image",
+        assetId,
+        name: file.name.slice(0, 120),
+        sourceId: found.span.sourceId,
+        start: Math.round(start * 1000) / 1000,
+        end: Math.round(end * 1000) / 1000,
+        layout: "top",
+        ...DEFAULT_IMAGE_BOX,
+      };
+      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.image }), {
+        kind: "item",
+        id: item.id,
+      });
+    },
+    [commitLayers, sendMedia, sourceById],
+  );
+
+  /** Lay an uploaded sound file (music, a voiceover) under the video from the playhead. */
+  const addSound = useCallback(
+    async (file: File) => {
+      engine.current?.pause();
+      const total = cutDuration(committedRef.current);
+      const now = engine.current?.currentTime() ?? 0;
+      const at = now >= total - 0.5 ? 0 : Math.round(now * 1000) / 1000;
+      const seconds = await soundLength(file);
+      if (!seconds) {
+        setNotice(`${file.name} could not be read as sound.`);
+        return;
+      }
+      const assetId = await sendMedia(file, "audio");
+      if (!assetId) {
+        return;
+      }
+      const [id] = freshIds(
+        allItems(layersRef.current).map((item) => item.id),
+        ID_PREFIX.audio,
+      );
+      const item: AudioItem = {
+        id: id!,
+        kind: "audio",
+        assetId,
+        name: file.name.slice(0, 120),
+        at,
+        from: 0,
+        length: Math.round(Math.max(0.1, Math.min(seconds, total - at)) * 1000) / 1000,
+        volume: DEFAULT_MUSIC_VOLUME,
+      };
+      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.audio }), {
+        kind: "item",
+        id: item.id,
+      });
+    },
+    [commitLayers, sendMedia],
+  );
+
+  /** Start an audio item at the playhead, or end it there. */
+  const soundEdge = useCallback(
+    (id: string, side: "start" | "end") => {
+      const now = Math.round((engine.current?.currentTime() ?? 0) * 1000) / 1000;
+      updateItem<AudioItem>(id, (sound) => {
+        if (side === "start") {
+          return { ...sound, at: now };
+        }
+        if (now <= sound.at + 0.2) {
+          setNotice("The sound has to end after it starts: move the playhead later.");
+          return sound;
+        }
+        return { ...sound, length: Math.round((now - sound.at) * 1000) / 1000 };
+      });
+    },
+    [updateItem],
+  );
+
   /** Start or end a text or motion item where the playhead is, if it is in the same take. */
   const itemEdge = useCallback(
     (id: string, side: "start" | "end") => {
@@ -731,10 +834,10 @@ export function EditorPage() {
         placeCut(committedRef.current),
         engine.current?.currentTime() ?? 0,
       );
-      if ((item?.kind !== "text" && item?.kind !== "motion") || !found) {
+      if ((item?.kind !== "text" && item?.kind !== "motion" && item?.kind !== "image") || !found) {
         return;
       }
-      const what = item.kind === "text" ? "text" : "motion";
+      const what = item.kind === "image" ? "picture" : item.kind === "text" ? "text" : "motion";
       if (found.span.sourceId !== item.sourceId) {
         setNotice(`Move the playhead into the take the ${what} is on first.`);
         return;
@@ -748,70 +851,9 @@ export function EditorPage() {
         );
         return;
       }
-      updateItem<TextItem | MotionItem>(id, (span) => ({ ...span, [side]: time }));
+      updateItem<TextItem | MotionItem | ImageItem>(id, (span) => ({ ...span, [side]: time }));
     },
     [updateItem],
-  );
-
-  /** Lay out a template's look over the cut, in place of the layers there were. */
-  const pickTemplate = useCallback(
-    (template: TemplateName, name: string) => {
-      if (
-        layersRef.current.length > 0 &&
-        !window.confirm("Replace your captions, zooms, text and motion with this template?")
-      ) {
-        return;
-      }
-      const tracks = applyTemplate({
-        template,
-        spans: playedSpans(committedRef.current),
-        words: transcriptWords.length > 0 ? transcriptWords : null,
-        name,
-      });
-      if (tracks.length === 0) {
-        setNotice("There is nothing in the cut for this template to work with yet.");
-        return;
-      }
-      commitLayers(tracks, null);
-      setTemplateSheet(false);
-    },
-    [commitLayers, transcriptWords],
-  );
-
-  /** Add a motion graphic from the library at the playhead. */
-  const addMotion = useCallback(
-    (motion: LibraryMotion) => {
-      const found = outputToSource(
-        placeCut(committedRef.current),
-        engine.current?.currentTime() ?? 0,
-      );
-      const source = found ? sourceById.get(found.span.sourceId) : undefined;
-      if (!found || !source) {
-        return;
-      }
-      engine.current?.pause();
-      const start = Math.round(Math.min(found.time, source.durationSeconds - 0.5) * 1000) / 1000;
-      const [id] = freshIds(
-        allItems(layersRef.current).map((item) => item.id),
-        ID_PREFIX.motion,
-      );
-      const item: MotionItem = {
-        id: id!,
-        kind: "motion",
-        name: motion.name,
-        code: motion.code,
-        params: motion.params,
-        sourceId: source.id,
-        start,
-        end: Math.round(Math.min(source.durationSeconds, start + motion.seconds) * 1000) / 1000,
-      };
-      commitLayers(addItems(layersRef.current, [item], { trackName: TRACK_NAMES.motion }), {
-        kind: "item",
-        id: item.id,
-      });
-      setMotionSheet(false);
-    },
-    [commitLayers, sourceById],
   );
 
   const removePiece = useCallback(
@@ -825,6 +867,28 @@ export function EditorPage() {
     [commit, pieces],
   );
 
+  /** Split the piece under the playhead in two, and select the part after the split. */
+  const splitAtPlayhead = useCallback(() => {
+    const found = outputToSource(
+      placeCut(committedRef.current),
+      engine.current?.currentTime() ?? 0,
+    );
+    if (!found) {
+      return;
+    }
+    engine.current?.pause();
+    const next = splitSpan(committedRef.current, found.span.sourceId, found.time);
+    if (!next) {
+      setNotice("Move the playhead further inside a piece to split it there.");
+      return;
+    }
+    const at = Math.round(found.time * 1000) / 1000;
+    const index = (next.kept[found.span.sourceId] ?? []).findIndex(
+      (span) => Math.abs(span.start - at) < 0.0005,
+    );
+    commit(next, index === -1 ? null : { kind: "kept", sourceId: found.span.sourceId, index });
+  }, [commit]);
+
   /** Play the selected piece's stretch one place earlier or later, keeping the piece selected. */
   const moveSelected = useCallback(
     (sourceId: string, index: number, step: -1 | 1) => {
@@ -834,7 +898,7 @@ export function EditorPage() {
       if (!span || next === before) {
         return;
       }
-      // Moving can join the piece to a neighbour from the same take, which renumbers it.
+      // Moving can renumber the piece among its take's spans; find it again by its middle.
       const middle = (span.start + span.end) / 2;
       const at = (next.kept[sourceId] ?? []).findIndex(
         (item) => middle >= item.start && middle <= item.end,
@@ -873,11 +937,9 @@ export function EditorPage() {
       }
       const time = stepFrames(selection.side === "start" ? span.start : span.end, source, frames);
       const next = moveEdge(committedRef.current, source, selection.index, selection.side, time);
-      const anchor = selection.side === "start" ? span.end : span.start;
-      const index = (next.kept[selection.sourceId] ?? []).findIndex(
-        (item) => anchor >= item.start && anchor <= item.end,
-      );
-      const moved = next.kept[selection.sourceId]?.[index];
+      const spans = next.kept[selection.sourceId] ?? [];
+      const moved = spanHolding(spans, selection.side, span);
+      const index = moved ? spans.indexOf(moved) : -1;
       commit(next, index === -1 ? null : { ...selection, index });
       if (moved) {
         const edge = selection.side === "start" ? moved.start : moved.end;
@@ -963,6 +1025,8 @@ export function EditorPage() {
           clips,
           size: exportSize,
           tracks: exportLayers,
+          media: editor.media,
+          levels: peaksRef.current,
           signal: abort.signal,
           onProgress: (progress) => setExporting({ state: "device", progress }),
         });
@@ -1019,15 +1083,6 @@ export function EditorPage() {
     }
   }, [token, projectId, exportSize]);
 
-  const redoRoughCut = useCallback(() => {
-    if (
-      editor &&
-      window.confirm("Make a fresh rough cut of every video? Your trims will be replaced.")
-    ) {
-      void runRoughCut(editor, "all");
-    }
-  }, [editor, runRoughCut]);
-
   // Keyboard: Space plays, arrows step frames, Delete removes, Enter restores, Cmd+Z undoes.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1036,9 +1091,6 @@ export function EditorPage() {
         target &&
         (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
       ) {
-        return;
-      }
-      if (cutting.state === "running") {
         return;
       }
       const mod = event.metaKey || event.ctrlKey;
@@ -1119,7 +1171,6 @@ export function EditorPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    cutting.state,
     selection,
     undo,
     redo,
@@ -1153,19 +1204,20 @@ export function EditorPage() {
   const finished = cutDuration(cut);
   const first = editor?.sources[0];
   const aspect = first?.width && first.height ? `${first.width} / ${first.height}` : "9 / 16";
-  const busy = cutting.state === "running";
   const addHref = `/upload?project=${encodeURIComponent(projectId)}&then=edit`;
   /** Stretches of one take that play in a row: each video, unless the order mixes them. */
   const stretches = stretchesOf(committed).length;
 
   return (
     <div className="dark flex h-svh flex-col overflow-hidden bg-background text-foreground">
-      <header className="flex h-14 shrink-0 items-center gap-2 px-2 sm:px-4">
-        <Button asChild variant="ghost" size="icon" aria-label="Close the editor">
-          <Link href="/dashboard">
-            <X />
-          </Link>
-        </Button>
+      <header className="flex h-14 shrink-0 items-center gap-1.5 px-2 sm:px-4">
+        <Link
+          href="/dashboard"
+          aria-label="Close the editor"
+          className="grid size-10 place-items-center rounded-full text-foreground hover:bg-white/10"
+        >
+          <XIcon className="size-6" />
+        </Link>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[15px] font-semibold">{editor?.name ?? "Loading…"}</h1>
           <p className="truncate text-[11px] text-muted-foreground">
@@ -1185,20 +1237,16 @@ export function EditorPage() {
             onChange={setChosenSize}
           />
         ) : null}
-        <Button
-          size="sm"
-          className="rounded-lg bg-white px-3 text-black hover:bg-white/90"
+        <button
+          type="button"
+          className="h-8 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-black transition-colors hover:bg-white/90 disabled:opacity-40"
           disabled={
-            !editor ||
-            busy ||
-            exporting.state === "device" ||
-            exporting.state === "server" ||
-            finished <= 0
+            !editor || exporting.state === "device" || exporting.state === "server" || finished <= 0
           }
           onClick={() => void doExport()}
         >
           Export
-        </Button>
+        </button>
       </header>
 
       <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex flex-col items-center gap-2 px-3">
@@ -1208,16 +1256,12 @@ export function EditorPage() {
           </Toast>
         ) : null}
         {load.state === "failed" ? <Toast tone="error">{load.message}</Toast> : null}
-        {cutting.state === "failed" ? (
-          <Toast tone="error" onClose={() => setCutting({ state: "idle" })}>
-            The rough cut failed: {cutting.message}{" "}
-            <button
-              type="button"
-              className="font-medium underline"
-              onClick={() => editor && void runRoughCut(editor, "uncut")}
-            >
-              Try again
-            </button>
+        {sending ? (
+          <Toast tone="info">
+            <span className="flex items-center gap-2">
+              <CircleNotchIcon className="size-4 shrink-0 animate-spin" />
+              Adding {sending}…
+            </span>
           </Toast>
         ) : null}
         {story ? (
@@ -1249,7 +1293,7 @@ export function EditorPage() {
 
       <section className="flex min-h-0 flex-1 items-center justify-center px-4 py-2">
         <div
-          className="relative h-full max-w-full overflow-hidden rounded-md bg-black"
+          className="relative h-full max-w-full overflow-hidden rounded-xl bg-black shadow-[0_8px_40px_rgb(0_0_0/0.5)]"
           style={{ aspectRatio: aspect }}
         >
           <video ref={videoA} className="absolute inset-0 size-full object-contain" />
@@ -1258,6 +1302,7 @@ export function EditorPage() {
             clock={clock}
             overlays={plan.overlays}
             zooms={plan.zooms}
+            pictures={pictures}
             videos={videos}
             onMotionFailure={(id, reason) => {
               const failed = allItems(layersRef.current).find((item) => item.id === id);
@@ -1268,46 +1313,59 @@ export function EditorPage() {
           />
           {load.state === "loading" ? (
             <span className="absolute inset-0 grid place-items-center text-white/70">
-              <LoaderCircle className="size-6 animate-spin" />
+              <CircleNotchIcon className="size-7 animate-spin" />
             </span>
           ) : null}
         </div>
       </section>
 
-      <div className="flex h-12 shrink-0 items-center gap-1 px-3 sm:px-5">
-        <Button
-          variant="ghost"
-          size="icon"
+      {/* Time, play and undo span the full width, so play sits over the playhead. */}
+      <div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3 sm:px-4">
+        <TimeLabel clock={clock} total={finished} />
+        <button
+          type="button"
+          className="grid size-11 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"
           aria-label={playing ? "Pause" : "Play"}
           onClick={() => engine.current?.toggle()}
-          disabled={!editor || busy || finished <= 0}
+          disabled={!editor || finished <= 0}
         >
-          {playing ? <Pause className="fill-current" /> : <Play className="fill-current" />}
-        </Button>
-        <TimeLabel clock={clock} total={finished} />
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={undo}
-          disabled={history.current.past.length === 0 || busy}
-          aria-label="Undo"
-        >
-          <Undo2 />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={redo}
-          disabled={history.current.future.length === 0 || busy}
-          aria-label="Redo"
-        >
-          <Redo2 />
-        </Button>
+          {playing ? (
+            <PauseIcon weight="fill" className="size-7" />
+          ) : (
+            <PlayIcon weight="fill" className="size-7" />
+          )}
+        </button>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            className="grid size-10 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"
+            onClick={undo}
+            disabled={history.current.past.length === 0}
+            aria-label="Undo"
+          >
+            <ArrowUUpLeftIcon className="size-[22px]" />
+          </button>
+          <button
+            type="button"
+            className="grid size-10 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"
+            onClick={redo}
+            disabled={history.current.future.length === 0}
+            aria-label="Redo"
+          >
+            <ArrowUUpRightIcon className="size-[22px]" />
+          </button>
+        </div>
       </div>
 
       <div ref={timelineBox} className="relative shrink-0">
+        <ResizeHandle
+          height={timelineHeight}
+          measure={() => timelineBox.current?.offsetHeight ?? 0}
+          onChange={setTimelineHeight}
+        />
         {editor ? (
           <Timeline
+            height={timelineHeight}
             cut={cut}
             sources={sources}
             pixelsPerSecond={zoom}
@@ -1315,7 +1373,6 @@ export function EditorPage() {
             selection={selection}
             clock={clock}
             muted={muted}
-            addHref={addHref}
             layerRows={layerRows}
             onSelect={setSelection}
             onScrub={(time) => {
@@ -1350,43 +1407,44 @@ export function EditorPage() {
             onToggleMute={() => setMuted((value) => !value)}
           />
         ) : (
-          <div className="mx-4 h-[134px] animate-pulse rounded-lg bg-muted/40" />
+          <div className="mx-4 h-[126px] animate-pulse rounded-lg bg-muted/40" />
         )}
-        {cutting.state === "running" ? (
-          <div className="absolute inset-0 grid place-items-center bg-background/85 backdrop-blur-sm">
-            <p className="flex items-center gap-2 px-4 text-center text-sm font-medium">
-              <LoaderCircle className="size-4 shrink-0 animate-spin" />
-              {editor?.readsStory
-                ? "Cutting silences, filler words, pauses and retakes, and putting the story in order"
-                : "Cutting silences, filler words and pauses"}
-              {cutting.videos > 1 ? ` from ${cutting.videos} videos` : ""}…
-            </p>
-          </div>
-        ) : null}
       </div>
 
-      <footer className="shrink-0 border-t border-border pb-[env(safe-area-inset-bottom)]">
-        <p className="truncate px-4 pt-2 text-center text-[11px] text-muted-foreground">
-          {describe(selection, committed, sourceById, allItems(layers))}
-        </p>
+      <footer className="shrink-0 pb-[env(safe-area-inset-bottom)]">
+        {selection ? (
+          <p className="truncate px-4 pt-1 text-center text-[11px] text-muted-foreground">
+            {describe(selection, committed, sourceById, allItems(layers))}
+          </p>
+        ) : null}
         <nav
           aria-label="Edit"
-          className="flex gap-1 overflow-x-auto px-2 py-2 [scrollbar-width:none] sm:justify-center [&::-webkit-scrollbar]:hidden"
+          className="flex items-stretch gap-0.5 overflow-x-auto px-2 pt-1.5 pb-2 [scrollbar-width:none] sm:justify-center [&::-webkit-scrollbar]:hidden"
         >
-          {selection?.kind === "gap" ? (
+          {selection ? (
             <>
-              <Tool
-                icon={RotateCcw}
-                label="Restore"
-                onClick={() => restore(selection.sourceId, selection.gap)}
-              />
-              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
+              <button
+                type="button"
+                aria-label="Back"
+                className="grid w-10 shrink-0 place-items-center rounded-lg text-foreground hover:bg-white/5"
+                onClick={() => setSelection(null)}
+              >
+                <CaretLeftIcon className="size-6" />
+              </button>
+              <span aria-hidden className="my-2 mr-1 w-px shrink-0 bg-white/10" />
             </>
+          ) : null}
+          {selection?.kind === "gap" ? (
+            <Tool
+              icon={ArrowCounterClockwiseIcon}
+              label="Restore"
+              onClick={() => restore(selection.sourceId, selection.gap)}
+            />
           ) : selection?.kind === "caption" ? (
             <>
               <Tool
-                icon={Pencil}
-                label="Edit text"
+                icon={PencilSimpleIcon}
+                label="Edit"
                 onClick={() => {
                   const overlay = plan.overlays.find((item) => item.item.id === selection.itemId);
                   const page =
@@ -1403,13 +1461,12 @@ export function EditorPage() {
                   }
                 }}
               />
+              <Tool icon={PaletteIcon} label="Style" onClick={() => setCaptionSheet(true)} />
               <Tool
-                icon={EyeOff}
+                icon={EyeSlashIcon}
                 label="Hide"
                 onClick={() => rewordCaption(selection.itemId, selection.start, "")}
               />
-              <Tool icon={Captions} label="Style" onClick={() => setCaptionSheet(true)} />
-              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
             </>
           ) : selection?.kind === "item" ? (
             <ItemTools
@@ -1421,58 +1478,59 @@ export function EditorPage() {
               onStyle={(item) => setTextStyleSheet(item.id)}
               onEdge={(side) => itemEdge(selection.id, side)}
               onSettings={(item) => setSettingsFor(item.id)}
-              onDone={() => setSelection(null)}
+              onVolume={(item) => setVolumeFor(item.id)}
+              onSoundEdge={(side) => soundEdge(selection.id, side)}
             />
           ) : selection ? (
             <>
+              <Tool icon={ScissorsIcon} label="Split" onClick={splitAtPlayhead} />
+              <Tool
+                icon={GaugeIcon}
+                label={(() => {
+                  const piece = committed.pieces.find(
+                    (item) =>
+                      item.sourceId === selection.sourceId &&
+                      item.start === committed.kept[selection.sourceId]?.[selection.index]?.start,
+                  );
+                  const speed = piece ? speedOf(piece) : 1;
+                  return speed === 1 ? "Speed" : `${speed}×`;
+                })()}
+                onClick={() => setSpeedSheet(true)}
+              />
               {selection.kind === "edge" ? (
                 <>
-                  <Tool icon={ChevronLeft} label="−1 frame" onClick={() => nudgeEdge(-1)} />
-                  <Tool icon={ChevronRight} label="+1 frame" onClick={() => nudgeEdge(1)} />
+                  <Tool icon={ArrowLeftIcon} label="−1 frame" onClick={() => nudgeEdge(-1)} />
+                  <Tool icon={ArrowRightIcon} label="+1 frame" onClick={() => nudgeEdge(1)} />
                 </>
               ) : (
                 <>
                   <Tool
-                    icon={ChevronLeft}
-                    label="Start"
+                    icon={ArrowLineLeftIcon}
+                    label="Trim start"
                     onClick={() => setSelection({ ...selection, kind: "edge", side: "start" })}
                   />
                   <Tool
-                    icon={ChevronRight}
-                    label="End"
+                    icon={ArrowLineRightIcon}
+                    label="Trim end"
                     onClick={() => setSelection({ ...selection, kind: "edge", side: "end" })}
                   />
                 </>
               )}
               <Tool
-                icon={Focus}
-                label="Zoom"
-                active={zooms.some((item) => {
-                  const span = committed.kept[selection.sourceId]?.[selection.index];
-                  return (
-                    span !== undefined &&
-                    item.sourceId === selection.sourceId &&
-                    item.end > span.start + 0.01 &&
-                    item.start < span.end - 0.01
-                  );
-                })}
-                onClick={() => togglePieceZoom(selection.sourceId, selection.index)}
-              />
-              <Tool
-                icon={Trash2}
+                icon={TrashIcon}
                 label="Delete"
                 onClick={() => removePiece(selection.sourceId, selection.index)}
               />
               {stretches > 1 ? (
                 <>
                   <Tool
-                    icon={ArrowLeft}
+                    icon={CaretDoubleLeftIcon}
                     label="Earlier"
                     disabled={stretchPlace(committed, selection.sourceId, selection.index) <= 0}
                     onClick={() => moveSelected(selection.sourceId, selection.index, -1)}
                   />
                   <Tool
-                    icon={ArrowRight}
+                    icon={CaretDoubleRightIcon}
                     label="Later"
                     disabled={
                       stretchPlace(committed, selection.sourceId, selection.index) >= stretches - 1
@@ -1481,51 +1539,43 @@ export function EditorPage() {
                   />
                 </>
               ) : null}
-              <Tool icon={Check} label="Done" onClick={() => setSelection(null)} />
             </>
           ) : (
             <>
-              <Tool icon={Upload} label="Add video" href={addHref} />
+              <Tool icon={PlusCircleIcon} label="Add video" href={addHref} />
               <Tool
-                icon={Sparkles}
-                label="Rough cut"
-                disabled={!editor || busy}
-                onClick={redoRoughCut}
+                icon={ScissorsIcon}
+                label="Split"
+                disabled={!editor || finished <= 0}
+                onClick={splitAtPlayhead}
               />
               <Tool
-                icon={WandSparkles}
-                label="Templates"
-                disabled={!editor || busy || finished <= 0}
-                onClick={() => setTemplateSheet(true)}
-              />
-              <Tool
-                icon={Captions}
+                icon={ClosedCaptioningIcon}
                 label="Captions"
                 active={captions !== null}
-                disabled={!editor || busy}
+                disabled={!editor}
                 onClick={() => setCaptionSheet(true)}
               />
               <Tool
-                icon={Focus}
-                label="Auto zoom"
-                active={zooms.length > 0}
-                disabled={!editor || busy || finished <= 0}
-                onClick={toggleAutoZoom}
-              />
-              <Tool
-                icon={Type}
+                icon={TextTIcon}
                 label="Text"
-                disabled={!editor || busy || finished <= 0}
+                disabled={!editor || finished <= 0}
                 onClick={addText}
               />
               <Tool
-                icon={Shapes}
-                label="Motion"
-                disabled={!editor || busy || finished <= 0}
-                onClick={() => setMotionSheet(true)}
+                icon={ImageIcon}
+                label="Overlay"
+                disabled={!editor || finished <= 0 || sending !== null}
+                onClick={() => pictureInput.current?.click()}
               />
               <Tool
-                icon={Scissors}
+                icon={MusicNotesIcon}
+                label="Audio"
+                disabled={!editor || finished <= 0 || sending !== null}
+                onClick={() => soundInput.current?.click()}
+              />
+              <Tool
+                icon={showRemoved ? EyeSlashIcon : EyeIcon}
                 label={showRemoved ? "Hide cuts" : "Show cuts"}
                 active={showRemoved}
                 onClick={() => {
@@ -1536,17 +1586,69 @@ export function EditorPage() {
                   }
                 }}
               />
-              <Tool icon={ZoomOut} label="Zoom out" onClick={() => changeZoom(zoom / 1.5)} />
-              <Tool icon={ZoomIn} label="Zoom in" onClick={() => changeZoom(zoom * 1.5)} />
-              <Tool
-                icon={Maximize2}
-                label="Fit"
-                onClick={() => editor && fitZoom(editor, committed, showRemoved)}
-              />
             </>
           )}
         </nav>
+        <input
+          ref={pictureInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) {
+              void addPicture(file);
+            }
+          }}
+        />
+        <input
+          ref={soundInput}
+          type="file"
+          accept="audio/*"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) {
+              void addSound(file);
+            }
+          }}
+        />
       </footer>
+
+      {speedSheet && selection && (selection.kind === "kept" || selection.kind === "edge") ? (
+        <SpeedSheet
+          speed={(() => {
+            const start = committed.kept[selection.sourceId]?.[selection.index]?.start;
+            const piece = committed.pieces.find(
+              (item) => item.sourceId === selection.sourceId && item.start === start,
+            );
+            return piece ? speedOf(piece) : 1;
+          })()}
+          onPick={(speed, everywhere) => {
+            const target = { sourceId: selection.sourceId, index: selection.index };
+            const next = setSpeed(committedRef.current, speed, everywhere ? undefined : target);
+            commit(next, { kind: "kept", ...target });
+          }}
+          onClose={() => setSpeedSheet(false)}
+        />
+      ) : null}
+
+      {volumeFor
+        ? (() => {
+            const item = allItems(layers).find((candidate) => candidate.id === volumeFor);
+            return item?.kind === "audio" ? (
+              <VolumeSheet
+                item={item}
+                onChange={(volume) =>
+                  updateItem<AudioItem>(item.id, (sound) => ({ ...sound, volume }))
+                }
+                onClose={() => setVolumeFor(null)}
+              />
+            ) : null;
+          })()
+        : null}
 
       {captionSheet && editor ? (
         <CaptionSheet
@@ -1586,19 +1688,6 @@ export function EditorPage() {
           }}
           onClose={() => setEditingText(null)}
         />
-      ) : null}
-
-      {templateSheet ? (
-        <TemplateSheet
-          name={session?.displayName ?? ""}
-          withWords={transcriptWords.length > 0}
-          onPick={pickTemplate}
-          onClose={() => setTemplateSheet(false)}
-        />
-      ) : null}
-
-      {motionSheet ? (
-        <MotionSheet onPick={addMotion} onClose={() => setMotionSheet(false)} />
       ) : null}
 
       {settingsFor
@@ -1675,6 +1764,12 @@ function describe(
     if (item?.kind === "motion") {
       return `${item.name} · motion · ${(item.end - item.start).toFixed(1)}s · its settings are under Settings`;
     }
+    if (item?.kind === "image") {
+      return `${item.name} · ${item.layout === "top" ? "50/50, you below" : item.layout === "full" ? "full screen" : "in a box"} · it stays with its words when you trim`;
+    }
+    if (item?.kind === "audio") {
+      return `${item.name} · ${item.length.toFixed(1)}s from ${clockLabel(item.at)} · ${Math.round(item.volume * 100)}% · it plays on over cuts`;
+    }
     return "";
   }
   const source = selection ? sources.get(selection.sourceId) : undefined;
@@ -1699,7 +1794,7 @@ function describe(
 }
 
 function Tool(props: {
-  readonly icon: LucideIcon;
+  readonly icon: Icon;
   readonly label: string;
   readonly onClick?: () => void;
   readonly href?: string;
@@ -1708,12 +1803,12 @@ function Tool(props: {
 }) {
   const Icon = props.icon;
   const className = cn(
-    "flex min-w-16 shrink-0 flex-col items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-    props.active && "text-foreground",
+    "flex min-w-[58px] shrink-0 flex-col items-center gap-1 rounded-lg px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-foreground/90 transition-colors hover:bg-white/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+    props.active && "text-[oklch(0.87_0.17_92)] hover:text-[oklch(0.87_0.17_92)]",
   );
   const body = (
     <>
-      <Icon className="size-5" />
+      <Icon className="size-5" weight={props.active ? "fill" : "regular"} />
       <span className="whitespace-nowrap">{props.label}</span>
     </>
   );
@@ -1772,7 +1867,7 @@ function ExportSheet(props: {
         ) : exporting.state === "server" ? (
           <>
             <p className="flex items-center gap-2 text-sm font-medium">
-              <LoaderCircle className="size-4 animate-spin" />
+              <CircleNotchIcon className="size-4 animate-spin" />
               Rendering on the server…
             </p>
             {exporting.reason ? (
@@ -1823,14 +1918,14 @@ function ExportSheet(props: {
               <Button asChild className="flex-1">
                 {exporting.local ? (
                   <a href={exporting.video.url} download={exporting.video.filename}>
-                    <Download data-icon="inline-start" />
+                    <DownloadSimpleIcon data-icon="inline-start" />
                     Download
                   </a>
                 ) : (
                   <a
                     href={`${exporting.video.url}${exporting.video.url.includes("?") ? "&" : "?"}download=1`}
                   >
-                    <Download data-icon="inline-start" />
+                    <DownloadSimpleIcon data-icon="inline-start" />
                     Download
                   </a>
                 )}
@@ -1853,6 +1948,7 @@ function playedSpans(cut: Cut): PlayedSpan[] {
     in: span.start,
     out: span.end,
     outputStart: span.outputStart,
+    speed: span.speed,
   }));
 }
 
@@ -1863,13 +1959,14 @@ function rowsOf(plan: RenderPlan): LayerRow[] {
     name: row.track.name,
     overlays: row.overlays,
     zooms: row.zooms,
+    sounds: row.sounds,
   }));
 }
 
 const SMALLEST_TEXT = 0.5;
 const LARGEST_TEXT = 2;
 
-/** What a selected layer item offers, by its kind. */
+/** What a selected layer item offers, by its kind. The back button leaves it. */
 function ItemTools(props: {
   readonly item: LayerItem | undefined;
   readonly onChange: <T extends LayerItem>(change: (item: T) => T | null) => void;
@@ -1877,30 +1974,101 @@ function ItemTools(props: {
   readonly onStyle: (item: TextItem) => void;
   readonly onEdge: (side: "start" | "end") => void;
   readonly onSettings: (item: MotionItem) => void;
-  readonly onDone: () => void;
+  readonly onVolume: (item: AudioItem) => void;
+  readonly onSoundEdge: (side: "start" | "end") => void;
 }) {
   const { item } = props;
   if (item?.kind === "zoom") {
-    return <ZoomTools zoom={item} onChange={props.onChange} onDone={props.onDone} />;
+    return <ZoomTools zoom={item} onChange={props.onChange} />;
+  }
+  if (item?.kind === "image") {
+    const layout = (next: ImageLayout) =>
+      props.onChange<ImageItem>((picture) => ({ ...picture, layout: next }));
+    const sized = (step: number) =>
+      props.onChange<ImageItem>((picture) => ({
+        ...picture,
+        scale:
+          Math.round(
+            Math.min(MAX_IMAGE_SCALE, Math.max(MIN_IMAGE_SCALE, picture.scale + step)) * 10,
+          ) / 10,
+      }));
+    return (
+      <>
+        <Tool
+          icon={SquareSplitVerticalIcon}
+          label="50/50"
+          active={item.layout === "top"}
+          onClick={() => layout("top")}
+        />
+        <Tool
+          icon={CornersOutIcon}
+          label="Full"
+          active={item.layout === "full"}
+          onClick={() => layout("full")}
+        />
+        <Tool
+          icon={PictureInPictureIcon}
+          label="Box"
+          active={item.layout === "box"}
+          onClick={() => layout("box")}
+        />
+        {item.layout === "box" ? (
+          <>
+            <Tool
+              icon={PlusIcon}
+              label="Bigger"
+              disabled={item.scale >= MAX_IMAGE_SCALE}
+              onClick={() => sized(0.1)}
+            />
+            <Tool
+              icon={MinusIcon}
+              label="Smaller"
+              disabled={item.scale <= MIN_IMAGE_SCALE}
+              onClick={() => sized(-0.1)}
+            />
+          </>
+        ) : null}
+        <Tool icon={ArrowLineLeftIcon} label="Start here" onClick={() => props.onEdge("start")} />
+        <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onEdge("end")} />
+        <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
+      </>
+    );
+  }
+  if (item?.kind === "audio") {
+    return (
+      <>
+        <Tool
+          icon={SpeakerHighIcon}
+          label={`${Math.round(item.volume * 100)}%`}
+          onClick={() => props.onVolume(item)}
+        />
+        <Tool
+          icon={ArrowLineLeftIcon}
+          label="Start here"
+          onClick={() => props.onSoundEdge("start")}
+        />
+        <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onSoundEdge("end")} />
+        <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
+      </>
+    );
   }
   if (item?.kind === "motion") {
     return (
       <>
         <Tool
-          icon={SlidersHorizontal}
+          icon={SlidersHorizontalIcon}
           label="Settings"
           disabled={item.params.length === 0}
           onClick={() => props.onSettings(item)}
         />
-        <Tool icon={Flag} label="Start here" onClick={() => props.onEdge("start")} />
-        <Tool icon={FlagOff} label="End here" onClick={() => props.onEdge("end")} />
-        <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
-        <Tool icon={Check} label="Done" onClick={props.onDone} />
+        <Tool icon={ArrowLineLeftIcon} label="Start here" onClick={() => props.onEdge("start")} />
+        <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onEdge("end")} />
+        <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
       </>
     );
   }
   if (item?.kind !== "text") {
-    return <Tool icon={Check} label="Done" onClick={props.onDone} />;
+    return null;
   }
   const sized = (step: number) =>
     props.onChange<TextItem>((text) => ({
@@ -1910,184 +2078,24 @@ function ItemTools(props: {
     }));
   return (
     <>
-      <Tool icon={Pencil} label="Edit text" onClick={() => props.onEditText(item)} />
-      <Tool icon={Type} label="Style" onClick={() => props.onStyle(item)} />
-      <Tool icon={Flag} label="Start here" onClick={() => props.onEdge("start")} />
-      <Tool icon={FlagOff} label="End here" onClick={() => props.onEdge("end")} />
+      <Tool icon={PencilSimpleIcon} label="Edit" onClick={() => props.onEditText(item)} />
+      <Tool icon={PaletteIcon} label="Style" onClick={() => props.onStyle(item)} />
+      <Tool icon={ArrowLineLeftIcon} label="Start here" onClick={() => props.onEdge("start")} />
+      <Tool icon={ArrowLineRightIcon} label="End here" onClick={() => props.onEdge("end")} />
       <Tool
-        icon={Plus}
+        icon={PlusIcon}
         label="Bigger"
         disabled={item.scale >= LARGEST_TEXT}
         onClick={() => sized(0.1)}
       />
       <Tool
-        icon={Minus}
+        icon={MinusIcon}
         label="Smaller"
         disabled={item.scale <= SMALLEST_TEXT}
         onClick={() => sized(-0.1)}
       />
-      <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
-      <Tool icon={Check} label="Done" onClick={props.onDone} />
+      <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
     </>
-  );
-}
-
-/** Pick a template: a whole look laid out at once, every part editable after. */
-function TemplateSheet(props: {
-  readonly name: string;
-  /** Whether word times exist, which captions and hooks need. */
-  readonly withWords: boolean;
-  readonly onPick: (template: TemplateName, name: string) => void;
-  readonly onClose: () => void;
-}) {
-  const [name, setName] = useState(props.name);
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Templates"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onClick={(event) => event.target === event.currentTarget && props.onClose()}
-    >
-      <div className="flex max-h-[90svh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
-        <div className="flex items-center justify-between">
-          <p className="font-medium">Templates</p>
-          <button
-            type="button"
-            aria-label="Close"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={props.onClose}
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {props.withWords
-            ? "Captions, zooms, text and motion in one tap. Change any part after; undo takes it all back."
-            : "No word times yet, so a template adds zooms and motion but no captions or hook."}
-        </p>
-        <ul className="flex flex-col gap-2">
-          {TEMPLATE_NAMES.map((template) => (
-            <li key={template}>
-              <button
-                type="button"
-                onClick={() => props.onPick(template, name)}
-                className="flex w-full items-center gap-3 rounded-xl border border-border p-2.5 text-left transition-colors hover:border-foreground/40"
-              >
-                <TemplatePreview template={template} />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm font-medium">{TEMPLATES[template].label}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {TEMPLATES[template].description}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-          Your name, for templates with a lower third
-          <input
-            value={name}
-            maxLength={80}
-            onChange={(event) => setName(event.target.value)}
-            className="h-10 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </label>
-      </div>
-    </div>
-  );
-}
-
-/** A small phone-shaped picture of each template, drawn in CSS. */
-function TemplatePreview(props: { readonly template: TemplateName }) {
-  return (
-    <span className="relative flex aspect-[9/16] w-14 shrink-0 flex-col items-center overflow-hidden rounded-lg bg-[linear-gradient(160deg,#3a3f4a,#15171c)] px-1 py-2">
-      {props.template === "bold" ? (
-        <>
-          <span className="mt-2 font-title text-[9px] leading-none font-extrabold text-white uppercase [text-shadow:0_0_1px_#000,0_0_1px_#000]">
-            3 tips
-          </span>
-          <span className="mt-auto mb-3 font-title text-[7px] font-extrabold text-white uppercase [text-shadow:0_0_1px_#000]">
-            Film <span className="text-[#ffd84d]">it</span>
-          </span>
-          <span className="absolute bottom-1 rounded-full bg-[#dd41c6] px-1 text-[5px] text-white">
-            Follow
-          </span>
-        </>
-      ) : props.template === "clean" ? (
-        <>
-          <span className="mt-auto rounded-[2px] bg-black/60 px-1 text-[5.5px] font-semibold text-white">
-            Talk to camera
-          </span>
-          <span className="absolute bottom-6 left-1 flex overflow-hidden rounded-[1px] bg-white text-[5px] font-semibold text-[#171717]">
-            <span className="w-0.5 bg-[#dd41c6]" />
-            <span className="px-0.5">Your name</span>
-          </span>
-        </>
-      ) : (
-        <>
-          <span className="font-title text-[6.5px] font-bold text-white">
-            the <span className="rounded-[1px] bg-[#dd41c6] px-0.5">story</span>
-          </span>
-          <span className="mt-auto mb-auto rounded-[2px] bg-black/60 px-1 font-title text-[6px] text-white">
-            Typed in|
-          </span>
-        </>
-      )}
-    </span>
-  );
-}
-
-/** The motion graphics that come with the editor, to add at the playhead. */
-function MotionSheet(props: {
-  readonly onPick: (motion: LibraryMotion) => void;
-  readonly onClose: () => void;
-}) {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Motion"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onClick={(event) => event.target === event.currentTarget && props.onClose()}
-    >
-      <div className="flex w-full max-w-md flex-col gap-3 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
-        <div className="flex items-center justify-between">
-          <p className="font-medium">Motion</p>
-          <button
-            type="button"
-            aria-label="Close"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={props.onClose}
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Added at the playhead. An agent connected to Invook can write new ones.
-        </p>
-        <ul className="flex flex-col gap-1.5">
-          {MOTION_LIBRARY.map((motion) => (
-            <li key={motion.name}>
-              <button
-                type="button"
-                onClick={() => props.onPick(motion)}
-                className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left transition-colors hover:border-foreground/40"
-              >
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
-                  <Shapes className="size-4" />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-sm font-medium">{motion.name}</span>
-                  <span className="text-xs text-muted-foreground">{motion.description}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
   );
 }
 
@@ -2125,7 +2133,7 @@ function MotionSettingsSheet(props: {
             className="text-muted-foreground hover:text-foreground"
             onClick={props.onClose}
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
         {draft.map((param) => (
@@ -2201,6 +2209,158 @@ function MotionSettingsSheet(props: {
 const TEXT_PLACES = { top: 0.2, middle: 0.5, bottom: 0.8 } as const;
 
 /** Pick a text preset (its look and animation) and how high the text sits. */
+/** How loud an audio item plays under the video's own sound. */
+function VolumeSheet(props: {
+  readonly item: AudioItem;
+  readonly onChange: (volume: number) => void;
+  readonly onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(Math.round(props.item.volume * 100));
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Volume"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="min-w-0 truncate font-medium">Volume · {props.item.name}</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        <label className="flex items-center gap-3 text-sm">
+          <SpeakerHighIcon className="size-5 shrink-0 text-muted-foreground" />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={draft}
+            aria-label="Volume"
+            className="w-full accent-[oklch(0.87_0.17_92)]"
+            onChange={(event) => setDraft(Number(event.target.value))}
+            onPointerUp={() => props.onChange(draft / 100)}
+            onKeyUp={() => props.onChange(draft / 100)}
+          />
+          <span className="w-10 text-right font-mono tabular-nums">{draft}%</span>
+        </label>
+        <p className="text-xs text-muted-foreground">
+          About 30% sits music under a voice. A voiceover usually wants 100%.
+        </p>
+        <Button
+          onClick={() => {
+            props.onChange(draft / 100);
+            props.onClose();
+          }}
+        >
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** How long a sound file plays, read by the browser, or null when it cannot read it. */
+function soundLength(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    const done = (seconds: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    audio.preload = "metadata";
+    audio.onloadedmetadata = () =>
+      done(Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null);
+    audio.onerror = () => done(null);
+    audio.src = url;
+  });
+}
+
+/**
+ * How fast the selected piece plays, or every piece. The voice keeps its pitch
+ * in the preview and the export, and captions and text follow the new timing.
+ */
+function SpeedSheet(props: {
+  readonly speed: number;
+  readonly onPick: (speed: number, everywhere: boolean) => void;
+  readonly onClose: () => void;
+}) {
+  const [everywhere, setEverywhere] = useState(false);
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Speed"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onClick={(event) => event.target === event.currentTarget && props.onClose()}
+    >
+      <div className="flex w-full max-w-md flex-col gap-4 rounded-t-2xl border border-border bg-card p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Speed</p>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={props.onClose}
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Speed">
+          {SPEED_STEPS.map((speed) => (
+            <button
+              key={speed}
+              type="button"
+              role="radio"
+              aria-checked={props.speed === speed}
+              onClick={() => props.onPick(speed, everywhere)}
+              className={cn(
+                "rounded-lg border border-border py-2.5 font-mono text-sm tabular-nums transition-colors hover:bg-white/5",
+                props.speed === speed &&
+                  "border-[oklch(0.87_0.17_92)] bg-[oklch(0.87_0.17_92)] font-semibold text-black hover:bg-[oklch(0.87_0.17_92)]",
+              )}
+            >
+              {speed}×
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center justify-between gap-3 text-sm">
+          <span>
+            Every clip
+            <span className="block text-xs text-muted-foreground">
+              Off changes only the selected clip.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="size-4 accent-[oklch(0.87_0.17_92)]"
+            checked={everywhere}
+            onChange={(event) => {
+              setEverywhere(event.target.checked);
+              if (event.target.checked) {
+                props.onPick(props.speed, true);
+              }
+            }}
+          />
+        </label>
+        <p className="text-xs text-muted-foreground">
+          The voice keeps its pitch. Captions and text move with the new timing.
+        </p>
+        <Button onClick={props.onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
 function TextStyleSheet(props: {
   readonly item: TextItem;
   readonly onPreset: (preset: TextStyle) => void;
@@ -2225,7 +2385,7 @@ function TextStyleSheet(props: {
             className="text-muted-foreground hover:text-foreground"
             onClick={props.onClose}
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Text style">
@@ -2300,11 +2460,10 @@ function TextPreview(props: { readonly preset: TextStyle }) {
 function ZoomTools(props: {
   readonly zoom: ZoomItem | undefined;
   readonly onChange: (change: (zoom: ZoomItem) => ZoomItem | null) => void;
-  readonly onDone: () => void;
 }) {
   const { zoom } = props;
   if (!zoom) {
-    return <Tool icon={Check} label="Done" onClick={props.onDone} />;
+    return null;
   }
   const scaled = (step: number) =>
     props.onChange((item) => ({
@@ -2315,26 +2474,25 @@ function ZoomTools(props: {
   return (
     <>
       <Tool
-        icon={Plus}
+        icon={PlusIcon}
         label="Stronger"
         disabled={zoom.scale >= STRONGEST_ZOOM}
         onClick={() => scaled(0.05)}
       />
       <Tool
-        icon={Minus}
+        icon={MinusIcon}
         label="Softer"
         disabled={zoom.scale <= SOFTEST_ZOOM}
         onClick={() => scaled(-0.05)}
       />
       <Tool
-        icon={zoom.motion === "push" ? Zap : TrendingUp}
+        icon={zoom.motion === "push" ? LightningIcon : TrendUpIcon}
         label={zoom.motion === "push" ? "Punch in" : "Push in"}
         onClick={() =>
           props.onChange((item) => ({ ...item, motion: item.motion === "push" ? "punch" : "push" }))
         }
       />
-      <Tool icon={Trash2} label="Delete" onClick={() => props.onChange(() => null)} />
-      <Tool icon={Check} label="Done" onClick={props.onDone} />
+      <Tool icon={TrashIcon} label="Delete" onClick={() => props.onChange(() => null)} />
     </>
   );
 }
@@ -2373,7 +2531,7 @@ function CaptionSheet(props: {
             className="text-muted-foreground hover:text-foreground"
             onClick={props.onClose}
           >
-            <X className="size-4" />
+            <XIcon className="size-4" />
           </button>
         </div>
         {props.unavailable && !current ? (
@@ -2540,7 +2698,7 @@ function SizePicker(props: {
       aria-label="Export size"
       value={props.value}
       onChange={(event) => props.onChange(event.target.value as ExportSize)}
-      className="cursor-pointer rounded-md bg-transparent px-1 py-1 text-xs font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      className="h-8 cursor-pointer appearance-none rounded-lg bg-white/10 px-2.5 text-xs font-semibold outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-ring"
     >
       {short > 720 ? (
         <option className="bg-card" value="720p">
@@ -2594,17 +2752,109 @@ function fileName(name: string): string {
   );
 }
 
+const TIMELINE_MIN = 96;
+const TIMELINE_KEY = "invook.timelineHeight";
+
+/** The most the timeline may take: enough to leave the preview and the toolbars room. */
+function timelineMax(): number {
+  return Math.max(TIMELINE_MIN + 40, Math.round(window.innerHeight * 0.6));
+}
+
+/** The timeline panel's height the person chose, kept in this browser; null fits the tracks. */
+function useTimelineHeight(): [number | null, (height: number | null) => void] {
+  const [height, setHeight] = useState<number | null>(null);
+  useEffect(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(TIMELINE_KEY));
+      if (saved > 0) {
+        setHeight(Math.min(timelineMax(), Math.max(TIMELINE_MIN, saved)));
+      }
+    } catch {
+      // Storage can be blocked; the timeline then fits its tracks.
+    }
+  }, []);
+  const change = useCallback((next: number | null) => {
+    setHeight(next);
+    try {
+      if (next === null) {
+        window.localStorage.removeItem(TIMELINE_KEY);
+      } else {
+        window.localStorage.setItem(TIMELINE_KEY, String(Math.round(next)));
+      }
+    } catch {
+      // Not kept, which only costs the next visit its size.
+    }
+  }, []);
+  return [height, change];
+}
+
+/**
+ * A grip on the timeline's top edge: drag it up for more room for tracks, down
+ * for a bigger preview, between TIMELINE_MIN and timelineMax(). A double click
+ * fits the tracks again.
+ */
+function ResizeHandle(props: {
+  readonly height: number | null;
+  readonly measure: () => number;
+  readonly onChange: (height: number | null) => void;
+}) {
+  const drag = useRef<{ readonly y: number; readonly height: number } | null>(null);
+  const step = (change: number) => {
+    const start = props.height ?? props.measure();
+    props.onChange(Math.min(timelineMax(), Math.max(TIMELINE_MIN, start + change)));
+  };
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Timeline height. Drag, or use the up and down arrow keys."
+      aria-valuenow={Math.round(props.height ?? props.measure())}
+      aria-valuemin={TIMELINE_MIN}
+      tabIndex={0}
+      className="group relative z-20 -mb-1 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none"
+      onPointerDown={(event) => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { y: event.clientY, height: props.height ?? props.measure() };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start) {
+          props.onChange(
+            Math.min(timelineMax(), Math.max(TIMELINE_MIN, start.height + start.y - event.clientY)),
+          );
+        }
+      }}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => props.onChange(null)}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          event.preventDefault();
+          event.stopPropagation();
+          step(event.key === "ArrowUp" ? 24 : -24);
+        }
+      }}
+    >
+      <span className="h-1 w-10 rounded-full bg-white/20 transition-colors group-hover:bg-white/45 group-focus-visible:bg-white/60" />
+    </div>
+  );
+}
+
 function TimeLabel(props: { readonly clock: TimeStore; readonly total: number }) {
   const time = useSyncExternalStore(props.clock.subscribe, props.clock.time, () => 0);
   const tenth = Math.floor((Math.max(0, time) % 1) * 10);
   return (
-    <div className="flex flex-1 flex-col items-center font-mono text-[11px] leading-tight tabular-nums">
-      <span>
+    <p className="font-mono text-xs tabular-nums">
+      <span className="text-foreground">
         {clockLabel(time)}
         <span className="text-muted-foreground">.{tenth}</span>
       </span>
-      <span className="text-muted-foreground">{clockLabel(props.total)}</span>
-    </div>
+      <span className="text-muted-foreground"> / {clockLabel(props.total)}</span>
+    </p>
   );
 }
 
@@ -2626,7 +2876,7 @@ function Toast(props: {
       <span className="min-w-0 flex-1">{props.children}</span>
       {props.onClose ? (
         <button type="button" aria-label="Dismiss" onClick={props.onClose}>
-          <X className="size-4" />
+          <XIcon className="size-4" />
         </button>
       ) : null}
     </div>
