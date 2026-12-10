@@ -12,7 +12,7 @@ const domain = "^packages/(schema|renderer)/";
 const adapterEntry = "^packages/adapters/[^/]+/src/index\\.ts$";
 
 const cloudModule =
-  "(^|/)node_modules/(@aws-sdk|aws-sdk|@supabase|@temporalio|drizzle-orm|aws-cdk-lib|constructs)(/|$)|^(?:@aws-sdk/|aws-sdk$|@supabase/|@temporalio/|drizzle-orm$|aws-cdk-lib|constructs$)";
+  "(^|/)node_modules/(@aws-sdk|aws-sdk|@supabase|drizzle-orm|aws-cdk-lib|constructs)(/|$)|^(?:@aws-sdk/|aws-sdk$|@supabase/|drizzle-orm$|aws-cdk-lib|constructs$)";
 
 /** @type {import("dependency-cruiser").IForbiddenRuleType[]} */
 const forbidden = [
@@ -20,16 +20,16 @@ const forbidden = [
     name: "domain-not-to-outer-layer",
     severity: "error",
     comment:
-      "Domain and engine code imports no ports, application packages, adapters, apps or functions.",
+      "Domain and engine code imports no ports, application packages, adapters, apps or infra.",
     from: { path: domain },
     to: {
-      path: "^packages/(ports|core|contract|adapters|testing|sdk|ui)/|^apps/|^functions/|^infra/",
+      path: "^packages/(ports|core|contract|adapters|testing|sdk|ui)/|^apps/|^infra/",
     },
   },
   {
     name: "domain-not-to-cloud-sdk",
     severity: "error",
-    comment: "AWS, Supabase, Temporal, Drizzle and CDK stay out of the domain.",
+    comment: "AWS, Supabase, Drizzle and CDK stay out of the domain.",
     from: { path: domain },
     to: { path: cloudModule },
   },
@@ -53,7 +53,7 @@ const forbidden = [
     name: "core-not-to-app",
     severity: "error",
     from: { path: "^packages/core/" },
-    to: { path: "^apps/|^functions/|^infra/" },
+    to: { path: "^apps/|^infra/" },
   },
   {
     name: "core-not-to-cloud-sdk",
@@ -67,9 +67,7 @@ const forbidden = [
     comment: "Ports are interfaces. They may depend on domain types and nothing outward.",
     from: { path: "^packages/ports/" },
     to: {
-      path:
-        "^packages/(core|contract|adapters|testing|sdk|ui)/|^apps/|^functions/|^infra/|" +
-        cloudModule,
+      path: "^packages/(core|contract|adapters|testing|sdk|ui)/|^apps/|^infra/|" + cloudModule,
     },
   },
   {
@@ -93,25 +91,25 @@ const forbidden = [
     name: "adapter-not-to-core-or-app",
     severity: "error",
     from: { path: "^packages/adapters/" },
-    to: { path: "^packages/(core|contract|sdk)/|^apps/|^functions/|^infra/" },
+    to: { path: "^packages/(core|contract|sdk)/|^apps/|^infra/" },
   },
   {
     name: "testing-not-to-implementations",
     severity: "error",
     from: { path: "^packages/testing/" },
-    to: { path: "^packages/(adapters|core)/|^apps/|^functions/|" + cloudModule },
+    to: { path: "^packages/(adapters|core)/|^apps/|" + cloudModule },
   },
   {
     name: "contract-not-to-runtime-edge",
     severity: "error",
     from: { path: "^packages/contract/" },
-    to: { path: "^packages/(core|adapters|sdk)/|^apps/|^functions/" },
+    to: { path: "^packages/(core|adapters|sdk)/|^apps/" },
   },
   {
     name: "sdk-not-to-server",
     severity: "error",
     from: { path: "^packages/sdk/" },
-    to: { path: "^packages/(core|adapters|ports)/|^apps/|^functions/" },
+    to: { path: "^packages/(core|adapters|ports)/|^apps/" },
   },
   {
     name: "ui-not-to-server",
@@ -134,12 +132,6 @@ const forbidden = [
       pathNot: "^packages/adapters/storage-s3/",
     },
     to: { path: "(^|/)node_modules/(@aws-sdk|aws-sdk)(/|$)|^(@aws-sdk/|aws-sdk$)" },
-  },
-  {
-    name: "temporal-sdk-only-in-workflow-adapter",
-    severity: "error",
-    from: { pathNot: "^packages/adapters/workflow-temporal/" },
-    to: { path: "(^|/)node_modules/@temporalio/|^@temporalio/" },
   },
   {
     name: "supabase-sdk-only-in-auth-and-web",

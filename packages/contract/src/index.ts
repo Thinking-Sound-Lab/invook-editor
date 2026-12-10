@@ -1,10 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { packageId as schemaPackageId } from "@invook/schema";
-
-export const packageId = "@invook/contract" as const;
-export const dependsOn = [schemaPackageId] as const;
-
 export { matchRest, operationByTool, operations } from "./registry.js";
-export type { OperationDefinition, OperationName } from "./registry.js";
+export type { OperationDefinition } from "./registry.js";

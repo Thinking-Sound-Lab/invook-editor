@@ -14,3 +14,5 @@ coverage
 .invook
 **/*.tsbuildinfo
 **/.DS_Store
+infra/cdk.out
+apps/web/out

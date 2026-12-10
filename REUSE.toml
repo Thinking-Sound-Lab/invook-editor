@@ -14,6 +14,7 @@ path = [
   "**/tsconfig.typecheck.json",
   "**/tsconfig.base.json",
   "turbo.json",
+  "infra/cdk.json",
   ".prettierrc.json",
   "apps/web/components.json",
   "packages/ui/components.json",
@@ -22,7 +23,6 @@ path = [
   "**/.gitkeep",
   "pnpm-lock.yaml",
   "NOTICE",
-  "apps/site/next-env.d.ts",
   "apps/web/next-env.d.ts",
 ]
 precedence = "aggregate"
@@ -60,6 +60,7 @@ path = [
   ".changeset/cut-before-editor.md",
   ".changeset/cleaner-rough-cut.md",
   ".changeset/smoother-joins.md",
+  ".changeset/host-on-aws.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

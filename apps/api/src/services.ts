@@ -14,8 +14,8 @@ export interface ServiceConfig {
   readonly bucket: string;
   readonly s3Endpoint?: string;
   readonly region: string;
-  readonly accessKeyId: string;
-  readonly secretAccessKey: string;
+  /** Static keys for MinIO or another S3. Without them the AWS SDK finds its own (on ECS, the task role). */
+  readonly credentials?: { readonly accessKeyId: string; readonly secretAccessKey: string };
   readonly supabaseUrl?: string;
   readonly jwksUrl?: string;
   readonly audience: string;
@@ -35,14 +35,28 @@ export function serviceConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Serv
     bucket: env.INVOOK_BUCKET ?? "invook",
     ...(env.S3_ENDPOINT ? { s3Endpoint: env.S3_ENDPOINT } : {}),
     region: env.AWS_REGION ?? "us-east-1",
-    accessKeyId: env.AWS_ACCESS_KEY_ID ?? "invook",
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY ?? "invooksecret",
+    ...staticCredentials(env),
     ...(env.SUPABASE_URL ? { supabaseUrl: env.SUPABASE_URL } : {}),
     ...(env.INVOOK_SUPABASE_JWKS_URL ? { jwksUrl: env.INVOOK_SUPABASE_JWKS_URL } : {}),
     audience,
     dev: env.INVOOK_DEV === "1",
     webOrigin: env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173",
   };
+}
+
+/** Keys from the environment, or MinIO's development keys when S3_ENDPOINT points at MinIO. */
+function staticCredentials(env: NodeJS.ProcessEnv): Pick<ServiceConfig, "credentials"> {
+  if (env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY) {
+    return {
+      credentials: {
+        accessKeyId: env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+      },
+    };
+  }
+  return env.S3_ENDPOINT
+    ? { credentials: { accessKeyId: "invook", secretAccessKey: "invooksecret" } }
+    : {};
 }
 
 /**
@@ -75,10 +89,7 @@ export async function createServiceRuntime(
   const objectConfig = {
     region: config.region,
     bucket: config.bucket,
-    credentials: {
-      accessKeyId: config.accessKeyId,
-      secretAccessKey: config.secretAccessKey,
-    },
+    ...(config.credentials ? { credentials: { ...config.credentials } } : {}),
     ...(config.s3Endpoint ? { endpoint: config.s3Endpoint, forcePathStyle: true as const } : {}),
   };
   if (config.s3Endpoint) {

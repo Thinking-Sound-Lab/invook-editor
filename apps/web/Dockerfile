@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Invook contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# The web app for local runs in Docker. Production runs it on Vercel instead.
+# The web app for local runs in Docker. Production serves a static export from
+# CloudFront instead (docs/deploy.md).
 # Browser settings are baked in at build time:
 #   docker build -f apps/web/Dockerfile \
 #     --build-arg NEXT_PUBLIC_INVOOK_ORIGIN=http://127.0.0.1:3000 -t invook-web .

@@ -17,11 +17,6 @@ export interface BlobWriter {
   delete(key: string): Promise<void>;
 }
 
-export interface MultipartPart {
-  readonly partNumber: number;
-  readonly etag: string;
-}
-
 export interface UploadSigner {
   presignPut(input: {
     readonly key: string;
@@ -30,23 +25,6 @@ export interface UploadSigner {
     /** The signature is valid only for a body of this size. */
     readonly contentLength: number;
   }): Promise<string>;
-  presignGet(input: { readonly key: string; readonly expiresInSeconds: number }): Promise<string>;
-  createMultipart(input: {
-    readonly key: string;
-    readonly contentType: string;
-  }): Promise<{ readonly uploadId: string }>;
-  presignPart(input: {
-    readonly key: string;
-    readonly uploadId: string;
-    readonly partNumber: number;
-    readonly expiresInSeconds: number;
-  }): Promise<string>;
-  completeMultipart(input: {
-    readonly key: string;
-    readonly uploadId: string;
-    readonly parts: readonly MultipartPart[];
-  }): Promise<void>;
-  abortMultipart(input: { readonly key: string; readonly uploadId: string }): Promise<void>;
 }
 
 /** Read, write and presign. Callers that only need bytes take `BlobReader` or `BlobWriter`. */

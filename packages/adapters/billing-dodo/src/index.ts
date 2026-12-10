@@ -2,16 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { BillingProvider, ProviderSubscription, SubscriptionStatus } from "@invook/ports";
-import { packageId as portsPackageId } from "@invook/ports";
 import DodoPayments, {
   BadRequestError,
   NotFoundError,
   UnprocessableEntityError,
 } from "dodopayments";
-
-export const packageId = "@invook/billing-dodo" as const;
-export const adapterId = "billing-dodo" as const;
-export const dependsOn = [portsPackageId] as const;
 
 export type DodoEnvironment = "test_mode" | "live_mode";
 

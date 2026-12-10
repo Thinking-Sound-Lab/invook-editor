@@ -2,7 +2,7 @@
   "name": "@invook/web",
   "version": "0.0.0",
   "private": true,
-  "description": "Home, Cut, and Profile. Next.js on Vercel.",
+  "description": "The marketing page, sign-in, Home, Upload, the editor and Connect. Next.js, exported as static files for CloudFront.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

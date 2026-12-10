@@ -38,7 +38,6 @@ export const assetRecordSchema = z.object({
 });
 
 export type AssetKind = z.infer<typeof assetRecordSchema>["kind"];
-export type AssetStatus = z.infer<typeof assetRecordSchema>["status"];
 export type AssetRecord = z.infer<typeof assetRecordSchema>;
 
 export { PHONE_VIDEO_BYTES, PHONE_VIDEO_SECONDS } from "./limits.js";

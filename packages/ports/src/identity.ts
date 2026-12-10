@@ -16,16 +16,6 @@ export interface TokenVerifier {
   verify(token: string): Promise<VerifiedToken | null>;
 }
 
-export interface DirectoryUser {
-  readonly id: string;
-  readonly email: string | null;
-  readonly displayName: string | null;
-}
-
-export interface IdentityDirectory {
-  getUser(userId: string): Promise<DirectoryUser | null>;
-}
-
 export interface Principal {
   readonly userId: string;
   readonly email: string | null;

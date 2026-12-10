@@ -34,7 +34,6 @@ import type { Principal, TokenVerifier } from "@invook/ports";
 import { permissions, type Permission } from "@invook/schema";
 import { billingFromEnv } from "./billing-config.js";
 import { billingRoutes } from "./billing-routes.js";
-import { composition } from "./composition.js";
 import { editorRoutes, sendFile } from "./editor-routes.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
 import { handleMcp } from "./mcp.js";
@@ -748,5 +747,3 @@ function originAllowed(originHeader: string | undefined, appOrigin: string): boo
 function isPermission(value: unknown): value is Permission {
   return typeof value === "string" && (permissions as readonly string[]).includes(value);
 }
-
-export { composition };

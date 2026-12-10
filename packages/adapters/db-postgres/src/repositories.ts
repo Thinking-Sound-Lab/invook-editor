@@ -170,51 +170,6 @@ function createProjects(db: Database): ProjectRepo {
         return { ok: true as const };
       });
     },
-    async listRevisions(projectId, limit) {
-      const rows = await db
-        .select()
-        .from(tables.revisions)
-        .where(eq(tables.revisions.projectId, projectId))
-        .orderBy(desc(tables.revisions.revision))
-        .limit(limit);
-      return rows.map((row) => ({
-        projectId: row.projectId,
-        revision: row.revision,
-        ops: row.ops,
-        inverses: row.inverses,
-        authorId: row.authorId,
-        createdAt: row.createdAt,
-      }));
-    },
-    async getRevision(projectId, revision) {
-      const row = await first(
-        db
-          .select()
-          .from(tables.revisions)
-          .where(
-            and(eq(tables.revisions.projectId, projectId), eq(tables.revisions.revision, revision)),
-          ),
-      );
-      return row
-        ? {
-            projectId: row.projectId,
-            revision: row.revision,
-            ops: row.ops,
-            inverses: row.inverses,
-            authorId: row.authorId,
-            createdAt: row.createdAt,
-          }
-        : null;
-    },
-    async saveSnapshot(projectId, revision, document) {
-      await db
-        .insert(tables.snapshots)
-        .values({ projectId, revision, document })
-        .onConflictDoUpdate({
-          target: [tables.snapshots.projectId, tables.snapshots.revision],
-          set: { document },
-        });
-    },
   };
 }
 

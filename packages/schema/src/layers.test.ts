@@ -19,7 +19,6 @@ import {
   splitShift,
   motionValues,
   textDraft,
-  textItems,
   zoomAt,
   zoomItems,
   type CaptionWord,
@@ -68,6 +67,12 @@ function played(timeline: Timeline): PlayedSpan[] {
     outputStart: clip.outputStart,
     speed: clip.speed,
   }));
+}
+
+function textItemsOf(timeline: Parameters<typeof layerTracks>[0]) {
+  return layerTracks(timeline)
+    .flatMap((track) => track.items)
+    .filter((item) => item.kind === "text");
 }
 
 describe("caption words", () => {
@@ -308,7 +313,7 @@ describe("layer edits", () => {
       ],
       sources,
     );
-    expect(textItems(layerTracks(timeline))).toEqual([
+    expect(textItemsOf(timeline)).toEqual([
       {
         id: "x1",
         kind: "text",

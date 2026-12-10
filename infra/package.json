@@ -1,0 +1,24 @@
+{
+  "name": "@invook/infra",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AWS CDK app for hosted Invook: the API on Fargate, takes in S3, and the web app on CloudFront.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --pretty false --noEmit",
+    "synth": "cdk synth --quiet",
+    "diff": "cdk diff",
+    "deploy": "cdk deploy --all --require-approval broadening"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.278.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "aws-cdk": "2.1149.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

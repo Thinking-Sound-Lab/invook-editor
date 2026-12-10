@@ -92,8 +92,6 @@ const LOOKS = [
   },
 ] as const;
 
-export const SPEAKER_LOOKS = LOOKS.length;
-
 /** The backdrop behind a speaker, as CSS, for cards wider than the speaker. */
 export function speakerBackdrop(look: number): CSSProperties {
   const { bg } = LOOKS[look % LOOKS.length]!;

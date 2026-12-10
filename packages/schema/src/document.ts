@@ -31,7 +31,6 @@ export const projectDocumentSchema = z.object({
   editing: projectEditingSchema.optional(),
 });
 
-export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
 export type ProjectDocument = z.infer<typeof projectDocumentSchema>;
 export type ProjectEditing = z.infer<typeof projectEditingSchema>;
 

@@ -61,13 +61,6 @@ export type Selection =
   /** A layer item, such as a zoom. */
   | { readonly kind: "item"; readonly id: string };
 
-/** A selection on the video track: a piece, one of its edges, or a cut part. */
-export type CutSelection = Extract<Selection, { kind: "kept" | "edge" | "gap" }>;
-
-export function onCut(selection: Selection | null): selection is CutSelection {
-  return selection !== null && selection.kind !== "caption" && selection.kind !== "item";
-}
-
 const RULER_TOP = 4;
 /** Layer rows sit above the video, as in phone editors, starting here. */
 const LANES_TOP = 26;

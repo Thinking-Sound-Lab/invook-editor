@@ -8,13 +8,10 @@ node_modules
 out
 coverage
 pnpm-lock.yaml
-third_party/unionfs/lib
-third_party/unionfs/LICENSE
 LICENSE
 LICENSES
 DCO
 CODE_OF_CONDUCT.md
 docs/design/platform-plan.md
-apps/site/next-env.d.ts
 apps/web/next-env.d.ts
 .paradev

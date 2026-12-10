@@ -12,15 +12,6 @@ export interface ProjectRecord {
   readonly updatedAt: string;
 }
 
-export interface RevisionRecord {
-  readonly projectId: string;
-  readonly revision: number;
-  readonly ops: readonly JsonValue[];
-  readonly inverses: readonly JsonValue[];
-  readonly authorId: string;
-  readonly createdAt: string;
-}
-
 export interface ProjectRepo {
   insert(record: ProjectRecord): Promise<void>;
   get(id: string): Promise<ProjectRecord | null>;
@@ -39,9 +30,6 @@ export interface ProjectRepo {
     readonly authorId: string;
     readonly now: string;
   }): Promise<{ readonly ok: true } | { readonly ok: false; readonly revision: number }>;
-  listRevisions(projectId: string, limit: number): Promise<readonly RevisionRecord[]>;
-  getRevision(projectId: string, revision: number): Promise<RevisionRecord | null>;
-  saveSnapshot(projectId: string, revision: number, document: ProjectDocument): Promise<void>;
 }
 
 export interface AssetRepo {

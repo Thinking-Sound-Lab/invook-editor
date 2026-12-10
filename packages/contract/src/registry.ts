@@ -192,8 +192,6 @@ export const operations = [
   }),
 ] as const satisfies readonly OperationDefinition[];
 
-export type OperationName = (typeof operations)[number]["name"];
-
 export function operationByTool(tool: string): OperationDefinition | undefined {
   return operations.find((item) => item.tool === tool);
 }

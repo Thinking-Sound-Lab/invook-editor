@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-export const packageId = "@invook/renderer" as const;
-
 export { createProcessFfmpegRunner } from "./ffmpeg/runner.js";
 export type { FfmpegRunner } from "./ffmpeg/runner.js";
 export { parseProbe, readMediaInfo } from "./ffmpeg/probe.js";

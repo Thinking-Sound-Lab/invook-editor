@@ -5,12 +5,13 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", ".next/**", "out/**"]
     },
+    "@invook/web#build": {
+      "dependsOn": ["^build"],
+      "outputs": [".next/**", "out/**"],
+      "env": ["INVOOK_STATIC_EXPORT"]
+    },
     "typecheck": {
       "dependsOn": ["^build"],
-      "outputs": []
-    },
-    "@invook/site#typecheck": {
-      "dependsOn": ["@invook/site#build"],
       "outputs": []
     },
     "@invook/web#typecheck": {

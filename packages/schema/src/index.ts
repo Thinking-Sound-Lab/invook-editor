@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-export const packageId = "@invook/schema" as const;
-
 export { SCHEMA_VERSION, frameRate, frameRateSchema, framesPerSecond } from "./time.js";
 export type { FrameRate } from "./time.js";
 
@@ -14,7 +12,7 @@ export {
   projectEditingSchema,
   projectSettingsSchema,
 } from "./document.js";
-export type { ProjectDocument, ProjectEditing, ProjectSettings } from "./document.js";
+export type { ProjectDocument, ProjectEditing } from "./document.js";
 
 export {
   MAX_SPEED,
@@ -84,7 +82,6 @@ export {
   momentIn,
   motionValues,
   textDraft,
-  textItems,
   zoomAt,
   zoomItems,
 } from "./layer-math.js";
@@ -97,7 +94,6 @@ export type {
   Framing,
   LayerItem,
   LayerTrack,
-  MotionDraft,
   MotionItem,
   MotionParam,
   Overlay,
@@ -121,7 +117,7 @@ export {
   assetRecordSchema,
   permissions,
 } from "./records.js";
-export type { AssetKind, AssetRecord, AssetStatus, Permission } from "./records.js";
+export type { AssetKind, AssetRecord, Permission } from "./records.js";
 
 export { MOTION_LIBRARY } from "./motion-library.js";
 export type { LibraryMotion } from "./motion-library.js";

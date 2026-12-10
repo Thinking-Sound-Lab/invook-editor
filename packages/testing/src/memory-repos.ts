@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AssetRecord, ProjectDocument } from "@invook/schema";
+import type { AssetRecord } from "@invook/schema";
 import type {
   ApiKeyRecord,
   ApiKeyRepo,
@@ -14,7 +14,6 @@ import type {
   PairingRepo,
   ProjectRecord,
   ProjectRepo,
-  RevisionRecord,
   SubscriptionRecord,
   SubscriptionRepo,
   UserRecord,
@@ -34,8 +33,6 @@ function stripUndefined<T extends object>(current: T, patch: Partial<T>): T {
 
 export function createMemoryProjectRepo(): ProjectRepo {
   const projects = new Map<string, ProjectRecord>();
-  const revisions: RevisionRecord[] = [];
-  const snapshots = new Map<string, ProjectDocument>();
 
   return {
     async insert(record) {
@@ -76,32 +73,7 @@ export function createMemoryProjectRepo(): ProjectRepo {
         return { ok: false, revision: current.document.revision };
       }
       projects.set(input.id, { ...current, document: input.document, updatedAt: input.now });
-      revisions.push({
-        projectId: input.id,
-        revision: input.document.revision,
-        ops: input.ops,
-        inverses: input.inverses,
-        authorId: input.authorId,
-        createdAt: input.now,
-      });
-      if (input.document.revision % 50 === 0) {
-        snapshots.set(`${input.id}:${input.document.revision}`, input.document);
-      }
       return { ok: true };
-    },
-    async listRevisions(projectId, limit) {
-      return revisions
-        .filter((revision) => revision.projectId === projectId)
-        .sort((left, right) => right.revision - left.revision)
-        .slice(0, limit);
-    },
-    async getRevision(projectId, revision) {
-      return (
-        revisions.find((item) => item.projectId === projectId && item.revision === revision) ?? null
-      );
-    },
-    async saveSnapshot(projectId, revision, document) {
-      snapshots.set(`${projectId}:${revision}`, document);
     },
   };
 }

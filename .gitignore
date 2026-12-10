@@ -19,3 +19,6 @@ supabase/.temp/
 .invook/
 third_party/ffmpeg/.cache/
 .paradev/
+# CDK synth output and the account-specific lookups it caches.
+infra/cdk.out/
+infra/cdk.context.json
