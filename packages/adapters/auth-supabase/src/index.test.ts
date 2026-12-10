@@ -3,21 +3,9 @@
 
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
-import {
-  adapterId,
-  createSupabaseDirectory,
-  createSupabaseTokenVerifier,
-  dependsOn,
-  packageId,
-} from "./index.js";
+import { createSupabaseTokenVerifier } from "./index.js";
 
 describe("@invook/auth-supabase", () => {
-  it("identifies the package", () => {
-    expect(packageId).toBe("@invook/auth-supabase");
-    expect([...dependsOn]).toEqual(["@invook/ports"]);
-    expect(adapterId).toBe("auth-supabase");
-  });
-
   it("verifies a local Supabase-shaped JWT and refuses another", async () => {
     const keys = await generateKeyPair("RS256");
     const jwk = await exportJWK(keys.publicKey);
@@ -37,9 +25,5 @@ describe("@invook/auth-supabase", () => {
       .sign(keys.privateKey);
     expect((await verifier.verify(token))?.userId).toBe("user_1");
     expect(await verifier.verify("nope")).toBeNull();
-    const directory = createSupabaseDirectory(async (id) =>
-      id === "user_1" ? { id, email: "a@example.com", displayName: "A" } : null,
-    );
-    expect((await directory.getUser("user_1"))?.email).toBe("a@example.com");
   });
 });

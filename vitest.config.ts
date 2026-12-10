@@ -9,12 +9,18 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["apps/**/*.test.ts", "packages/**/*.test.ts", "scripts/**/*.test.mjs"],
+    include: [
+      "apps/**/*.test.ts",
+      "packages/**/*.test.ts",
+      "infra/**/*.test.ts",
+      "scripts/**/*.test.mjs",
+    ],
     exclude: [
       "**/dist/**",
       "**/fixtures/**",
       "**/node_modules/**",
       "**/.next/**",
+      "**/cdk.out/**",
       "**/*.services.test.ts",
     ],
     passWithNoTests: false,

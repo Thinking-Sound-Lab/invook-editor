@@ -5,6 +5,7 @@ packages:
   - "apps/*"
   - "packages/*"
   - "packages/adapters/*"
+  - "infra"
 
 catalog:
   "@types/node": "22.20.5"
@@ -16,7 +17,7 @@ catalog:
   vitest: "5.1.1"
 
 # Next.js lists sharp as an optional image dependency. That package installs
-# @img/sharp-libvips-*, which is LGPL-3.0-or-later. The marketing site does not
-# use next/image, so the dependency is removed rather than linked.
+# @img/sharp-libvips-*, which is LGPL-3.0-or-later. The web app does not use
+# next/image, so the dependency is removed rather than linked.
 overrides:
   sharp: "-"

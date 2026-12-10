@@ -6,11 +6,9 @@ import type {
   AssetRepo,
   BlobStore,
   FootageRepo,
-  IdentityDirectory,
   ProjectRepo,
   SubscriptionRecord,
   SubscriptionRepo,
-  TokenVerifier,
 } from "@invook/ports";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -31,20 +29,7 @@ export async function blobStoreContract(store: BlobStore): Promise<void> {
     expiresInSeconds: 60,
     contentLength: body.byteLength,
   });
-  const download = await store.presignGet({ key: "media/a", expiresInSeconds: 60 });
-  assert(upload.length > 0 && download.length > 0, "presign returns URLs");
-  const multipart = await store.createMultipart({
-    key: "media/b",
-    contentType: "application/octet-stream",
-  });
-  const partUrl = await store.presignPart({
-    key: "media/b",
-    uploadId: multipart.uploadId,
-    partNumber: 1,
-    expiresInSeconds: 60,
-  });
-  assert(partUrl.length > 0, "presign part returns a URL");
-  await store.abortMultipart({ key: "media/b", uploadId: multipart.uploadId });
+  assert(upload.length > 0, "presign returns a URL");
   await store.delete("media/a");
   assert((await store.get("media/a")) === null, "delete removes the object");
 }
@@ -82,8 +67,6 @@ export async function projectRepoContract(repo: ProjectRepo): Promise<void> {
   assert(!conflict.ok && conflict.revision === 1, "a stale revision is rejected");
   const listed = await repo.list({ ownerId: "user_1", text: "laun", limit: 10 });
   assert(listed.projects.length === 1, "list filters by owner and name");
-  const revisions = await repo.listRevisions(document.id, 10);
-  assert(revisions[0]?.revision === 1, "the append is in the log");
 }
 
 export async function assetContract(assets: AssetRepo): Promise<void> {
@@ -121,23 +104,6 @@ export async function assetContract(assets: AssetRepo): Promise<void> {
   });
   assert(ready.status === "ready" && ready.width === 10, "asset update keeps the other fields");
   assert((await assets.get("ast_1"))?.filename === "a.png", "the asset is stored");
-}
-
-export async function tokenVerifierContract(
-  verifier: TokenVerifier,
-  token: string,
-  userId: string,
-): Promise<void> {
-  assert((await verifier.verify(token))?.userId === userId, "a known token verifies");
-  assert((await verifier.verify("other")) === null, "an unknown token is refused");
-}
-
-export async function identityDirectoryContract(
-  directory: IdentityDirectory,
-  userId: string,
-): Promise<void> {
-  assert((await directory.getUser(userId))?.id === userId, "the directory returns the user");
-  assert((await directory.getUser("missing")) === null, "an unknown user is absent");
 }
 
 /** Subscriptions are replaced whole by id; footage counts each asset once. */

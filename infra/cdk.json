@@ -1,0 +1,30 @@
+{
+  "app": "node bin/invook.ts",
+  "context": {
+    "region": "ap-south-1",
+    "webDomain": "invook.ai",
+    "apiDomain": "api.invook.ai",
+    "webCertificateArn": "",
+    "supabaseUrl": "https://gdtlxvfhpemmepnvemtu.supabase.co",
+    "apiSecretName": "invook/api",
+    "apiSecretKeys": [
+      "DATABASE_URL",
+      "INVOOK_OAUTH_SECRET",
+      "INVOOK_MEDIA_SECRET",
+      "DEEPGRAM_API_KEY",
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "DODO_PAYMENTS_API_KEY",
+      "DODO_PAYMENTS_WEBHOOK_KEY",
+      "DODO_PAYMENTS_ENVIRONMENT",
+      "DODO_PRODUCT_CREATOR_MONTHLY",
+      "DODO_PRODUCT_CREATOR_YEARLY",
+      "DODO_PRODUCT_PRO_MONTHLY",
+      "DODO_PRODUCT_PRO_YEARLY",
+      "DODO_PRODUCT_STUDIO_MONTHLY",
+      "DODO_PRODUCT_STUDIO_YEARLY"
+    ],
+    "apiCpu": 2048,
+    "apiMemoryMiB": 4096
+  }
+}

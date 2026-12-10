@@ -18,7 +18,6 @@
       "@invook/renderer",
       "@invook/schema",
       "@invook/sdk",
-      "@invook/site",
       "@invook/storage-s3",
       "@invook/testing",
       "@invook/ui",

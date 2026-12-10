@@ -32,17 +32,17 @@ describe("dependency-cruiser graph", () => {
     const modules = await dependenciesOf([
       "apps/api/src/app.ts",
       "apps/web/components/theme-provider.tsx",
-      "packages/core/src/index.ts",
+      "packages/core/src/cut.ts",
     ]);
 
     expect(resolved(modules, "apps/api/src/app.ts", "hono")).toMatch(/node_modules\/hono\/dist\//);
     expect(resolved(modules, "apps/web/components/theme-provider.tsx", "next-themes")).toMatch(
       /node_modules\/next-themes\/dist\//,
     );
-    expect(resolved(modules, "packages/core/src/index.ts", "@invook/ports")).toMatch(
+    expect(resolved(modules, "packages/core/src/cut.ts", "@invook/ports")).toMatch(
       /^packages\/ports\/src\//,
     );
-    expect(resolved(modules, "packages/core/src/index.ts", "@invook/schema")).toMatch(
+    expect(resolved(modules, "packages/core/src/cut.ts", "@invook/schema")).toMatch(
       /^packages\/schema\/src\//,
     );
   });

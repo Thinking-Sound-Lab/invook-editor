@@ -3,7 +3,7 @@
 
 import { apiOrigin, authedClient, signInIsValid } from "./api";
 import { currentToken, supabaseAuth, writeSession, type Session } from "./session";
-import { expiresSoon, nameForUser, oauthFailure } from "./sign-in-details";
+import { emailCode, expiresSoon, nameForUser, oauthFailure } from "./sign-in-details";
 
 /**
  * Sign-in for both setups (ADR 0048). With a Supabase project, people continue
@@ -16,14 +16,15 @@ export function authMode(): AuthMode {
   return supabaseAuth() ? "hosted" : "local";
 }
 
-export type SignUpResult =
+/** Signed in, or the email still has to be confirmed with the 6-digit code sent to it. */
+export type AuthResult =
   | { readonly kind: "signed-in"; readonly session: Session }
   | { readonly kind: "confirm-email"; readonly email: string };
 
 /** The Supabase SDK, loaded only by builds that sign in with Supabase. */
 const supabase = () => import("./supabase");
 
-/** Where Google and emailed links bring the person back, and where to go after. */
+/** Where Google brings the person back, and where to go after. */
 const CALLBACK = "/auth/callback";
 const NEXT_KEY = "invook-sign-in-next";
 
@@ -31,29 +32,52 @@ export async function signIn(input: {
   readonly email: string;
   readonly password: string;
   readonly displayName: string;
-}): Promise<Session> {
+}): Promise<AuthResult> {
   if (authMode() === "local") {
     const name = requireName(input.displayName);
-    return startSession(await localToken(name), name);
+    return { kind: "signed-in", session: await startSession(await localToken(name), name) };
   }
-  const auth = await (await supabase()).passwordSignIn(input.email, input.password);
-  return startSupabaseSession(auth);
+  const client = await supabase();
+  const auth = await client.passwordSignIn(input.email, input.password);
+  if (!auth) {
+    // The account was made but never confirmed: send a fresh code to finish with.
+    await client.resendEmailCode(input.email).catch(() => undefined);
+    return { kind: "confirm-email", email: input.email };
+  }
+  return { kind: "signed-in", session: await startSupabaseSession(auth) };
 }
 
 export async function signUp(input: {
   readonly email: string;
   readonly password: string;
   readonly displayName: string;
-}): Promise<SignUpResult> {
+}): Promise<AuthResult> {
   if (authMode() === "local") {
     const name = requireName(input.displayName);
     return { kind: "signed-in", session: await startSession(await localToken(name), name) };
   }
-  const auth = await (await supabase()).passwordSignUp(input.email, input.password, callbackUrl());
+  const auth = await (await supabase()).passwordSignUp(input.email, input.password);
   if (!auth) {
     return { kind: "confirm-email", email: input.email };
   }
   return { kind: "signed-in", session: await startSupabaseSession(auth) };
+}
+
+/** Confirms an email sign-up with the 6-digit code the email carries, and signs in. */
+export async function confirmEmail(input: {
+  readonly email: string;
+  readonly code: string;
+}): Promise<Session> {
+  const code = emailCode(input.code);
+  if (!code) {
+    throw new Error("Enter the 6-digit code from the email.");
+  }
+  return startSupabaseSession(await (await supabase()).verifyEmailCode(input.email, code));
+}
+
+/** Sends the email a new 6-digit code. */
+export async function resendEmailCode(email: string): Promise<void> {
+  await (await supabase()).resendEmailCode(email);
 }
 
 /** Sends the person to Google through Supabase. They come back to the callback page. */
@@ -67,10 +91,7 @@ export async function signInWithGoogle(next: string): Promise<void> {
   window.location.assign(url);
 }
 
-/**
- * Finishes a Google sign-in, or an emailed confirmation link, on the callback
- * page. Returns the same-site path to go to next.
- */
+/** Finishes a Google sign-in on the callback page. Returns the same-site path to go to next. */
 export async function finishSignIn(params: URLSearchParams): Promise<string> {
   const failure = oauthFailure(params);
   if (failure) {

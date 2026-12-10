@@ -5,6 +5,6 @@
  * Deliberate architecture violation used by scripts/check-architecture.mjs.
  * It is excluded from the package build. Do not import it.
  */
-import { adapterId } from "../../db-postgres/src/index.ts";
+import { createRepositories } from "../../db-postgres/src/index.ts";
 
-export const violation = adapterId;
+export const violation = createRepositories;

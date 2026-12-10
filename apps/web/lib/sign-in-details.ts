@@ -3,8 +3,9 @@
 
 /**
  * Small, pure pieces of Supabase sign-in (ADR 0048): when an access token
- * expires, what to call a new person, and what went wrong on the way back
- * from Google. Nothing here checks a token; the API does that.
+ * expires, what to call a new person, what went wrong on the way back from
+ * Google, and the code a sign-up email carries. Nothing here checks a token;
+ * the API does that.
  */
 
 function claims(token: string): { readonly exp?: unknown; readonly sub?: unknown } | null {
@@ -66,4 +67,13 @@ export function oauthFailure(params: URLSearchParams): string | null {
     return "Google sign-in was cancelled.";
   }
   return description || "Google sign-in did not finish.";
+}
+
+/**
+ * The 6-digit code from a sign-up email, as typed or pasted (spaces and dashes
+ * between the digits are fine), or null when it is not one.
+ */
+export function emailCode(value: string): string | null {
+  const digits = value.replace(/[\s-]/g, "");
+  return /^\d{6}$/.test(digits) ? digits : null;
 }

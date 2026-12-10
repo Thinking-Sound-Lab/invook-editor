@@ -2,36 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it } from "vitest";
-import {
-  assetContract,
-  blobStoreContract,
-  identityDirectoryContract,
-  projectRepoContract,
-  tokenVerifierContract,
-} from "./contracts.js";
+import { assetContract, blobStoreContract, projectRepoContract } from "./contracts.js";
 import { createMemoryBlobStore } from "./memory-blob.js";
 import { createMemoryAssetRepo, createMemoryProjectRepo } from "./memory-repos.js";
-import { createFixedDirectory, createFixedUserVerifier } from "./memory-services.js";
 
 describe("port contracts on the in-memory fakes", () => {
-  it("covers storage, projects, assets and sign-in", async () => {
+  it("covers storage, projects and assets", async () => {
     await blobStoreContract(createMemoryBlobStore());
     await projectRepoContract(createMemoryProjectRepo());
     await assetContract(createMemoryAssetRepo());
-    await tokenVerifierContract(
-      createFixedUserVerifier({
-        token: "fixed",
-        userId: "user_1",
-        email: "a@example.com",
-        clientId: "client_1",
-        audience: "invook",
-      }),
-      "fixed",
-      "user_1",
-    );
-    await identityDirectoryContract(
-      createFixedDirectory({ id: "user_1", email: "a@example.com", displayName: "A" }),
-      "user_1",
-    );
   });
 });

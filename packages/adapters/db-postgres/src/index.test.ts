@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { assetContract, billingReposContract, projectRepoContract } from "@invook/testing";
 import { describe, expect, it } from "vitest";
-import { adapterId, createRepositories, dependsOn, packageId, type Database } from "./index.js";
+import { createRepositories, type Database } from "./index.js";
 import * as tables from "./schema.js";
 
 function platformMigration(): string {
@@ -21,12 +21,6 @@ function platformMigration(): string {
 }
 
 describe("@invook/db-postgres", () => {
-  it("identifies the package", () => {
-    expect(packageId).toBe("@invook/db-postgres");
-    expect([...dependsOn]).toEqual(["@invook/ports"]);
-    expect(adapterId).toBe("db-postgres");
-  });
-
   it("stores projects and assets, and hides other owners", async () => {
     const client = new PGlite();
     const migration = platformMigration();
@@ -38,7 +32,6 @@ describe("@invook/db-postgres", () => {
        WHERE n.nspname = 'auth' AND p.proname = 'uid'`,
     );
     expect(created.rows.map((row) => row.result.trim())).toEqual(["text"]);
-    await client.exec("SELECT set_config('invook.mcp_audience', 'https://example/mcp', false)");
     const db = drizzle(client, { schema: tables }) as unknown as Database;
     const repos = createRepositories(db, { kind: "system" });
     await projectRepoContract(repos.projects);
@@ -62,19 +55,12 @@ describe("@invook/db-postgres", () => {
     expect(await other.apiKeys.getByHash("hash_1")).toBeNull();
     expect((await owner.apiKeys.getByHash("hash_1"))?.userId).toBe("user_1");
 
-    const withClient = await client.query<{ claims: { aud?: string } }>(
-      `SELECT public.custom_access_token_hook('{"claims":{"sub":"user_1","client_id":"claude"}}'::jsonb)->'claims' AS claims`,
+    // The unused access token hook and its table are gone.
+    const leftovers = await client.query<{ name: string }>(
+      `SELECT proname AS name FROM pg_proc WHERE proname = 'custom_access_token_hook'
+       UNION ALL SELECT tablename FROM pg_tables WHERE tablename = 'hook_events'`,
     );
-    expect(withClient.rows[0]?.claims.aud).toBe("https://example/mcp");
-    const password = await client.query<{ claims: { aud?: string; sub?: string } }>(
-      `SELECT public.custom_access_token_hook('{"claims":{"sub":"user_1","aud":"authenticated"}}'::jsonb)->'claims' AS claims`,
-    );
-    expect(password.rows[0]?.claims.aud).toBe("authenticated");
-    expect(password.rows[0]?.claims.sub).toBe("user_1");
-    const logged = await client.query<{ id: string }>(
-      "SELECT event->'claims'->>'client_id' AS id FROM hook_events",
-    );
-    expect(logged.rows.map((row) => row.id)).toEqual(["claude", null]);
+    expect(leftovers.rows).toEqual([]);
     // PGlite boots and migrates in about 1.5 s alone, but much slower beside ffmpeg tests.
   }, 30_000);
 
@@ -144,6 +130,27 @@ describe("@invook/db-postgres", () => {
     ).toBe(true);
     expect(await deniedToDataApi("UPDATE assets SET status = 'ready'")).toBe(true);
     expect(await deniedToDataApi("SELECT count(*) FROM projects")).toBe(true);
+  }, 30_000);
+
+  it("keeps owners apart where the API's roles cannot reach the auth schema", async () => {
+    const client = new PGlite();
+    await client.exec(platformMigration());
+    // Hosted Supabase: postgres cannot grant the auth schema, so these grants never land.
+    await client.exec(`
+      REVOKE USAGE ON SCHEMA auth FROM invook_user, invook_system, invook_login, authenticated;
+      REVOKE EXECUTE ON FUNCTION auth.uid() FROM invook_user, invook_system, invook_login, authenticated, PUBLIC;
+    `);
+    const db = drizzle(client, { schema: tables }) as unknown as Database;
+    await projectRepoContract(createRepositories(db, { kind: "system" }).projects);
+    const owner = createRepositories(db, { kind: "user", userId: "user_1" });
+    const other = createRepositories(db, { kind: "user", userId: "user_2" });
+    expect((await owner.projects.get("prj_contract"))?.ownerId).toBe("user_1");
+    expect(await other.projects.get("prj_contract")).toBeNull();
+    const policies = await client.query<{ name: string }>(
+      `SELECT policyname AS name FROM pg_policies
+       WHERE schemaname = 'public' AND (qual LIKE '%auth.uid%' OR with_check LIKE '%auth.uid%')`,
+    );
+    expect(policies.rows).toEqual([]);
   }, 30_000);
 
   it("keeps an existing uuid auth.uid() and still creates the tables", async () => {

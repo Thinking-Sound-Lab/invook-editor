@@ -5,12 +5,9 @@ import { createHmac, randomBytes } from "node:crypto";
 import { BadRequestError, NotFoundError } from "dodopayments";
 import { describe, expect, it } from "vitest";
 import {
-  adapterId,
   createDodoBilling,
   createDodoClient,
-  dependsOn,
   dodoEnvironment,
-  packageId,
   providerSubscription,
   type DodoClient,
 } from "./index.js";
@@ -44,12 +41,6 @@ const subscriptionPayload = {
 };
 
 describe("@invook/billing-dodo", () => {
-  it("identifies the package", () => {
-    expect(packageId).toBe("@invook/billing-dodo");
-    expect(adapterId).toBe("billing-dodo");
-    expect([...dependsOn]).toEqual(["@invook/ports"]);
-  });
-
   it("only goes live when told exactly", () => {
     expect(dodoEnvironment("live_mode")).toBe("live_mode");
     expect(dodoEnvironment("live")).toBe("test_mode");

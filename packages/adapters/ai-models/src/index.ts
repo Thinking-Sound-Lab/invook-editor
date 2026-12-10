@@ -13,8 +13,6 @@ import { z } from "zod";
  * its key is set; keys are read from the environment and never logged.
  */
 
-export const packageId = "@invook/ai-models" as const;
-
 type Env = Readonly<Record<string, string | undefined>>;
 
 export type TranscriptWords = {

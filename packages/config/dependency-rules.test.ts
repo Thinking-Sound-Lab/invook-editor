@@ -11,6 +11,5 @@ describe("@invook/config", () => {
     expect(names).toContain("adapter-not-to-other-adapter");
     expect(names).toContain("core-not-to-adapter");
     expect(names).toContain("domain-not-to-cloud-sdk");
-    expect(names).toContain("temporal-sdk-only-in-workflow-adapter");
   });
 });

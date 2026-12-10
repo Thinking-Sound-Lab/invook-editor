@@ -1,13 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { DirectoryUser, IdentityDirectory, TokenVerifier } from "@invook/ports";
-import { packageId as portsPackageId } from "@invook/ports";
+import type { TokenVerifier } from "@invook/ports";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
-
-export const packageId = "@invook/auth-supabase" as const;
-export const adapterId = "auth-supabase" as const;
-export const dependsOn = [portsPackageId] as const;
 
 export function createSupabaseTokenVerifier(options: {
   readonly issuer: string;
@@ -48,10 +43,4 @@ export function createRemoteSupabaseVerifier(options: {
     ...options,
     jwks: createRemoteJWKSet(new URL(options.jwksUrl)),
   });
-}
-
-export function createSupabaseDirectory(
-  fetchUser: (userId: string) => Promise<DirectoryUser | null>,
-): IdentityDirectory {
-  return { getUser: (userId) => fetchUser(userId) };
 }

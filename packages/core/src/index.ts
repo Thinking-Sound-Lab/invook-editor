@@ -1,13 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { packageId as contractPackageId } from "@invook/contract";
-import { packageId as portsPackageId } from "@invook/ports";
-import { packageId as schemaPackageId } from "@invook/schema";
-
-export const packageId = "@invook/core" as const;
-export const dependsOn = [portsPackageId, schemaPackageId, contractPackageId] as const;
-
 export { completeUpload, createUpload, getAsset, listAssets, ownedAsset } from "./assets.js";
 export {
   USER_METADATA_KEY,
@@ -70,7 +63,6 @@ export {
   mintApiKey,
   pollPairing,
   principalFromApiKey,
-  sha256Text,
   startPairing,
   updateProfile,
   whoami,

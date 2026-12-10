@@ -2,26 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  AbortMultipartUploadCommand,
-  CompleteMultipartUploadCommand,
   CreateBucketCommand,
-  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
-  UploadPartCommand,
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import type { BlobStore, MultipartPart } from "@invook/ports";
-import { packageId as portsPackageId } from "@invook/ports";
-
-export const packageId = "@invook/storage-s3" as const;
-export const adapterId = "storage-s3" as const;
-export const dependsOn = [portsPackageId] as const;
+import type { BlobStore } from "@invook/ports";
 
 export interface ObjectClient {
   put(input: {
@@ -38,23 +29,6 @@ export interface ObjectClient {
     readonly expiresInSeconds: number;
     readonly contentLength: number;
   }): Promise<string>;
-  presignGet(input: { readonly key: string; readonly expiresInSeconds: number }): Promise<string>;
-  createMultipart(input: {
-    readonly key: string;
-    readonly contentType: string;
-  }): Promise<{ readonly uploadId: string }>;
-  presignPart(input: {
-    readonly key: string;
-    readonly uploadId: string;
-    readonly partNumber: number;
-    readonly expiresInSeconds: number;
-  }): Promise<string>;
-  completeMultipart(input: {
-    readonly key: string;
-    readonly uploadId: string;
-    readonly parts: readonly MultipartPart[];
-  }): Promise<void>;
-  abortMultipart(input: { readonly key: string; readonly uploadId: string }): Promise<void>;
 }
 
 export function createBlobStore(client: ObjectClient): BlobStore {
@@ -69,11 +43,6 @@ export function createBlobStore(client: ObjectClient): BlobStore {
     put: (key, body, contentType) => client.put({ key, body, contentType }),
     delete: (key) => client.delete(key),
     presignPut: (input) => client.presignPut(input),
-    presignGet: (input) => client.presignGet(input),
-    createMultipart: (input) => client.createMultipart(input),
-    presignPart: (input) => client.presignPart(input),
-    completeMultipart: (input) => client.completeMultipart(input),
-    abortMultipart: (input) => client.abortMultipart(input),
   };
 }
 
@@ -163,51 +132,6 @@ export function createS3ObjectClientFrom(client: CommandSender, bucket: string):
         {
           expiresIn: expiresInSeconds,
         },
-      );
-    },
-    presignGet({ key, expiresInSeconds }) {
-      return getSignedUrl(signer, new GetObjectCommand({ Bucket: bucket, Key: key }), {
-        expiresIn: expiresInSeconds,
-      });
-    },
-    async createMultipart({ key, contentType }) {
-      const result = await client.send(
-        new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }),
-      );
-      if (!result.UploadId) {
-        throw new Error("S3 did not return an upload id");
-      }
-      return { uploadId: result.UploadId };
-    },
-    presignPart({ key, uploadId, partNumber, expiresInSeconds }) {
-      return getSignedUrl(
-        signer,
-        new UploadPartCommand({
-          Bucket: bucket,
-          Key: key,
-          UploadId: uploadId,
-          PartNumber: partNumber,
-        }),
-        {
-          expiresIn: expiresInSeconds,
-        },
-      );
-    },
-    async completeMultipart({ key, uploadId, parts }) {
-      await client.send(
-        new CompleteMultipartUploadCommand({
-          Bucket: bucket,
-          Key: key,
-          UploadId: uploadId,
-          MultipartUpload: {
-            Parts: parts.map((part) => ({ ETag: part.etag, PartNumber: part.partNumber })),
-          },
-        }),
-      );
-    },
-    async abortMultipart({ key, uploadId }) {
-      await client.send(
-        new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId: uploadId }),
       );
     },
   };

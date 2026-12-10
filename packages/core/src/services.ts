@@ -38,10 +38,6 @@ export function mintApiKey(kind: "key" | "dev" = "key"): {
   return { token, hash: hashApiKey(token), prefix: token.slice(0, 12) };
 }
 
-export function sha256Text(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 export async function principalFromApiKey(
   platform: Platform,
   token: string,

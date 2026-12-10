@@ -35,7 +35,7 @@ describe.skipIf(!enabled)("Postgres and MinIO", () => {
     await execSql(adminUrl, migration);
     await execSql(
       adminUrl,
-      "ALTER ROLE invook_login WITH LOGIN PASSWORD 'invook'; TRUNCATE profiles, projects, revisions, snapshots, assets, grants, api_keys, pairing_codes, hook_events RESTART IDENTITY;",
+      "ALTER ROLE invook_login WITH LOGIN PASSWORD 'invook'; TRUNCATE profiles, projects, revisions, snapshots, assets, grants, api_keys, pairing_codes RESTART IDENTITY;",
     );
     await execSql(
       databaseUrl,
@@ -62,17 +62,6 @@ describe.skipIf(!enabled)("Postgres and MinIO", () => {
       revokedAt: null,
     });
     expect(await other.apiKeys.getByHash("hash_live")).toBeNull();
-
-    const hooked = await execSql(
-      adminUrl,
-      `WITH cfg AS (
-           SELECT set_config('invook.mcp_audience', 'https://example/mcp', false) AS audience
-         )
-         SELECT public.custom_access_token_hook('{"claims":{"sub":"user_1","client_id":"claude"}}'::jsonb)->'claims'->>'aud' AS aud
-         FROM cfg`,
-    );
-    const audRow = hooked.at(-1) as { aud?: string } | undefined;
-    expect(audRow?.aud).toBe("https://example/mcp");
 
     const bucketConfig = {
       region: "us-east-1",

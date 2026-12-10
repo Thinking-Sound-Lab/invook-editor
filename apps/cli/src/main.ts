@@ -6,18 +6,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { speechServiceFromEnv } from "@invook/ai-models";
 import { operations } from "@invook/contract";
-import { packageId as contractPackageId } from "@invook/contract";
 import { editingTool, editingTools } from "@invook/editor";
 import { InvookClient } from "@invook/sdk";
 import { LocalProjects } from "./local-projects.js";
 import type { EditResponse } from "./stdio.js";
 import { uploadLocalFile } from "./upload.js";
-import { packageId as sdkPackageId } from "@invook/sdk";
-
-export const composition = {
-  contract: contractPackageId,
-  sdk: sdkPackageId,
-} as const;
 
 export interface RunDeps {
   readonly fetch?: typeof fetch;

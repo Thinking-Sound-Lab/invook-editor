@@ -19,7 +19,7 @@ export default tseslint.config(
       "**/out/**",
       "**/coverage/**",
       "pnpm-lock.yaml",
-      "third_party/unionfs/lib/**",
+      "**/cdk.out/**",
     ],
   },
   ...typeScriptOnly,

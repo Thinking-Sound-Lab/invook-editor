@@ -330,8 +330,6 @@ export type MotionItem = {
   readonly end: number;
 };
 
-export type MotionDraft = Omit<MotionItem, "id">;
-
 export const MAX_MOTION_CODE = 64 * 1024;
 export const MAX_MOTION_PARAMS = 20;
 
@@ -363,7 +361,6 @@ export type ImageItem = {
   readonly scale: number;
 };
 
-export type ImageDraft = Omit<ImageItem, "id">;
 export const MIN_IMAGE_SCALE = 0.2;
 export const MAX_IMAGE_SCALE = 1;
 export const DEFAULT_IMAGE_BOX = { x: 0.5, y: 0.32, scale: 0.7 } as const;
@@ -388,7 +385,6 @@ export type AudioItem = {
   readonly volume: number;
 };
 
-export type AudioDraft = Omit<AudioItem, "id">;
 /** Music sits under a voice at about this level. */
 export const DEFAULT_MUSIC_VOLUME = 0.3;
 
@@ -784,10 +780,6 @@ export function momentIn(
     }
   }
   return { t, duration };
-}
-
-export function textItems(tracks: readonly LayerTrack[]): TextItem[] {
-  return allItems(tracks).filter((item): item is TextItem => item.kind === "text");
 }
 
 /** Tracks without the ones left empty. */
