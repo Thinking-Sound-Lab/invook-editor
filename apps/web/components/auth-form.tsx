@@ -11,7 +11,16 @@ import { Input } from "@invook/ui/components/input";
 import { Label } from "@invook/ui/components/label";
 import { SiteActionButton, SiteButton } from "@/components/site/site-button";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { authMode, safeNext, signIn, signInWithGoogle, signUp } from "@/lib/auth";
+import {
+  authMode,
+  confirmEmail as confirmEmailCode,
+  resendEmailCode,
+  safeNext,
+  signIn,
+  signInWithGoogle,
+  signUp,
+  type AuthResult,
+} from "@/lib/auth";
 import { useSession } from "@/lib/session";
 
 type Mode = "sign-in" | "sign-up";
@@ -41,14 +50,13 @@ export function AuthForm(props: { readonly mode: Mode }) {
     setBusy("form");
     setError(null);
     try {
-      if (props.mode === "sign-in") {
-        await signIn({ email, password, displayName });
-      } else {
-        const result = await signUp({ email, password, displayName });
-        if (result.kind === "confirm-email") {
-          setConfirmEmail(result.email);
-          return;
-        }
+      const result: AuthResult =
+        props.mode === "sign-in"
+          ? await signIn({ email, password, displayName })
+          : await signUp({ email, password, displayName });
+      if (result.kind === "confirm-email") {
+        setConfirmEmail(result.email);
+        return;
       }
       router.replace(next);
     } catch (caught) {
@@ -72,29 +80,12 @@ export function AuthForm(props: { readonly mode: Mode }) {
 
   if (confirmEmail) {
     return (
-      <div className="flex flex-col gap-6">
-        <span className="grid size-11 place-items-center rounded-lg bg-site-brand-weak text-site-brand-strong">
-          <MailCheck className="size-5" />
-        </span>
-        <div className="flex flex-col gap-2">
-          <h1 className="font-title text-[34px] leading-[1.1] tracking-[-0.025em]">
-            Check your email
-          </h1>
-          <p className="text-[15px] leading-relaxed text-site-normal">
-            We sent a confirmation link to{" "}
-            <span className="font-medium text-site-strong">{confirmEmail}</span>. Open it in this
-            browser to finish, or sign in once it is confirmed.
-          </p>
-        </div>
-        <SiteButton
-          href={withNext("/sign-in", next)}
-          variant="secondary"
-          size="lg"
-          className="w-full"
-        >
-          Go to sign in
-        </SiteButton>
-      </div>
+      <EmailCode
+        email={confirmEmail}
+        signingUp={props.mode === "sign-up"}
+        signInHref={withNext("/sign-in", next)}
+        onSignedIn={() => router.replace(next)}
+      />
     );
   }
 
@@ -204,6 +195,127 @@ export function AuthForm(props: { readonly mode: Mode }) {
           {signingUp ? "Sign in" : "Create an account"}
         </Link>
       </p>
+    </div>
+  );
+}
+
+/**
+ * The last step of an email sign-up: the 6-digit code Supabase emailed. It
+ * confirms the address and signs the person in, in this same browser.
+ */
+function EmailCode(props: {
+  readonly email: string;
+  readonly signingUp: boolean;
+  readonly signInHref: string;
+  readonly onSignedIn: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState<"verify" | "resend" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    setBusy("verify");
+    setError(null);
+    try {
+      await confirmEmailCode({ email: props.email, code });
+      props.onSignedIn();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "That code did not work.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function onResend(): Promise<void> {
+    setBusy("resend");
+    setError(null);
+    try {
+      await resendEmailCode(props.email);
+      setSent(true);
+      setCode("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "A new code could not be sent.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <span className="grid size-11 place-items-center rounded-lg bg-site-brand-weak text-site-brand-strong">
+        <MailCheck className="size-5" />
+      </span>
+      <div className="flex flex-col gap-2">
+        <h1 className="font-title text-[34px] leading-[1.1] tracking-[-0.025em]">
+          Check your email
+        </h1>
+        <p className="text-[15px] leading-relaxed text-site-normal">
+          {props.signingUp
+            ? "We sent a 6-digit code to "
+            : "Confirm your email first. We sent a 6-digit code to "}
+          <span className="font-medium text-site-strong">{props.email}</span>. Enter it here to
+          finish.
+          {props.signingUp ? " If you already have an account, sign in instead." : ""}
+        </p>
+      </div>
+      <form className="flex flex-col gap-5" onSubmit={(event) => void onSubmit(event)}>
+        <Field id="email-code" label="Code">
+          <Input
+            id="email-code"
+            className={`${INPUT} font-mono tracking-[0.3em]`}
+            value={code}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={9}
+            placeholder="123456"
+            autoFocus
+            required
+            onChange={(event) => setCode(event.target.value)}
+          />
+        </Field>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-md bg-destructive/5 px-3 py-2.5 text-[14px] text-destructive ring-1 ring-destructive/20"
+          >
+            {error}
+          </p>
+        ) : sent ? (
+          <p role="status" className="text-[14px] text-site-normal">
+            A new code is on its way.
+          </p>
+        ) : null}
+        <SiteActionButton
+          id="confirm-email"
+          type="submit"
+          variant="brand"
+          size="lg"
+          className="w-full"
+          disabled={busy !== null}
+          lead={busy === "verify" ? <LoaderCircle className="animate-spin" /> : null}
+          icon={busy === "verify" ? null : <ArrowRight />}
+        >
+          Confirm email
+        </SiteActionButton>
+      </form>
+      <div className="flex flex-col gap-3 border-t border-site-line pt-6">
+        <SiteActionButton
+          id="resend-code"
+          variant="secondary"
+          size="lg"
+          className="w-full"
+          disabled={busy !== null}
+          lead={busy === "resend" ? <LoaderCircle className="animate-spin" /> : null}
+          onClick={() => void onResend()}
+        >
+          Send a new code
+        </SiteActionButton>
+        <SiteButton href={props.signInHref} variant="ghost" size="lg" className="w-full">
+          Back to sign in
+        </SiteButton>
+      </div>
     </div>
   );
 }

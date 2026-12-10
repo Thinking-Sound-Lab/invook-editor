@@ -14,8 +14,8 @@ const finishing = new Map<string, Promise<string>>();
 
 /**
  * Where Google, through Supabase, sends the person back with a one-time code
- * (ADR 0048). Emailed confirmation links land here too. The code is traded for
- * a session in this browser, then the person goes on to where they started.
+ * (ADR 0048). The code is traded for a session in this browser, then the person
+ * goes on to where they started.
  */
 export function SignInCallback() {
   const router = useRouter();

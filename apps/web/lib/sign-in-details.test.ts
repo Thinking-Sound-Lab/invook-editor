@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  emailCode,
   expiresSoon,
   nameForUser,
   oauthFailure,
@@ -50,5 +51,19 @@ describe("sign-in details", () => {
         new URLSearchParams("error=server_error&error_description=Unable+to+exchange+code"),
       ),
     ).toBe("Unable to exchange code");
+  });
+});
+
+describe("emailCode", () => {
+  it("reads six digits, as typed or pasted with spaces or a dash", () => {
+    expect(emailCode("123456")).toBe("123456");
+    expect(emailCode(" 123 456 ")).toBe("123456");
+    expect(emailCode("123-456")).toBe("123456");
+  });
+
+  it("refuses anything that is not exactly six digits", () => {
+    for (const value of ["", "12345", "1234567", "12a456", "one two"]) {
+      expect(emailCode(value)).toBeNull();
+    }
   });
 });

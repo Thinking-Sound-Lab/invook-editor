@@ -115,29 +115,58 @@ export function finishCode(code: string): Promise<AuthSession> {
   return exchange;
 }
 
-export async function passwordSignIn(email: string, password: string): Promise<AuthSession> {
+/** The session, or null when the account's email still waits for its 6-digit code. */
+export async function passwordSignIn(email: string, password: string): Promise<AuthSession | null> {
   const { data, error } = await supabaseClient().auth.signInWithPassword({ email, password });
+  if (error?.code === "email_not_confirmed") {
+    return null;
+  }
   if (error || !data.session) {
     throw new Error(error?.message || "Sign-in was refused.");
   }
   return data.session;
 }
 
-/** A new account, signed in, or null while its email waits to be confirmed. */
-export async function passwordSignUp(
-  email: string,
-  password: string,
-  emailRedirectTo: string,
-): Promise<AuthSession | null> {
-  const { data, error } = await supabaseClient().auth.signUp({
-    email,
-    password,
-    options: { emailRedirectTo },
-  });
+/**
+ * A new account, signed in, or null while its email waits to be confirmed.
+ * The email carries a 6-digit code (the project's "Confirm signup" template
+ * sends {{ .Token }}), which the sign-up page asks for.
+ */
+export async function passwordSignUp(email: string, password: string): Promise<AuthSession | null> {
+  const { data, error } = await supabaseClient().auth.signUp({ email, password });
   if (error) {
     throw new Error(error.message || "Sign-up was refused.");
   }
   return data.session;
+}
+
+/** Confirms an account's email with the 6-digit code sent to it, and signs in. */
+export async function verifyEmailCode(email: string, code: string): Promise<AuthSession> {
+  const { data, error } = await supabaseClient().auth.verifyOtp({
+    email,
+    token: code,
+    type: "email",
+  });
+  if (error || !data.session) {
+    throw new Error(
+      error?.code === "otp_expired"
+        ? "That code has expired or is not right. Send a new one and try again."
+        : error?.message || "That code did not work.",
+    );
+  }
+  return data.session;
+}
+
+/** Sends the account's email a new 6-digit code. */
+export async function resendEmailCode(email: string): Promise<void> {
+  const { error } = await supabaseClient().auth.resend({ type: "signup", email });
+  if (error) {
+    throw new Error(
+      error.code === "over_email_send_rate_limit"
+        ? "A code was sent a moment ago. Wait a minute, then ask again."
+        : error.message || "A new code could not be sent.",
+    );
+  }
 }
 
 /** Forgets the Supabase session in this browser. */

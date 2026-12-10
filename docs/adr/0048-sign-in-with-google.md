@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # ADR 0048: Sign in with Google through Supabase
 
-- Status: accepted
+- Status: accepted; email sign-up confirmed with a 6-digit code since 2026-12-10
 - Date: 2026-12-06
 
 ## Context
@@ -18,7 +18,8 @@ Sign-up asked for a display name on a local API, or for a name, an email and a p
 
 - "Continue with Google" comes first, then email and password. Neither asks for a name: someone new starts with the name on their Google account, or their email's first part, and changes it in Settings.
 - Without a project, the local display-name sign-in stays as it was, for development and self-hosting.
-- Google sign-in uses Supabase's OAuth flow with PKCE. The browser keeps a one-time verifier, Google sends the person back to `/auth/callback` with a code, and the page trades the code for a session in the same browser. Emailed confirmation links come back to the same page.
+- Google sign-in uses Supabase's OAuth flow with PKCE. The browser keeps a one-time verifier, Google sends the person back to `/auth/callback` with a code, and the page trades the code for a session in the same browser.
+- An email sign-up is confirmed with the 6-digit code Supabase emails (the "Confirm signup" template sends `{{ .Token }}`). The sign-up page asks for it and signs the person in, and signing in to an account that was never confirmed sends a new code and asks for it too.
 - The page then asks Invook's API whether it accepts the token, saves a name for someone new, and goes on to the page the person started from (kept in session storage, so the callback address stays fixed for the allow-list).
 
 **The web app uses supabase-js for Supabase Auth.** Supabase documents the SDK, not the raw endpoints, for the OAuth flow. The dependency rules already allow `@supabase/*` in `apps/web` for sign-in. Builds without a Supabase project never load it.

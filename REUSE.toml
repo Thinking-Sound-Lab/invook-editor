@@ -61,6 +61,7 @@ path = [
   ".changeset/cleaner-rough-cut.md",
   ".changeset/smoother-joins.md",
   ".changeset/host-on-aws.md",
+  ".changeset/email-code-sign-up.md",
   "third_party/ffmpeg/pins.json",
 ]
 precedence = "aggregate"

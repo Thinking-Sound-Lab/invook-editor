@@ -32,7 +32,7 @@ In the Supabase project:
 
 - Authentication, URL Configuration: the site URL is `https://invook.ai`, and the redirect URLs include `https://invook.ai/auth/callback`.
 - Authentication, Providers: turn on Google ([ADR 0048](adr/0048-sign-in-with-google.md)), and set your own SMTP server so sign-up emails reach people.
-- Authentication, Emails: the "Confirm signup" email must contain `{{ .ConfirmationURL }}`, because the web app finishes sign-up from that link.
+- Authentication, Emails: the "Confirm signup" email must contain `{{ .Token }}`, the 6-digit code the sign-up page asks for. Keep the code length at 6.
 - Settings, JWT Keys: use asymmetric signing keys, which the API checks.
 
 ## 3. Secrets
