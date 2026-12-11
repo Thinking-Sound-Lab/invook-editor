@@ -4,6 +4,7 @@
 import type { AssetRecord } from "@invook/schema";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { createLocalPlatform, signUpload } from "./local.js";
 
 const origin = "http://127.0.0.1:3000";
@@ -84,7 +85,12 @@ describe("local-only dev guards", () => {
       inserts += 1;
       await insert(record);
     };
-    const app = createApp({ dev: true, platform, uploadSecret: "real-upload-secret" });
+    const app = createApp({
+      logger: silentLogger,
+      dev: true,
+      platform,
+      uploadSecret: "real-upload-secret",
+    });
     const remote = await app.request(
       "/v1/dev/keys",
       { method: "POST", body: "{}" },
@@ -123,7 +129,7 @@ describe("local-only dev guards", () => {
       "text/plain",
     );
     const key = record.originalKey ?? "";
-    const open = createApp({ platform });
+    const open = createApp({ logger: silentLogger, platform });
     const bare = await open.request("/v1/uploads/ast_lock", { method: "PUT", body: "overwrite" });
     expect(bare.status).toBe(401);
     expect(await objectText(platform, key)).toBe("kept");
@@ -137,7 +143,7 @@ describe("local-only dev guards", () => {
     expect(guessed.status).toBe(401);
     expect(await objectText(platform, key)).toBe("kept");
 
-    const literal = createApp({ platform, uploadSecret: literalSecret });
+    const literal = createApp({ logger: silentLogger, platform, uploadSecret: literalSecret });
     const accepted = await literal.request(
       `/v1/uploads/ast_lock?expires=${expires}&token=${forged}`,
       { method: "PUT", body: "overwrite" },
@@ -145,7 +151,11 @@ describe("local-only dev guards", () => {
     expect(accepted.status).toBe(401);
     expect(await objectText(platform, key)).toBe("kept");
 
-    const locked = createApp({ platform, uploadSecret: "real-upload-secret" });
+    const locked = createApp({
+      logger: silentLogger,
+      platform,
+      uploadSecret: "real-upload-secret",
+    });
     const unsigned = await locked.request("/v1/uploads/ast_lock", {
       method: "PUT",
       body: "overwrite",
@@ -164,7 +174,7 @@ describe("local-only dev guards", () => {
 
   it("accepts uploads signed by the in-memory platform it made, with no secret configured", async () => {
     delete process.env.INVOOK_UPLOAD_SECRET;
-    const app = createApp({ dev: true, origin });
+    const app = createApp({ logger: silentLogger, dev: true, origin });
     const key = (await (
       await app.request("/v1/dev/keys", { method: "POST", body: "{}" })
     ).json()) as { token: string };
@@ -186,7 +196,12 @@ describe("local-only dev guards", () => {
 
   it("issues dev keys to a private network only when told to, and never to a public one", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "real-upload-secret" });
-    const strict = createApp({ dev: true, platform, uploadSecret: "real-upload-secret" });
+    const strict = createApp({
+      logger: silentLogger,
+      dev: true,
+      platform,
+      uploadSecret: "real-upload-secret",
+    });
     const gateway = await strict.request(
       "/v1/dev/keys",
       { method: "POST", body: "{}" },
@@ -195,6 +210,7 @@ describe("local-only dev guards", () => {
     expect(gateway.status).toBe(403);
 
     const container = createApp({
+      logger: silentLogger,
       dev: true,
       devTrustPrivateNetwork: true,
       platform,

@@ -5,6 +5,7 @@ import type { BillingConfig } from "@invook/core";
 import type { BillingProvider, ProviderSubscription } from "@invook/ports";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { billingFromEnv } from "./billing-config.js";
 import { createLocalPlatform } from "./local.js";
 
@@ -51,6 +52,7 @@ function paidApp() {
   };
   const platform = createLocalPlatform({ origin, uploadSecret: "test-upload-secret", billing });
   const app = createApp({
+    logger: silentLogger,
     platform,
     dev: true,
     origin,
@@ -91,7 +93,14 @@ function remoteSubscription(userId: string, productId: string): ProviderSubscrip
 
 describe("paid plans over the API", () => {
   it("sells nothing and limits nothing without billing", async () => {
-    const app = createApp({ dev: true, origin, billing: null, speech: null, story: null });
+    const app = createApp({
+      logger: silentLogger,
+      dev: true,
+      origin,
+      billing: null,
+      speech: null,
+      story: null,
+    });
     const { headers } = await signIn(app);
     const summary = await app.request("/v1/billing", { headers });
     expect(await summary.json()).toEqual({ enabled: false });

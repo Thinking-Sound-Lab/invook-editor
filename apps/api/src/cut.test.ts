@@ -7,13 +7,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { createLocalPlatform } from "./local.js";
 
 describe("uploads and renders over REST", () => {
   it("uploads a phone video, renders it, and plays the render", async () => {
     const origin = "http://127.0.0.1:3000";
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
-    const app = createApp({ platform, dev: true, origin, uploadSecret: "secret" });
+    const app = createApp({
+      logger: silentLogger,
+      platform,
+      dev: true,
+      origin,
+      uploadSecret: "secret",
+    });
     const key = (await (
       await app.request("/v1/dev/keys", {
         method: "POST",
@@ -105,7 +112,13 @@ describe("uploads and renders over REST", () => {
   it("refuses an upload over 1 GB and names that limit", async () => {
     const origin = "http://127.0.0.1:3000";
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
-    const app = createApp({ platform, dev: true, origin, uploadSecret: "secret" });
+    const app = createApp({
+      logger: silentLogger,
+      platform,
+      dev: true,
+      origin,
+      uploadSecret: "secret",
+    });
     const key = (await (
       await app.request("/v1/dev/keys", {
         method: "POST",

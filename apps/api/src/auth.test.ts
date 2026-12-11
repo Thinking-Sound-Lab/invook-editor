@@ -6,6 +6,7 @@ import { createRemoteSupabaseVerifier } from "@invook/auth-supabase";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { createLocalPlatform } from "./local.js";
 
 const origin = "http://127.0.0.1:3000";
@@ -48,7 +49,7 @@ async function listen(handler: (request: Request) => Promise<Response> | Respons
 describe("API authentication", () => {
   it("accepts an API key, refuses a bad one, and hides another user's project", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
-    const app = createApp({ platform, dev: true, origin });
+    const app = createApp({ logger: silentLogger, platform, dev: true, origin });
     const first = await app.request("/v1/dev/keys", {
       method: "POST",
       body: JSON.stringify({ email: "a@example.com" }),
@@ -78,7 +79,7 @@ describe("API authentication", () => {
 
   it("pairs a CLI, then confirms the code once", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
-    const app = createApp({ platform, dev: true, origin });
+    const app = createApp({ logger: silentLogger, platform, dev: true, origin });
     const key = (await (
       await app.request("/v1/dev/keys", { method: "POST", body: "{}" })
     ).json()) as { token: string };
@@ -117,6 +118,7 @@ describe("API authentication", () => {
     const issuer = `${jwks.url}/auth/v1`;
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     const app = createApp({
+      logger: silentLogger,
       platform,
       origin,
       tokenVerifier: createRemoteSupabaseVerifier({

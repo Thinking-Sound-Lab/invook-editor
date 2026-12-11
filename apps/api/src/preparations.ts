@@ -5,6 +5,7 @@ import { type Platform } from "@invook/core";
 import { editingTool, type EditorWorkspace } from "@invook/editor";
 import type { Principal } from "@invook/ports";
 import { videoClips } from "@invook/schema";
+import { elapsed, errorFields, type Logger } from "./log.js";
 import type { ProjectWorkspaces } from "./project-workspaces.js";
 
 /**
@@ -42,6 +43,7 @@ export class Preparations {
 
   constructor(
     private readonly workspaces: Pick<ProjectWorkspaces, "open">,
+    private readonly log: Logger,
     private readonly cut: CutVideos = roughCut,
   ) {}
 
@@ -81,13 +83,25 @@ export class Preparations {
       startedAt: new Date().toISOString(),
     };
     this.jobs.set(projectId, job);
+    const started = performance.now();
+    this.log.info("prepare.start", { projectId, videos: uncut.length });
     void this.cut(workspace, uncut, uncut.length === workspace.sources().length).then(
-      (reply) => this.jobs.set(projectId, { state: "ready", reply }),
-      (error: unknown) =>
+      (reply) => {
+        this.jobs.set(projectId, { state: "ready", reply });
+        this.log.info("prepare.done", { projectId, videos: uncut.length, ms: elapsed(started) });
+      },
+      (error: unknown) => {
         this.jobs.set(projectId, {
           state: "failed",
           message: error instanceof Error ? error.message : String(error),
-        }),
+        });
+        this.log.error("prepare.failed", {
+          projectId,
+          videos: uncut.length,
+          ms: elapsed(started),
+          ...errorFields(error),
+        });
+      },
     );
     return job;
   }

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import type { EditorState } from "./editor-routes.js";
 import { parseRange, sendFile } from "./editor-routes.js";
 import { createLocalPlatform } from "./local.js";
@@ -17,6 +18,7 @@ describe("the web editor's routes", () => {
   it("open two takes, cut both at once, draw their sound, and stream them with seeking", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     const app = createApp({
+      logger: silentLogger,
       platform,
       dev: true,
       origin,
@@ -225,6 +227,7 @@ describe("the web editor's routes", () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     let reads = 0;
     const app = createApp({
+      logger: silentLogger,
       platform,
       dev: true,
       origin,

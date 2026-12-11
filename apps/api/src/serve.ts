@@ -4,6 +4,7 @@
 import { serve } from "@hono/node-server";
 import { createRemoteSupabaseVerifier } from "@invook/auth-supabase";
 import { createApp } from "./app.js";
+import { jsonLogger, writeToProcess } from "./log.js";
 import { createServiceApp, localSupabaseVerifier } from "./services.js";
 
 export function listenOptions(
@@ -17,6 +18,7 @@ export function listenOptions(
 }
 
 export async function start(port: number): Promise<ReturnType<typeof serve>> {
+  const logger = jsonLogger(writeToProcess, () => new Date());
   if (process.env.INVOOK_LOCAL === "1") {
     const origin = process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
     const webOrigin = process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
@@ -26,10 +28,13 @@ export async function start(port: number): Promise<ReturnType<typeof serve>> {
       dev: true,
       origin,
       webOrigin,
+      logger,
       ...(supabase ? { tokenVerifier: createRemoteSupabaseVerifier(supabase) } : {}),
     });
+    logger.info("api.listening", { port, mode: "local" });
     return serve({ fetch: app.fetch, port });
   }
-  const { app } = await createServiceApp();
+  const { app } = await createServiceApp(logger);
+  logger.info("api.listening", { port, mode: "hosted" });
   return serve({ fetch: app.fetch, ...listenOptions(port) });
 }
