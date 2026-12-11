@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { createLocalPlatform } from "./local.js";
 
 const origin = "http://127.0.0.1:3000";
@@ -13,6 +14,7 @@ const callback = "https://claude.ai/api/mcp/auth_callback";
 function setup() {
   const platform = createLocalPlatform({ origin, webOrigin, uploadSecret: "secret" });
   const app = createApp({
+    logger: silentLogger,
     platform,
     dev: true,
     origin,

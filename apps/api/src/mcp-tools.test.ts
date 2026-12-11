@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { createLocalPlatform } from "./local.js";
 
 const origin = "http://127.0.0.1:3000";
@@ -31,7 +32,7 @@ async function rpc(
 describe("MCP tools", () => {
   it("lists the editing tools and creates a project", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
-    const app = createApp({ platform, dev: true, origin });
+    const app = createApp({ logger: silentLogger, platform, dev: true, origin });
     const key = (await (
       await app.request("/v1/dev/keys", { method: "POST", body: "{}" })
     ).json()) as { token: string };

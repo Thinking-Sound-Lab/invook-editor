@@ -4,6 +4,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { Hono, type Context } from "hono";
 import {
   speechServiceFromEnv,
@@ -36,10 +37,12 @@ import { billingFromEnv } from "./billing-config.js";
 import { billingRoutes } from "./billing-routes.js";
 import { editorRoutes, sendFile } from "./editor-routes.js";
 import { createLocalPlatform, uploadIsValid } from "./local.js";
+import { errorFields, type Logger } from "./log.js";
 import { handleMcp } from "./mcp.js";
 import { isPublicOAuthPath, oauthRoutes } from "./oauth-routes.js";
 import { Preparations } from "./preparations.js";
 import { ProjectWorkspaces, requireEditingPermission } from "./project-workspaces.js";
+import { requestFields, requestLog } from "./request-log.js";
 
 export type RequestActor =
   { readonly kind: "system" } | { readonly kind: "user"; readonly userId: string };
@@ -82,6 +85,8 @@ export interface AppOptions {
    * `platform` or `openPlatform` carries its own.
    */
   readonly billing?: BillingConfig | null;
+  /** Where requests, errors and the first pass's steps are logged. */
+  readonly logger: Logger;
 }
 
 /** How long a render link from the editing tools keeps working. */
@@ -169,7 +174,8 @@ const statuses: Record<string, number> = {
   E_PAYMENT_REQUIRED: 402,
 };
 
-export function createApp(options: AppOptions = {}): Hono {
+export function createApp(options: AppOptions): Hono {
+  const log = options.logger;
   const origin = options.origin ?? process.env.INVOOK_ORIGIN ?? "http://127.0.0.1:3000";
   const webOrigin = options.webOrigin ?? process.env.INVOOK_WEB_ORIGIN ?? "http://127.0.0.1:5173";
   const dev = options.dev ?? process.env.INVOOK_DEV === "1";
@@ -238,12 +244,34 @@ export function createApp(options: AppOptions = {}): Hono {
         return `${origin}/v1/media/${encodeURIComponent(assetId)}?${query.toString()}`;
       },
       uploadPage: (projectId) => `${webOrigin}/upload?project=${encodeURIComponent(projectId)}`,
+      log,
     });
-  const preparations = new Preparations(workspaces);
+  const preparations = new Preparations(workspaces, log);
+  // Which keys the server found, so a deploy missing one shows it in the logs.
+  log.info("api.features", {
+    transcribes: workspaces.canTranscribe(),
+    readsStory: workspaces.canReadStory(),
+  });
   const app = new Hono();
   const allowedOrigins = new Set(
     [origin, webOrigin].filter((value) => value.length > 0).flatMap(loopbackTwins),
   );
+  // An error no route expected: logged, so the server's failures can be found.
+  const fail = (context: Context, error: unknown): Response => {
+    if (!(error instanceof InvookError)) {
+      log.error("error", { ...requestFields(context), ...errorFields(error) });
+    }
+    return failure(context, error);
+  };
+  // Hono's own answers, with a log line for the unexpected ones.
+  app.onError((error, context) => {
+    if (error instanceof HTTPException) {
+      return error.getResponse();
+    }
+    log.error("error", { ...requestFields(context), ...errorFields(error) });
+    return context.text("Internal Server Error", 500);
+  });
+  app.use("*", requestLog(log));
   app.use(
     "*",
     cors({
@@ -675,7 +703,7 @@ function unauthorized(
   );
 }
 
-function fail(
+function failure(
   context: { json: (body: unknown, status: number) => Response },
   error: unknown,
 ): Response {

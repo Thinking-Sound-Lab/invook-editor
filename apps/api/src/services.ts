@@ -7,6 +7,7 @@ import { createPostgresGateway, type Actor } from "@invook/db-postgres";
 import { createBlobStore, createS3ObjectClient, ensureBucket } from "@invook/storage-s3";
 import { createApp, type RequestActor } from "./app.js";
 import { billingFromEnv } from "./billing-config.js";
+import type { Logger } from "./log.js";
 
 export interface ServiceConfig {
   readonly databaseUrl: string;
@@ -136,7 +137,7 @@ export async function createServiceRuntime(
   return { openPlatform, close: () => gateway.close() };
 }
 
-export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
+export async function createServiceApp(logger: Logger, env: NodeJS.ProcessEnv = process.env) {
   const config = serviceConfigFromEnv(env);
   const billing = billingFromEnv(env);
   const runtime = await createServiceRuntime(config, billing);
@@ -146,6 +147,7 @@ export async function createServiceApp(env: NodeJS.ProcessEnv = process.env) {
   const issuer = config.supabaseUrl ? `${config.supabaseUrl}/auth/v1` : undefined;
   const app = createApp({
     openPlatform: runtime.openPlatform,
+    logger,
     dev: config.dev,
     origin: config.origin,
     webOrigin: config.webOrigin ?? "http://127.0.0.1:5173",

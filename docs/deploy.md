@@ -102,6 +102,27 @@ CDK builds the API image with Docker. The first deploy waits for the API's certi
 
 Then open https://invook.ai, sign in, upload a take, and check that the editor opens on the cut. `https://api.invook.ai/health` answers `{"status":"ok"}`.
 
+## Logs
+
+The API writes its logs to CloudWatch Logs, in the log group the deploy prints as `ApiLogGroup`. Lines are kept for 30 days. Follow them with:
+
+```sh
+aws logs tail <ApiLogGroup> --follow --format short
+```
+
+Each line is one JSON object with `time`, `level` and `event`:
+
+| `event`                                           | When                                                                                                                                                                           |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `api.listening`, `api.features`                   | The API started, and whether it found the speech and language-model keys.                                                                                                      |
+| `request`                                         | Every request but passing health checks: `requestId` (a UUID), `method`, `path`, `status`, `ms` until the response started, `bytes`, and the `range` a video player asked for. |
+| `error`                                           | A failure no route expected, with the `requestId` of its request, the message and the stack.                                                                                   |
+| `take.copy`                                       | A take copied from S3 to the task's disk for ffmpeg: `bytes` and `ms`.                                                                                                         |
+| `take.transcribe`, `story.read`                   | The speech service and the language model, with `ms`.                                                                                                                          |
+| `prepare.start`, `prepare.done`, `prepare.failed` | A project's first pass, with `ms` from start to finish.                                                                                                                        |
+
+Logs Insights has three saved queries under `Invook/`: slow requests, errors, and uploads and first passes. Paths are logged without their query strings, where signed links keep their tokens, and with pairing codes left out.
+
 ## Later deploys
 
 Run step 1's `pnpm db:migrate`, rebuild the web app (step 5), and run `pnpm exec cdk deploy --all` again. A deploy starts the new API task before it stops the old one; a rough cut in progress on the old task starts over.

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
+import { silentLogger } from "./log.js";
 import { createLocalPlatform } from "./local.js";
 
 const origin = "http://127.0.0.1:3000";
@@ -18,6 +19,7 @@ describe("editing over MCP", () => {
   it("finds the upload, cuts its pause, renders, and plays the render from a signed link", async () => {
     const platform = createLocalPlatform({ origin, uploadSecret: "secret" });
     const app = createApp({
+      logger: silentLogger,
       platform,
       dev: true,
       origin,

@@ -35,6 +35,7 @@ import {
   type MediaInfo,
 } from "@invook/renderer";
 import type { AssetRecord, Permission, ProjectEditing } from "@invook/schema";
+import { elapsed, type Logger } from "./log.js";
 
 /** Reading a project needs projects:read; changing the cut or rendering also needs the write grants. */
 export function requireEditingPermission(principal: Principal, tool: EditingTool): void {
@@ -57,6 +58,8 @@ export type ProjectWorkspacesOptions = {
   readonly uploadPage: (projectId: string) => string;
   readonly runner?: FfmpegRunner;
   readonly workRoot?: string;
+  /** Logs how long copying, transcribing and reading the story take. */
+  readonly log: Logger;
 };
 
 /**
@@ -69,6 +72,7 @@ export type ProjectWorkspacesOptions = {
 export class ProjectWorkspaces {
   private readonly runner: FfmpegRunner;
   private readonly workRoot: string;
+  private readonly log: Logger;
   private readonly analysis = createAnalysisCache();
   private readonly probes = new Map<string, MediaInfo>();
   private readonly copies = new Map<string, Promise<string>>();
@@ -78,6 +82,7 @@ export class ProjectWorkspaces {
   constructor(private readonly options: ProjectWorkspacesOptions) {
     this.runner = options.runner ?? createProcessFfmpegRunner();
     this.workRoot = options.workRoot ?? join(tmpdir(), "invook-projects");
+    this.log = options.log;
   }
 
   canTranscribe(): boolean {
@@ -254,11 +259,17 @@ export class ProjectWorkspaces {
         if (existing && existing.size > 0) {
           return path;
         }
+        const started = performance.now();
         const bytes = await load();
         await mkdir(join(this.workRoot, "sources"), { recursive: true });
         const partial = `${path}.${process.pid}.${Date.now()}.part`;
         await writeFile(partial, bytes);
         await rename(partial, path);
+        this.log.info("take.copy", {
+          assetId: asset.id,
+          bytes: bytes.byteLength,
+          ms: elapsed(started),
+        });
         return path;
       })();
       pending.catch(() => this.copies.delete(path));
@@ -298,7 +309,17 @@ export class ProjectWorkspaces {
     const same = (story: StoredStory) =>
       story.model === reader.model && JSON.stringify(story.sources) === JSON.stringify(sources);
     const known = (await this.storedStories(platform, projectId)).find(same);
-    const plan = known?.plan ?? (await read());
+    let plan = known?.plan;
+    if (!plan) {
+      const started = performance.now();
+      plan = await read();
+      this.log.info("story.read", {
+        projectId,
+        model: reader.model,
+        takes: recordings.length,
+        ms: elapsed(started),
+      });
+    }
     // Read again after the model answers, so a story another rough cut saved
     // meanwhile is kept. The story read last comes first, so the editor marks
     // retakes from it.
@@ -341,7 +362,13 @@ export class ProjectWorkspaces {
     if (stored) {
       return JSON.parse(new TextDecoder().decode(stored.body)) as Transcript;
     }
+    const started = performance.now();
     const transcript = await speech.transcribe(await speechWavFile(this.runner, source.path));
+    this.log.info("take.transcribe", {
+      assetId: asset.id,
+      words: transcript.words.length,
+      ms: elapsed(started),
+    });
     await platform.blobs.put(
       key,
       new TextEncoder().encode(JSON.stringify(transcript)),

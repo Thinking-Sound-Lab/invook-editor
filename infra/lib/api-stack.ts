@@ -16,7 +16,7 @@ import {
 } from "aws-cdk-lib/aws-ecs";
 import { ApplicationLoadBalancedFargateService } from "aws-cdk-lib/aws-ecs-patterns";
 import { ApplicationProtocol, SslPolicy } from "aws-cdk-lib/aws-elasticloadbalancingv2";
-import { RetentionDays } from "aws-cdk-lib/aws-logs";
+import { LogGroup, QueryDefinition, QueryString, RetentionDays } from "aws-cdk-lib/aws-logs";
 import {
   BlockPublicAccess,
   Bucket,
@@ -39,6 +39,59 @@ export interface ApiStackProps extends StackProps {
   readonly cpu: number;
   readonly memoryMiB: number;
 }
+
+/** Queries over the API's log lines; the field names are the ones apps/api/src/log.ts writes. */
+const savedQueries: readonly (readonly [string, ConstructorParameters<typeof QueryString>[0]])[] = [
+  [
+    "Slow requests",
+    {
+      fields: ["@timestamp", "method", "path", "status", "ms", "bytes", "range"],
+      filterStatements: ['event = "request"', "ms >= 1000"],
+      sort: "ms desc",
+      limit: 100,
+    },
+  ],
+  [
+    "Errors",
+    {
+      fields: [
+        "@timestamp",
+        "requestId",
+        "event",
+        "method",
+        "path",
+        "status",
+        "projectId",
+        "error",
+        "stack",
+      ],
+      filterStatements: ['level = "error"'],
+      sort: "@timestamp desc",
+      limit: 100,
+    },
+  ],
+  [
+    "Uploads and first passes",
+    {
+      fields: [
+        "@timestamp",
+        "event",
+        "path",
+        "projectId",
+        "assetId",
+        "bytes",
+        "words",
+        "ms",
+        "error",
+      ],
+      filterStatements: [
+        String.raw`event like /^(take|story|prepare)\./ or path like /\/(uploads|complete|prepare)$/`,
+      ],
+      sort: "@timestamp desc",
+      limit: 200,
+    },
+  ],
+];
 
 /**
  * The API (REST, MCP and the rough cut, with ffmpeg) as one Fargate task behind
@@ -78,6 +131,8 @@ export class ApiStack extends Stack {
 
     const vpc = Vpc.fromLookup(this, "Vpc", { isDefault: true });
     const cluster = new Cluster(this, "Cluster", { vpc });
+    // The API writes one JSON line per request and per step of a first pass (apps/api/src/log.ts).
+    const logs = new LogGroup(this, "ApiLogs", { retention: RetentionDays.ONE_MONTH });
     const secret = Secret.fromSecretNameV2(this, "ApiSecret", props.secretName);
     // DNS for the domain is managed outside AWS, so the validation record is added
     // by hand while the deploy waits (docs/deploy.md).
@@ -129,10 +184,7 @@ export class ApiStack extends Stack {
         secrets: Object.fromEntries(
           props.secretKeys.map((key) => [key, EcsSecret.fromSecretsManager(secret, key)]),
         ),
-        logDriver: LogDrivers.awsLogs({
-          streamPrefix: "api",
-          logRetention: RetentionDays.ONE_MONTH,
-        }),
+        logDriver: LogDrivers.awsLogs({ streamPrefix: "api", logGroup: logs }),
       },
     });
     api.targetGroup.configureHealthCheck({ path: "/health", healthyHttpCodes: "200" });
@@ -140,6 +192,19 @@ export class ApiStack extends Stack {
     api.targetGroup.setAttribute("deregistration_delay.timeout_seconds", "30");
     media.grantReadWrite(api.taskDefinition.taskRole);
 
+    // Saved queries in CloudWatch Logs Insights, under Invook/.
+    savedQueries.forEach(([name, query], index) => {
+      new QueryDefinition(this, `LogQuery${index + 1}`, {
+        queryDefinitionName: `Invook/${name}`,
+        queryString: new QueryString(query),
+        logGroups: [logs],
+      });
+    });
+
+    new CfnOutput(this, "ApiLogGroup", {
+      value: logs.logGroupName,
+      description: "The API's logs: aws logs tail <this> --follow",
+    });
     new CfnOutput(this, "LoadBalancerDns", {
       value: api.loadBalancer.loadBalancerDnsName,
       description: `Point ${props.apiDomain} here with a CNAME record`,
