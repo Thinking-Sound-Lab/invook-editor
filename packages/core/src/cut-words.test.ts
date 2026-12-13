@@ -168,6 +168,66 @@ describe("first draft from word times", () => {
   });
 });
 
+describe("paced speech", () => {
+  it("retains a longer breath after a sentence and checks the actual audio", () => {
+    const transcript = {
+      words: [
+        { text: "Hello.", start: 0.1, end: 0.7 },
+        { text: "World", start: 1.5, end: 1.9 },
+      ],
+    };
+    expect(
+      planFirstDraft(transcript, 2, { pacing: "balanced", quiet: [{ start: 0.76, end: 1.45 }] })
+        .spans,
+    ).toEqual([
+      { start: 0.04, end: 0.92 },
+      { start: 1.39, end: 2 },
+    ]);
+    expect(planFirstDraft(transcript, 2, { pacing: "balanced", quiet: [] }).spans).toHaveLength(1);
+  });
+  it("does not split short intraphrase gaps, or drop a soft whole word", () => {
+    const transcript = {
+      words: [
+        { text: "very", start: 0, end: 0.27 },
+        { text: "very", start: 0.51, end: 0.9 },
+        { text: "important", start: 0.92, end: 1.6 },
+      ],
+    };
+    expect(
+      planFirstDraft(transcript, 2, { pacing: "natural", quiet: [{ start: 0.3, end: 0.91 }] })
+        .spans,
+    ).toEqual([{ start: 0, end: 1.74 }]);
+    expect(planFirstDraft(transcript, 2, { pacing: "tight" }).spans).toHaveLength(2);
+  });
+  it("measures pauses against steady background noise without erasing continuous speech", () => {
+    const noisy = Uint8Array.from([
+      ...Array(50).fill(100),
+      ...Array(25).fill(13),
+      ...Array(50).fill(90),
+    ]);
+    expect(quietSpans(noisy, 50)).toEqual([{ start: 1, end: 1.5 }]);
+    expect(quietSpans(new Uint8Array(100).fill(30), 50)).toEqual([]);
+  });
+  it("retains meaningful expressions and combining marks", () => {
+    for (const line of [
+      "I mean what I say",
+      "Do you know me",
+      "what kind of car",
+      "I like this",
+      "नमस्ते friends कैसे हो",
+    ]) {
+      const words = line
+        .split(" ")
+        .map((text, i) => ({ text, start: i * 0.4, end: i * 0.4 + 0.3 }));
+      expect(
+        labelSpeech({ words })
+          .filter((w) => !w.filler)
+          .map((w) => w.text),
+      ).toEqual(line.split(" "));
+    }
+  });
+});
+
 describe("labelSpeech", () => {
   it("keeps the transcribed spelling and marks filler", () => {
     const tokens = labelSpeech({

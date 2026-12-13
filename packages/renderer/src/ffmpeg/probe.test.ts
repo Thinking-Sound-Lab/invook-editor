@@ -23,6 +23,7 @@ describe("ffmpeg probe", () => {
       "Duration: 00:00:04.00, start: 0.000000\nStream #0:0: Video: h264, yuv420p, 160x90, 30 fps\nStream #0:1: Audio: aac",
     );
     expect(info).toEqual({
+      videoCodec: "h264",
       durationSeconds: 4,
       width: 160,
       height: 90,

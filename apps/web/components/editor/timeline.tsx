@@ -24,6 +24,7 @@ import {
   layoutCut,
   moveEdge,
   outputToX,
+  pinchAnchor,
   placeCut,
   segmentAt,
   segmentTime,
@@ -212,6 +213,14 @@ export function Timeline(props: TimelineProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  const pointers = useRef(new Map<number, { clientX: number; clientY: number }>());
+  const pinch = useRef<{
+    anchor: (next: Layout) => number;
+    distance: number;
+    zoom: number;
+    midpoint: number;
+  } | null>(null);
+  const multi = useRef(false);
   const expected = useRef(0);
   const lastUser = useRef(0);
   const [viewport, setViewport] = useState(0);
@@ -269,7 +278,9 @@ export function Timeline(props: TimelineProps) {
 
   // A new layout (an edit, a zoom, cut parts shown or hidden) keeps the playhead's time centred.
   useLayoutEffect(() => {
-    if (!drag.current) {
+    if (pinch.current) {
+      alignPinch();
+    } else if (!drag.current) {
       scrollTo(outputToX(layout, props.clock.time()));
     }
     draw();
@@ -282,7 +293,12 @@ export function Timeline(props: TimelineProps) {
     () =>
       props.clock.subscribe(() => {
         const box = scroller.current;
-        if (box && !drag.current && performance.now() - lastUser.current > HOLD_MS) {
+        if (
+          box &&
+          !drag.current &&
+          !multi.current &&
+          performance.now() - lastUser.current > HOLD_MS
+        ) {
           const x = outputToX(latest.current.layout, props.clock.time());
           if (Math.abs(box.scrollLeft - x) > 1) {
             scrollTo(x);
@@ -322,7 +338,7 @@ export function Timeline(props: TimelineProps) {
     }
     const time = segmentTime(segment, x);
     if (segment.kind === "kept") {
-      current.onScrub(segment.outputStart + (time - segment.start));
+      current.onScrub(segment.outputStart + (time - segment.start) / segment.speed);
     } else {
       current.onScrubRemoved(
         segment.sourceId,
@@ -335,7 +351,7 @@ export function Timeline(props: TimelineProps) {
   const onScroll = () => {
     const box = scroller.current;
     draw();
-    if (!box || Math.abs(box.scrollLeft - expected.current) <= 1.5) {
+    if (!box || multi.current || Math.abs(box.scrollLeft - expected.current) <= 1.5) {
       return;
     }
     // The person scrolled: the playhead follows their hand, not the other way round.
@@ -376,12 +392,54 @@ export function Timeline(props: TimelineProps) {
     }
   };
 
+  function alignPinch() {
+    const gesture = pinch.current;
+    const box = scroller.current;
+    if (!gesture || !box) return;
+    const before = box.scrollLeft;
+    scrollTo(gesture.anchor(latest.current.layout) - gesture.midpoint);
+    if (box.scrollLeft !== before) scrubAt(box.scrollLeft);
+    draw();
+  }
+
+  function measurePair() {
+    const [a, b] = pointers.current.values();
+    const box = scroller.current!;
+    return {
+      midpoint: (a!.clientX + b!.clientX - box.clientWidth) / 2 - box.getBoundingClientRect().left,
+      distance: Math.max(1, Math.hypot(a!.clientX - b!.clientX, a!.clientY - b!.clientY)),
+    };
+  }
+
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) {
       return;
     }
     const { props: current, sourceById: byId } = latest.current;
     event.currentTarget.setPointerCapture(event.pointerId);
+    pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+    if (pointers.current.size > 1) {
+      if (pointers.current.size > 2) return;
+      multi.current = true;
+      const active = drag.current;
+      drag.current = null;
+      const original = active?.mode === "edge" ? active.cut : current.cut;
+      if (active?.mode === "edge") current.onLiveCut(original);
+      const base = layoutCut(
+        original,
+        current.sources,
+        current.pixelsPerSecond,
+        current.showRemoved,
+      );
+      const pair = measurePair();
+      pinch.current = {
+        ...pair,
+        zoom: current.pixelsPerSecond,
+        anchor: pinchAnchor(base, scroller.current!.scrollLeft + pair.midpoint),
+      };
+      current.onScrub(current.clock.time());
+      return;
+    }
     const x = stripX(event);
     const handle = handleAt(latest.current, x, event.nativeEvent.offsetY);
     const source = handle ? byId.get(handle.sourceId) : undefined;
@@ -411,6 +469,18 @@ export function Timeline(props: TimelineProps) {
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pointers.current.has(event.pointerId))
+      pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+    if (multi.current) {
+      const gesture = pinch.current;
+      if (gesture && pointers.current.size === 2) {
+        const pair = measurePair();
+        gesture.midpoint = pair.midpoint;
+        latest.current.props.onZoom((gesture.zoom * pair.distance) / gesture.distance);
+        alignPinch();
+      }
+      return;
+    }
     const active = drag.current;
     if (!active) {
       const over = handleAt(latest.current, stripX(event), event.nativeEvent.offsetY);
@@ -441,6 +511,13 @@ export function Timeline(props: TimelineProps) {
   };
 
   const onPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!pointers.current.delete(event.pointerId)) return;
+    if (multi.current) {
+      pinch.current = null;
+      multi.current = pointers.current.size > 0;
+      event.currentTarget.style.cursor = "grab";
+      return;
+    }
     const active = drag.current;
     drag.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -448,6 +525,13 @@ export function Timeline(props: TimelineProps) {
     }
     event.currentTarget.style.cursor = "grab";
     if (!active) {
+      return;
+    }
+    if (event.type !== "pointerup") {
+      if (active.mode === "edge") {
+        latest.current.props.onLiveCut(active.cut);
+        latest.current.props.onScrub(latest.current.props.clock.time());
+      }
       return;
     }
     if (active.mode === "pan") {
@@ -492,11 +576,12 @@ export function Timeline(props: TimelineProps) {
             className="sticky left-0 block cursor-grab touch-none"
             style={{ width: viewport, height }}
             role="img"
-            aria-label="Timeline. Scroll to move through the video. Tap a piece to trim or move it; tap a red mark to see what was cut; tap a caption or a zoom to change it."
+            aria-label="Timeline. Pinch with two fingers to zoom. Scroll to move through the video. Tap a piece to trim or move it; tap a red mark to see what was cut; tap a caption or a zoom to change it."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
+            onLostPointerCapture={onPointerUp}
             onDoubleClick={onDoubleClick}
           />
         </div>

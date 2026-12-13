@@ -9,13 +9,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@invook/ui/components/button";
 import { EditorPage } from "@/components/editor/editor-page";
-import {
-  preparation,
-  prepareProject,
-  storyNote,
-  type Preparation,
-  type StoryNote,
-} from "@/lib/api";
+import { preparation, prepareProject, type Preparation } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
 /** How often the waiting page asks how the cut is going. */
@@ -31,7 +25,7 @@ type Phase =
       readonly readsStory: boolean;
     }
   | { readonly state: "failed"; readonly message: string }
-  | { readonly state: "ready"; readonly story: StoryNote | null };
+  | { readonly state: "ready" };
 
 /**
  * The editor opens on a finished cut. Until the server's first pass on the
@@ -57,8 +51,7 @@ export function EditGate() {
     if (reply.state === "failed") {
       return { state: "failed", message: reply.message };
     }
-    const story = reply.reply ? storyNote(reply.reply) : null;
-    return { state: "ready", story: story && (story.summary || story.failure) ? story : null };
+    return { state: "ready" };
   }, []);
 
   const start = useCallback(() => {
@@ -68,8 +61,7 @@ export function EditGate() {
     setPhase({ state: "asking" });
     prepareProject(token, projectId)
       .then((reply) => setPhase(follow(reply)))
-      // The editor says what went wrong with the project itself, such as a wrong link.
-      .catch(() => setPhase({ state: "ready", story: null }));
+      .catch((error: unknown) => setPhase({ state: "failed", message: String(error) }));
   }, [token, projectId, follow]);
 
   useEffect(start, [start]);
@@ -87,13 +79,13 @@ export function EditGate() {
             setPhase(follow(reply));
           }
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => setPhase({ state: "failed", message: String(error) }));
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [cutting, token, projectId, follow]);
 
   if (!token || !projectId || phase.state === "ready") {
-    return <EditorPage story={phase.state === "ready" ? phase.story : null} />;
+    return <EditorPage />;
   }
   return (
     <div className="dark flex h-svh flex-col bg-background text-foreground">
@@ -111,7 +103,7 @@ export function EditGate() {
           <Failed
             message={phase.message}
             onRetry={start}
-            onOpen={() => setPhase({ state: "ready", story: null })}
+            onOpen={() => setPhase({ state: "ready" })}
           />
         ) : (
           <Working phase={phase.state === "cutting" ? phase : null} />

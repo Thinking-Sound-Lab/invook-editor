@@ -23,6 +23,8 @@ export type EditorSource = {
   readonly fps: number | null;
   readonly hasAudio: boolean;
   readonly mediaUrl: string;
+  readonly previewUrl: string;
+  readonly videoCodec: string | null;
   /** Word times already made for this video, each marked when it is filler; null before any. */
   readonly words:
     | readonly {
@@ -156,6 +158,9 @@ export function editorRoutes(
         if (!asset) {
           continue;
         }
+        const mediaUrl = workspaces.mediaUrl(asset.id);
+        const preview = new URL(mediaUrl);
+        preview.searchParams.set("preview", "1");
         sources.push({
           id: source.id,
           assetId: asset.id,
@@ -165,7 +170,9 @@ export function editorRoutes(
           height: source.height,
           fps: source.info.fps,
           hasAudio: source.hasAudio,
-          mediaUrl: workspaces.mediaUrl(asset.id),
+          mediaUrl,
+          previewUrl: preview.toString(),
+          videoCodec: source.info.videoCodec ?? null,
           words: await workspaces.storedWords(platform, asset, source.id),
         });
       }

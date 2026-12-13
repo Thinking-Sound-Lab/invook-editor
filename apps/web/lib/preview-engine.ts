@@ -49,11 +49,16 @@ export class PreviewEngine {
   private readonly urls = new Map<string, string>();
   private readonly fps = new Map<string, number>();
   private readonly pending = new WeakMap<HTMLVideoElement, number>();
+  private readonly localUrls = new Set<string>();
+  private readonly events = new AbortController();
+  private generation = 0;
+  private buffering = false;
   private active: 0 | 1 = 0;
   /** Index in `placed` of the span the active element plays. */
   private position = 0;
   /** Index in `placed` the standby element is parked for, or -1. */
   private standbyFor = -1;
+  private parkedAt = 0;
   private playing = false;
   private frame = 0;
   private time = 0;
@@ -79,27 +84,86 @@ export class PreviewEngine {
     private readonly videos: readonly [HTMLVideoElement, HTMLVideoElement],
     private readonly onTime: (time: number, playing: boolean) => void,
     private readonly onError: (sourceId: string) => void,
+    private readonly onBuffering: (waiting: boolean) => void,
   ) {
     for (const video of videos) {
       video.playsInline = true;
       video.preload = "auto";
       // A faster or slower span keeps its voice's pitch.
       video.preservesPitch = true;
-      video.addEventListener("error", () => {
-        const sourceId = video.dataset["source"];
-        if (sourceId) {
-          this.onError(sourceId);
+      const options = { signal: this.events.signal };
+      const settle = () => {
+        if (video.readyState < 1 || video.seeking) return;
+        const target = this.pending.get(video);
+        if (target !== undefined) {
+          this.pending.delete(video);
+          if (Math.abs(video.currentTime - target) > 0.001) {
+            video.currentTime = target;
+            return;
+          }
         }
-      });
+        if (video === this.videos[this.active] && video.readyState >= 2) {
+          this.setBuffering(false);
+          if (
+            !this.holding &&
+            this.standbyFor === -1 &&
+            !this.fading &&
+            this.placed[this.position + 1]
+          ) {
+            this.prepareStandby();
+          }
+        }
+      };
+      for (const event of ["loadedmetadata", "loadeddata", "seeked", "canplay", "playing"]) {
+        video.addEventListener(event, settle, options);
+      }
+      video.addEventListener(
+        "waiting",
+        () => {
+          if (video === this.videos[this.active] && this.playing) this.setBuffering(true);
+        },
+        options,
+      );
+      video.addEventListener(
+        "error",
+        () => {
+          const sourceId = video.dataset["source"];
+          if (sourceId) {
+            this.pause();
+            this.onError(sourceId);
+          }
+        },
+        options,
+      );
     }
     this.show();
   }
 
-  setSources(sources: readonly { id: string; url: string; fps: number | null }[]): void {
+  private setBuffering(waiting: boolean): void {
+    if (this.buffering === waiting) return;
+    this.buffering = waiting;
+    this.onBuffering(waiting);
+    performance.mark(waiting ? "invook.preview.wait" : "invook.preview.ready");
+  }
+
+  private startActive(video: HTMLVideoElement): void {
+    const generation = ++this.generation;
+    void video.play().catch(() => {
+      if (generation !== this.generation || !this.playing) return;
+      this.pause();
+      this.onError(video.dataset["source"]!);
+    });
+  }
+
+  setSources(
+    sources: readonly { id: string; url: string; file: File | null; fps: number | null }[],
+  ): void {
     for (const source of sources) {
       // A refreshed link to the same file would only make the element reload it.
       if (!this.urls.has(source.id)) {
-        this.urls.set(source.id, source.url);
+        const url = source.file ? URL.createObjectURL(source.file) : source.url;
+        if (source.file) this.localUrls.add(url);
+        this.urls.set(source.id, url);
       }
       this.fps.set(source.id, source.fps && source.fps > 0 ? source.fps : 30);
     }
@@ -182,16 +246,15 @@ export class PreviewEngine {
     const video = this.videos[this.active];
     video.muted = this.muted;
     video.playbackRate = this.placed[this.position]?.speed ?? 1;
-    video.play().catch(() => {
-      // The browser refused to start (for example, no user gesture yet).
-      this.pause();
-    });
+    this.startActive(video);
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(this.tick);
     this.onTime(this.time, true);
   }
 
   pause(): void {
+    this.generation++;
+    this.setBuffering(false);
     this.playing = false;
     cancelAnimationFrame(this.frame);
     for (const video of this.videos) {
@@ -230,7 +293,7 @@ export class PreviewEngine {
     this.show();
     if (this.playing) {
       video.muted = this.muted;
-      void video.play().catch(() => this.pause());
+      this.startActive(video);
     }
     this.prepareStandby();
     this.onTime(this.time, this.playing);
@@ -249,12 +312,18 @@ export class PreviewEngine {
   }
 
   destroy(): void {
+    this.events.abort();
+    this.playing = false;
+    this.generation++;
     cancelAnimationFrame(this.frame);
     for (const video of this.videos) {
       video.pause();
       video.removeAttribute("src");
+      delete video.dataset["source"];
       video.load();
     }
+    for (const url of this.localUrls) URL.revokeObjectURL(url);
+    this.localUrls.clear();
   }
 
   private readonly tick = (): void => {
@@ -271,7 +340,17 @@ export class PreviewEngine {
     // Source seconds this span plays per second of video.
     const rate = span.speed;
     const halfFrame = (0.5 / (this.fps.get(span.sourceId) ?? 30)) * rate;
-    const waiting = this.pending.has(video);
+    const waiting = this.pending.has(video) || video.seeking || video.readyState < 2;
+    if (waiting || (this.buffering && !video.ended && video.readyState < 3)) {
+      this.setBuffering(true);
+      if (this.early !== -1) {
+        this.early = -1;
+        this.prepareStandby();
+      }
+      this.frame = requestAnimationFrame(this.tick);
+      return;
+    }
+    this.setBuffering(false);
     const now = video.currentTime;
     if (this.rising) {
       // Finish the fade-in this span started before its cut, if it arrived late.
@@ -285,14 +364,11 @@ export class PreviewEngine {
     const standby = this.videos[this.active === 0 ? 1 : 0];
     // How early the next span can start, in this span's source seconds: as far before it as it was parked.
     const lead = next
-      ? Math.min(
-          PREROLL_SECONDS,
-          (next.start - parkTime(next)) / next.speed + START_DELAY_SECONDS,
-        ) * rate
+      ? Math.min(PREROLL_SECONDS, (next.start - this.parkedAt) / next.speed + START_DELAY_SECONDS) *
+        rate
       : 0;
     if (
       next &&
-      !waiting &&
       this.early === -1 &&
       !this.fading &&
       now >= span.end - lead &&
@@ -302,9 +378,10 @@ export class PreviewEngine {
       standby.volume = 0;
       standby.muted = true;
       this.early = index;
+      const generation = this.generation;
       void standby.play().catch(() => {
         // The browser refused: park it again and switch at the end of the span instead.
-        if (this.early === index) {
+        if (this.generation === generation && this.early === index) {
           this.early = -1;
           this.prepareStandby();
         }
@@ -330,7 +407,7 @@ export class PreviewEngine {
       // And the picture changes only at the end of this span, never before it.
       const arrived =
         standby.currentTime >= next.start &&
-        standby.currentTime > parkTime(next) + 0.001 &&
+        standby.currentTime > this.parkedAt + 0.001 &&
         now >= span.end - halfFrame;
       if (arrived || now >= span.end + LEAST_SIDE * rate || video.ended) {
         this.handOver(span, next, index);
@@ -339,10 +416,10 @@ export class PreviewEngine {
           span.outputStart + Math.min(Math.max(now - span.start, 0), span.end - span.start) / rate;
         this.onTime(this.time, true);
       }
-    } else if (!waiting && (now >= span.end - halfFrame || video.ended)) {
+    } else if (now >= span.end - halfFrame || video.ended) {
       this.advance();
     } else {
-      const into = waiting ? 0 : Math.min(Math.max(now - span.start, 0), span.end - span.start);
+      const into = Math.min(Math.max(now - span.start, 0), span.end - span.start);
       this.time = span.outputStart + into / rate;
       this.onTime(this.time, true);
     }
@@ -353,6 +430,7 @@ export class PreviewEngine {
 
   /** The early standby reached the join: show it, and let the last span fade out under it. */
   private handOver(span: PlacedSpan, next: PlacedSpan, index: number): void {
+    this.generation++;
     const current = this.videos[this.active];
     const standby = this.videos[this.active === 0 ? 1 : 0];
     standby.playbackRate = next.speed;
@@ -419,8 +497,9 @@ export class PreviewEngine {
       this.standbyFor === index &&
       standby.dataset["source"] === next.sourceId &&
       !this.pending.has(standby) &&
-      Math.abs(standby.currentTime - parkTime(next)) < 0.05 &&
-      standby.readyState >= 2
+      Math.abs(standby.currentTime - this.parkedAt) < 0.05 &&
+      !standby.seeking &&
+      standby.readyState >= 3
     );
   }
 
@@ -440,7 +519,7 @@ export class PreviewEngine {
       standby.currentTime = next.start;
       standby.muted = this.muted;
       standby.playbackRate = next.speed;
-      void standby.play().catch(() => this.pause());
+      this.startActive(standby);
       current.pause();
       current.muted = true;
       this.active = this.active === 0 ? 1 : 0;
@@ -448,7 +527,7 @@ export class PreviewEngine {
     } else {
       this.load(current, next.sourceId, next.start);
       current.playbackRate = next.speed;
-      void current.play().catch(() => this.pause());
+      this.startActive(current);
     }
     this.position = index;
     this.time = next.outputStart;
@@ -464,11 +543,20 @@ export class PreviewEngine {
     standby.muted = true;
     standby.volume = 1;
     standby.playbackRate = 1;
-    if (!next) {
+    // The hidden player must not compete for the same HTTP ranges before
+    // the visible player can show its first frame. The media events above
+    // start it as soon as the active seek settles.
+    const active = this.videos[this.active];
+    if (!next || active.readyState < 2 || active.seeking || this.pending.has(active)) {
       this.standbyFor = -1;
       return;
     }
-    this.load(standby, next.sourceId, parkTime(next));
+    // A short clip cannot provide the full preroll. Park nearer to the
+    // incoming word so a late handoff doesn't need a second seek.
+    const remaining = this.placed[this.position]!.outputEnd - this.time;
+    const lead = Math.max(0, Math.min(PREROLL_SECONDS, remaining - START_DELAY_SECONDS));
+    this.parkedAt = Math.max(0, next.start - lead * next.speed);
+    this.load(standby, next.sourceId, this.parkedAt);
     this.standbyFor = index;
   }
 
@@ -476,30 +564,22 @@ export class PreviewEngine {
   private load(video: HTMLVideoElement, sourceId: string, time: number): void {
     const url = this.urls.get(sourceId);
     if (!url) {
-      return;
+      throw new Error(`Missing preview source ${sourceId}`);
     }
     if (video.dataset["source"] !== sourceId) {
       video.dataset["source"] = sourceId;
       this.pending.set(video, time);
       video.src = url;
-      video.addEventListener(
-        "loadedmetadata",
-        () => {
-          const target = this.pending.get(video);
-          this.pending.delete(video);
-          if (target !== undefined) {
-            video.currentTime = target;
-          }
-        },
-        { once: true },
-      );
+      if (video === this.videos[this.active]) this.setBuffering(true);
       return;
     }
-    if (this.pending.has(video)) {
+    // Only one seek in flight per decoder. The next media event drains the latest target.
+    if (video.readyState < 1 || video.seeking) {
       this.pending.set(video, time);
       return;
     }
-    video.currentTime = time;
+    this.pending.delete(video);
+    if (Math.abs(video.currentTime - time) > 0.001) video.currentTime = time;
   }
 
   private show(): void {
@@ -507,9 +587,4 @@ export class PreviewEngine {
       video.style.opacity = index === this.active ? "1" : "0";
     });
   }
-}
-
-/** Where the standby waits for a span: a moment before it, so it can start early. */
-function parkTime(span: PlacedSpan): number {
-  return Math.max(0, span.start - PREROLL_SECONDS);
 }

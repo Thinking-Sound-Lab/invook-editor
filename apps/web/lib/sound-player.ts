@@ -4,7 +4,7 @@
 import { soundTime, type ShownSound } from "@invook/schema/layer-math";
 
 /** How far an audio element may drift from the playhead before it is moved back. */
-const DRIFT_SECONDS = 0.2;
+const DRIFT_SECONDS = 0.05;
 
 /**
  * Plays audio items (music, a voiceover) in the preview, in step with the

@@ -13,6 +13,7 @@ export type MediaInfo = {
   height: number | null;
   hasAudio: boolean;
   fps: number | null;
+  videoCodec?: string;
 };
 
 /** Measure a video held in memory, such as an upload read from storage. */
@@ -41,6 +42,7 @@ export function parseProbe(stderr: string): MediaInfo | null {
   const minutes = Number(duration[2]);
   const secs = Number(duration[3]);
   const size = /Video:.*?(\d{2,5})x(\d{2,5})/.exec(stderr);
+  const codec = /Video: (\w+)/.exec(stderr)?.[1];
   const fps = /(\d+(?:\.\d+)?) fps/.exec(stderr);
   // Phones store portrait video as landscape pixels plus a rotation. ffmpeg
   // turns the frames upright when it decodes, so report the upright size.
@@ -52,6 +54,7 @@ export function parseProbe(stderr: string): MediaInfo | null {
   const width = size ? Number(size[sideways ? 2 : 1]) : null;
   const height = size ? Number(size[sideways ? 1 : 2]) : null;
   return {
+    ...(codec ? { videoCodec: codec } : {}),
     durationSeconds: hours * 3600 + minutes * 60 + secs,
     width,
     height,

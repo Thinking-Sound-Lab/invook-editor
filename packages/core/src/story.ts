@@ -6,6 +6,7 @@ import {
   TAIL_PAD_SECONDS,
   labelSpeech,
   planFirstDraft,
+  type Pacing,
   type DraftSpan,
   type RetakeCut,
   type SpeechToken,
@@ -34,6 +35,7 @@ export type StoryPlan = {
 export type StorySource = {
   readonly id: string;
   readonly transcript: Transcript;
+  readonly pacing?: Pacing;
   readonly durationSeconds: number;
   /** Words to drop as retakes, as in `planFirstDraft`. */
   readonly retakes?: readonly RetakeCut[];
@@ -117,6 +119,7 @@ export function planStoryCut(
 function keptSpans(source: StorySource): readonly DraftSpan[] {
   try {
     return planFirstDraft(source.transcript, source.durationSeconds, {
+      ...(source.pacing ? { pacing: source.pacing } : {}),
       ...(source.retakes ? { retakes: source.retakes } : {}),
       ...(source.quiet ? { quiet: source.quiet } : {}),
     }).spans;

@@ -59,6 +59,7 @@ path = [
   ".changeset/speed-pictures-sound.md",
   ".changeset/cut-before-editor.md",
   ".changeset/cleaner-rough-cut.md",
+  ".changeset/rough-cut-pacing-and-playback.md",
   ".changeset/smoother-joins.md",
   ".changeset/host-on-aws.md",
   ".changeset/email-code-sign-up.md",

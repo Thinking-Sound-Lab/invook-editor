@@ -37,6 +37,7 @@ import {
   type BillingSummary,
   type PaidBilling,
 } from "@/lib/billing";
+import { rememberUpload } from "@/lib/preview-store";
 import { useSession } from "@/lib/session";
 
 type Item = {
@@ -188,6 +189,7 @@ export function UploadPage() {
           })
           .then(
             (assetId) => {
+              rememberUpload(projectId, assetId, file);
               update(item.key, { state: "done", sent: 1 });
               return assetId;
             },

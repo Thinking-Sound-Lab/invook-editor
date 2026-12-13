@@ -42,6 +42,8 @@ import {
   XIcon,
   type Icon,
 } from "@phosphor-icons/react";
+import { Pacing } from "./pacing";
+import { clearUploads, localSource, usePreview } from "@/lib/preview-store";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -114,11 +116,9 @@ import {
   type EditorState,
   type ExportedVideo,
   type Filmstrip,
-  type StoryNote,
 } from "@/lib/api";
 import { fetchBilling } from "@/lib/billing";
 import {
-  BLOCK_GAP_PX,
   clipsFromCut,
   cutDuration,
   cutFromClips,
@@ -175,7 +175,7 @@ const EMPTY_CUT: Cut = { pieces: [], order: [], kept: {} };
 const NO_LAYERS: Layers = [];
 const STRONGEST_ZOOM = 1.6;
 const SOFTEST_ZOOM = 1.05;
-const MIN_ZOOM = 2;
+const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 400;
 
 /**
@@ -185,11 +185,7 @@ const MAX_ZOOM = 400;
  * and zooms sit on the timeline as layers. The preview plays the cut and its
  * layers from the uploaded files; Export renders it once.
  */
-/**
- * The editor. It opens on a finished cut: the server's first pass (EditGate)
- * has already run, and `story` is what its language model made of the takes.
- */
-export function EditorPage(props: { readonly story?: StoryNote | null }) {
+export function EditorPage() {
   const session = useSession();
   const token = session?.token ?? null;
   const projectId = useSearchParams().get("project")?.trim() || null;
@@ -210,8 +206,7 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
   const [save, setSave] = useState<Save>("saved");
   const [exporting, setExporting] = useState<Exporting>({ state: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
-  /** What the rough cut's language model made of the takes, until dismissed. */
-  const [story, setStory] = useState<StoryNote | null>(props.story ?? null);
+  const buffering = usePreview((s) => s.buffering);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [timelineHeight, setTimelineHeight] = useTimelineHeight();
@@ -285,17 +280,19 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
   }, []);
 
   const fitZoom = useCallback((state: EditorState, nextCut: Cut, removed: boolean) => {
-    // A tab still loading in the background can report no width yet.
-    const width = (timelineBox.current?.clientWidth || 390) * 0.86;
-    const seconds = removed
-      ? state.sources.reduce((total, source) => total + source.durationSeconds, 0)
-      : cutDuration(nextCut);
-    // One break between each stretch on the strip, as layoutCut draws them.
-    const gaps =
-      Math.max(0, layoutCut(nextCut, state.sources, 1, removed).blocks.length - 1) * BLOCK_GAP_PX;
-    if (seconds > 0) {
-      setZoom(clampZoom((width - gaps) / seconds));
-    }
+    const box = timelineBox.current;
+    if (!box || !box.clientWidth) return;
+    const width = box.clientWidth * 0.86;
+    const overview = layoutCut(nextCut, state.sources, 10, removed).width;
+    if (!overview) return;
+    const detail = layoutCut(nextCut, state.sources, 11, removed).width - overview;
+    setZoom(
+      clampZoom(
+        width <= overview || detail <= 0
+          ? (10 * width) / overview
+          : 10 + (width - overview) / detail,
+      ),
+    );
   }, []);
 
   // Load the project, already cut by the first pass, and fetch each video's
@@ -312,7 +309,7 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
           return;
         }
         adopt(state);
-        fitZoom(state, cutFromClips(state.sources, state.clips), true);
+        fitZoom(state, cutFromClips(state.sources, state.clips), false);
         for (const source of state.sources) {
           fetchFilmstrip(token, projectId, source.id)
             .then((strip) => {
@@ -355,7 +352,9 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
         clock.set(time, isPlaying);
         setPlaying(isPlaying);
       },
-      (sourceId) => setNotice(`This browser cannot play ${sourceId}. Export still works.`),
+      (sourceId) =>
+        setNotice(`Could not load video ${sourceId}. Check the connection and reopen the project.`),
+      (waiting) => usePreview.setState({ buffering: waiting }),
     );
     engine.current = created;
     for (const [sourceId, levels] of Object.entries(peaksRef.current)) {
@@ -365,18 +364,25 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
     }
     return () => {
       created.destroy();
+      clearUploads();
       engine.current = null;
     };
   }, [clock, projectId]);
 
   useEffect(() => {
+    const video = videoA.current;
+    if (!editor || !video || editor.projectId !== projectId) return;
     engine.current?.setSources(
-      (editor?.sources ?? []).map((source) => ({
+      editor.sources.map((source) => ({
         id: source.id,
-        url: source.mediaUrl,
+        url: source.previewUrl,
+        file: localSource(editor.projectId, source, video),
         fps: source.fps,
       })),
     );
+  }, [editor, projectId]);
+
+  useEffect(() => {
     engine.current?.setCut(placeCut(committed));
   }, [editor, committed]);
 
@@ -384,7 +390,7 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
     engine.current?.setMuted(muted);
   }, [muted]);
 
-  // Save the cut a moment after it stops changing, one save at a time.
+  // Save committed edits, one revision at a time. Live drags stay local.
   const flush = useCallback(async (): Promise<void> => {
     if (!token || !projectId) {
       return;
@@ -447,8 +453,7 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
       return;
     }
     setSave("unsaved");
-    const timer = window.setTimeout(() => void flush(), 700);
-    return () => window.clearTimeout(timer);
+    void flush();
   }, [committed, layers, flush]);
 
   /** Keep the current cut and layers as one undo step, before a change. */
@@ -563,7 +568,7 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
 
   // Music and voiceovers play beside the video elements, in step with the playhead.
   const playingRef = useRef(false);
-  playingRef.current = playing;
+  playingRef.current = playing && !buffering;
   const mutedRef = useRef(false);
   mutedRef.current = muted;
   useEffect(() => {
@@ -586,8 +591,8 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
     [clock],
   );
   useEffect(() => {
-    soundPlayer.current?.sync(clock.time(), playing, muted);
-  }, [clock, playing, muted]);
+    soundPlayer.current?.sync(clock.time(), playing && !buffering, muted);
+  }, [clock, playing, muted, buffering]);
   const layerRows = useMemo(() => rowsOf(livePlan), [livePlan]);
   const captions = useMemo(() => captionsItem(layers), [layers]);
   /** Every word the speech service heard, ready to become captions. */
@@ -1228,6 +1233,18 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
               : " "}
           </p>
         </div>
+        {editor && token && (
+          <Pacing
+            editor={editor}
+            token={token}
+            current={committed}
+            onOpen={() => engine.current?.pause()}
+            apply={(next) => {
+              commit(next, null);
+              fitZoom(editor, next, showRemoved);
+            }}
+          />
+        )}
         {leadSource?.width && leadSource.height ? (
           <SizePicker
             width={leadSource.width}
@@ -1264,31 +1281,6 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
             </span>
           </Toast>
         ) : null}
-        {story ? (
-          <Toast tone="info" onClose={() => setStory(null)}>
-            {story.failure ?? (
-              <>
-                {story.summary ? (
-                  <span className="block text-foreground">{story.summary}</span>
-                ) : null}
-                {story.order ? <span className="block">Order: {story.order}</span> : null}
-              </>
-            )}
-          </Toast>
-        ) : null}
-        {editor && editor.transcribes && !editor.readsStory ? (
-          <Toast tone="info">
-            No language model is set on the server, so lines said twice stay in and the takes play
-            in the order you recorded them. Set ANTHROPIC_API_KEY or OPENAI_API_KEY on the API to
-            cut retakes and put the story in order.
-          </Toast>
-        ) : null}
-        {editor && !editor.transcribes ? (
-          <Toast tone="info">
-            No speech service is set on the server, so filler words stay in. Set DEEPGRAM_API_KEY on
-            the API to cut them.
-          </Toast>
-        ) : null}
       </div>
 
       <section className="flex min-h-0 flex-1 items-center justify-center px-4 py-2">
@@ -1311,11 +1303,6 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
               );
             }}
           />
-          {load.state === "loading" ? (
-            <span className="absolute inset-0 grid place-items-center text-white/70">
-              <CircleNotchIcon className="size-7 animate-spin" />
-            </span>
-          ) : null}
         </div>
       </section>
 
@@ -1324,11 +1311,18 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
         <TimeLabel clock={clock} total={finished} />
         <button
           type="button"
-          className="grid size-11 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"
+          className="relative grid size-11 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"
+          aria-busy={load.state === "loading" || buffering}
           aria-label={playing ? "Pause" : "Play"}
           onClick={() => engine.current?.toggle()}
           disabled={!editor || finished <= 0}
         >
+          {(load.state === "loading" || buffering) && (
+            <CircleNotchIcon
+              aria-hidden="true"
+              className="absolute size-11 animate-spin text-muted-foreground"
+            />
+          )}
           {playing ? (
             <PauseIcon weight="fill" className="size-7" />
           ) : (
@@ -1575,6 +1569,14 @@ export function EditorPage(props: { readonly story?: StoryNote | null }) {
                 onClick={() => soundInput.current?.click()}
               />
               <Tool
+                icon={CornersOutIcon}
+                label="Fit"
+                disabled={!editor}
+                onClick={() => {
+                  if (editor) fitZoom(editor, committed, showRemoved);
+                }}
+              />
+              <Tool
                 icon={showRemoved ? EyeSlashIcon : EyeIcon}
                 label={showRemoved ? "Hide cuts" : "Show cuts"}
                 active={showRemoved}
@@ -1774,7 +1776,7 @@ function describe(
   }
   const source = selection ? sources.get(selection.sourceId) : undefined;
   if (!selection || !source) {
-    return "Scroll to move · tap a piece to trim it · tap red to see a cut";
+    return "Pinch to zoom · drag to move · tap red to review a cut";
   }
   if (selection.kind === "gap") {
     const length = (selection.gap.end - selection.gap.start).toFixed(2);

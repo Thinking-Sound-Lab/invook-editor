@@ -42,7 +42,9 @@ export class Preparations {
   private readonly starting = new Map<string, Promise<Preparation>>();
 
   constructor(
-    private readonly workspaces: Pick<ProjectWorkspaces, "open">,
+    private readonly workspaces: Pick<ProjectWorkspaces, "open"> & {
+      readonly previews: Pick<ProjectWorkspaces["previews"], "get">;
+    },
     private readonly log: Logger,
     private readonly cut: CutVideos = roughCut,
   ) {}
@@ -74,6 +76,17 @@ export class Preparations {
   ): Promise<Preparation> {
     const workspace = await this.workspaces.open(platform, principal, projectId);
     const uncut = uncutSources(workspace);
+    for (const source of workspace.sources()) {
+      if (source.assetId && uncut.includes(source.id)) {
+        // Local playback and the cut do not wait on the remote preview encoder.
+        void this.workspaces.previews.get(
+          platform.blobs,
+          projectId,
+          source.assetId,
+          async () => source.path,
+        );
+      }
+    }
     if (uncut.length === 0) {
       return this.take(projectId);
     }

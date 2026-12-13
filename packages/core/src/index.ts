@@ -25,7 +25,14 @@ export {
 } from "./billing.js";
 export type { Entitlement, FootageAllowance, PlanState } from "./billing.js";
 export { mediaPath, readCutVideo, saveRenderedCut } from "./cut.js";
-export { labelSpeech, planFirstDraft, quietSpans, widenRetakes } from "./cut-words.js";
+export {
+  PACING,
+  type Pacing,
+  labelSpeech,
+  planFirstDraft,
+  quietSpans,
+  widenRetakes,
+} from "./cut-words.js";
 export type {
   DraftCut,
   DraftSpan,

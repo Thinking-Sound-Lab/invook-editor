@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   acceptStory,
   speechServiceFromEnv,
@@ -10,6 +10,9 @@ import {
   type StoryWord,
 } from "./index.js";
 
+// This package has no DOM dependency. Vitest runs with Node's Fetch API.
+declare const Response: { json(body: unknown): unknown };
+
 describe("@invook/ai-models", () => {
   it("chooses Deepgram for speech when its key is set, else OpenAI whisper", () => {
     expect(speechServiceFromEnv({ DEEPGRAM_API_KEY: "d", OPENAI_API_KEY: "o" })?.name).toBe(
@@ -17,6 +20,25 @@ describe("@invook/ai-models", () => {
     );
     expect(speechServiceFromEnv({ OPENAI_API_KEY: "o" })?.name).toBe("openai");
     expect(speechServiceFromEnv({})).toBeNull();
+  });
+
+  it("retains Deepgram sentence endings on the timed words", async () => {
+    const alternative = {
+      transcript: "Ready?",
+      words: [{ word: "ready", punctuated_word: "Ready?", start: 0.1, end: 0.5 }],
+    };
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ results: { channels: [{ alternatives: [alternative] }] } }),
+    );
+    try {
+      const service = speechServiceFromEnv({ DEEPGRAM_API_KEY: "test" })!;
+      const result = await service.transcribe(
+        new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69]),
+      );
+      expect(result.words).toEqual([{ text: "Ready?", start: 0.1, end: 0.5 }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("ignores a key that is only whitespace", () => {

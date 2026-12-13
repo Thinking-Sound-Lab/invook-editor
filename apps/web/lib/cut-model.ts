@@ -460,6 +460,9 @@ export function layoutCut(
   pixelsPerSecond: number,
   showRemoved: boolean,
 ): Layout {
+  // At overview scale fixed-width markers alone can exceed a phone screen.
+  const markerScale = Math.min(1, pixelsPerSecond / 10);
+  const blockGap = BLOCK_GAP_PX * markerScale;
   const placed = placeCut(cut);
   const blocks: Block[] = [];
   let x = 0;
@@ -491,7 +494,8 @@ export function layoutCut(
     add((kind, index, span, outputStart, speed) => {
       // A kept span is as wide as it plays; a removed part shows its source length.
       const length = (span.end - span.start) / speed;
-      const width = kind === "kept" || showRemoved ? length * pixelsPerSecond : FOLDED_GAP_PX;
+      const width =
+        kind === "kept" || showRemoved ? length * pixelsPerSecond : FOLDED_GAP_PX * markerScale;
       segments.push({
         kind,
         sourceId,
@@ -512,7 +516,7 @@ export function layoutCut(
       width: x - blockX,
       segments,
     });
-    x += BLOCK_GAP_PX;
+    x += blockGap;
   };
   let at = 0;
   for (const stretch of stretchesOf(cut)) {
@@ -549,7 +553,7 @@ export function layoutCut(
       });
     }
   }
-  return { blocks, width: Math.max(0, x - BLOCK_GAP_PX) };
+  return { blocks, width: Math.max(0, x - blockGap) };
 }
 
 type Push = (
@@ -576,6 +580,33 @@ export function outputToX(layout: Layout, time: number): number {
     }
   }
   return last ? last.x + last.width : 0;
+}
+
+/** Keep the same fraction of the same segment under the pinch midpoint.
+ * Block spacers and folded cuts do not scale like video at editing zooms. */
+export function pinchAnchor(layout: Layout, x: number): (next: Layout) => number {
+  for (const [i, block] of layout.blocks.entries()) {
+    if (x < block.x) {
+      if (i === 0) return () => x;
+      const prior = layout.blocks[i - 1]!;
+      const fraction = (block.x - x) / (block.x - prior.x - prior.width);
+      return (next) => {
+        const left = next.blocks[i - 1]!;
+        const right = next.blocks[i]!;
+        return right.x - fraction * (right.x - left.x - left.width);
+      };
+    }
+    for (const [j, segment] of block.segments.entries()) {
+      if (x <= segment.x + segment.width && segment.width > 0) {
+        const fraction = (x - segment.x) / segment.width;
+        return (next) => {
+          const target = next.blocks[i]!.segments[j]!;
+          return target.x + fraction * target.width;
+        };
+      }
+    }
+  }
+  return (next) => next.width + x - layout.width;
 }
 
 /** The segment under a strip position, if any. */
