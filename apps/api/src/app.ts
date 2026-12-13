@@ -518,6 +518,16 @@ export function createApp(options: AppOptions): Hono {
       return context.json({ error: { code: "E_NOT_FOUND", message: "The video is gone" } }, 404);
     }
     try {
+      if (context.req.query("preview") === "1") {
+        if (asset.kind !== "video") throw new Error("A preview requires a video.");
+        const path = await workspaces.previews.get(system.blobs, asset.projectId, asset.id, () =>
+          workspaces.mediaFile(system, asset),
+        );
+        return await sendFile(path, context.req.header("range"), {
+          "content-type": "video/mp4",
+          "cache-control": "private, max-age=3600",
+        });
+      }
       const filename = asset.filename.replace(/["\r\n\\]/g, "");
       const disposition = context.req.query("download") === "1" ? "attachment" : "inline";
       // A signed link names one stored file that never changes, so the browser may keep it.
@@ -574,6 +584,7 @@ export function createApp(options: AppOptions): Hono {
           label: image.label,
           jpeg: Buffer.from(image.jpeg).toString("base64"),
         })),
+        ...(result.draft ? { draft: result.draft } : {}),
         ...(result.render ? { render: result.render } : {}),
         ...(result.isError ? { isError: true } : {}),
       });

@@ -29,6 +29,25 @@ export type SpeechService = {
   transcribe(wav: Uint8Array): Promise<TranscriptWords>;
 };
 
+// Deepgram's batch SDK segments contain the unpunctuated word. Read the
+// timestamp and punctuated spelling together so sentence pauses survive.
+const deepgramAlternative = z.object({
+  words: z.array(
+    z.object({
+      punctuated_word: z.string().trim().min(1),
+      start: z.number(),
+      end: z.number(),
+    }),
+  ),
+});
+const deepgramResponse = z.object({
+  body: z.object({
+    results: z.object({
+      channels: z.array(z.object({ alternatives: z.array(deepgramAlternative).min(1) })).min(1),
+    }),
+  }),
+});
+
 /** OpenAI recommends a prompt written with fillers so whisper keeps them. */
 const WHISPER_FILLER_PROMPT =
   "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking.";
@@ -49,7 +68,16 @@ export function speechServiceFromEnv(env: Env): SpeechService | null {
           audio: wav,
           providerOptions: { deepgram: { fillerWords: true, punctuate: true } },
         });
-        return { words: toWords(result.words ?? result.segments) };
+        const response = deepgramResponse.safeParse(result.responses[0]);
+        if (!response.success) throw new Error("Deepgram did not return punctuated word timings.");
+        const { words } = response.data.body.results.channels[0]!.alternatives[0]!;
+        return {
+          words: words.map(({ punctuated_word, start, end }) => ({
+            text: punctuated_word,
+            start,
+            end,
+          })),
+        };
       },
     };
   }
@@ -163,6 +191,7 @@ Then edit it as a careful editor would.
 - false_start: a sentence that starts, is abandoned, and starts again ("So the main thing, so the main idea is").
 - stumble: a word or two fumbled and corrected at once ("the the", "we can, we could").
 - aside: words about the recording itself ("let me say that again", "okay, one more time", "cut that").
+For a correction, retain the corrected value and the subject and verb it needs. For "launched in 2023, sorry, 2024" remove only "2023, sorry". Never remove a negation, unit or condition that changes the claim. Preserve deliberate emphasis ("very, very"), meaningful uses of "like" and bilingual repetitions that translate a term. Check that the words immediately before and after each proposed cut form a natural sentence.
 Keep everything else, even when it is weak or off topic: anything said once, repetition on purpose ("never, never give up"), and a list, callback or summary that repeats a point on purpose.
 
 2. Put what is left in the order that makes the most sense to a viewer. Usually that is the order it was said, so keep it unless there is a clear reason to move something:
@@ -390,7 +419,7 @@ function oneLine(text: string, limit: number): string {
 function wordTokens(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^\p{L}\p{N}']+/u)
+    .split(/[^\p{L}\p{M}\p{N}']+/u)
     .filter((token) => token.length > 0);
 }
 

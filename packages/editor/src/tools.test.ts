@@ -154,7 +154,7 @@ describe("editing tools", () => {
     expect(result.text).toContain("Draft for s1 from word times, without retakes");
     expect(result.text).toContain('retake: "so today"');
     expect(result.text).toContain("What it says: Where to start.\nOrder: the recorded order.");
-    expect(videoClips(current())).toEqual([{ id: "c1", sourceId: "s1", in: 2.18, out: 3.54 }]);
+    expect(videoClips(current())).toEqual([{ id: "c1", sourceId: "s1", in: 2.14, out: 3.6 }]);
     const kept = await editingTool("rough_cut")!.run(ws, { retakes: false, apply: false });
     expect(kept.text).toContain("Draft for s1 from word times:");
   });
@@ -200,14 +200,14 @@ describe("editing tools", () => {
     expect(
       videoClips(current()).map(({ sourceId, in: from, out }) => [sourceId, from, out]),
     ).toEqual([
-      ["s2", 1.98, 3.24],
-      ["s2", 0.48, 1.44],
+      ["s2", 1.98, 3.3],
+      ["s2", 0.44, 1.44],
     ]);
     const inOrder = await editingTool("rough_cut")!.run(ws, { reorder: false, apply: false });
     expect(inOrder.text).toContain("Order: the recorded order.");
   });
 
-  it("keep the recorded order and every take when the language model fails", async () => {
+  it("refuse to save an incomplete cut when the language model fails", async () => {
     const { workspace: ws, current } = workspace({
       words: [
         { text: "one.", start: 0.5, end: 0.9 },
@@ -216,20 +216,17 @@ describe("editing tools", () => {
       story: new Error("the model is busy"),
     });
     const result = await editingTool("rough_cut")!.run(ws, {});
-    expect(result.text).toContain(
-      "The language model did not read the story (the model is busy), so no retakes were cut and the takes keep their order.",
-    );
-    expect(videoClips(current()).map((clip) => clip.in)).toEqual([0.48, 1.98]);
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("the model is busy");
+    expect(current().revision).toBe(0);
   });
 
-  it("fall back to the sound level when the speech service fails", async () => {
+  it("report failed transcription without overwriting the cut", async () => {
     const { workspace: ws, current } = workspace({ words: [], transcribeFails: true });
     const result = await editingTool("rough_cut")!.run(ws, {});
-    expect(result.isError).toBeUndefined();
-    expect(result.text).toContain(
-      "from the sound level (word times failed: The audio is over the 25 MB limit.)",
-    );
-    expect(videoClips(current())).toHaveLength(2);
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("The audio is over the 25 MB limit.");
+    expect(current().revision).toBe(0);
   });
 
   it("turn bad input into a refusal instead of throwing", async () => {

@@ -85,6 +85,13 @@ const MIN_KEPT_SECONDS = 0.08;
 /** Kept words before a retake cut that repeat the words after it are checked up to this many. */
 const MAX_REPEAT_WORDS = 4;
 
+export const PACING = {
+  natural: { threshold: 0.5, lead: 0.08, tail: 0.14, sentence: 0.35 },
+  balanced: { threshold: 0.3, lead: 0.06, tail: 0.1, sentence: 0.22 },
+  tight: { threshold: 0.18, lead: 0.04, tail: 0.07, sentence: 0.14 },
+} as const;
+export type Pacing = keyof typeof PACING;
+
 type Piece = {
   readonly token: string;
   /** The word as transcribed, with case and punctuation, when the word is one token. */
@@ -126,6 +133,7 @@ export function planFirstDraft(
   transcript: Transcript,
   durationSeconds: number,
   options: {
+    readonly pacing?: Pacing;
     readonly retakes?: readonly RetakeCut[];
     /** Silence found from the sound level (`quietSpans`), cut out of the kept speech too. */
     readonly quiet?: readonly Span[];
@@ -144,9 +152,12 @@ export function planFirstDraft(
   // Retakes go the way of filler: out of the cut, with the air around them.
   const filler = withRetakes(fillerMask(pieces), options.retakes);
   const fillerSpans = mergeSpans(droppedSpans(pieces, filler));
+  const rhythm = options.pacing ? PACING[options.pacing] : null;
   const content = withoutQuiet(
-    contentSpans(pieces, filler, fillerSpans, durationSeconds),
+    contentSpans(pieces, filler, fillerSpans, durationSeconds, rhythm, options.quiet),
     options.quiet ?? [],
+    rhythm,
+    pieces,
   );
   const spans = content
     .map((span) => ({
@@ -216,12 +227,29 @@ function droppedSpans(pieces: readonly Piece[], dropped: readonly boolean[]): Sp
  * Cut silence the sound shows out of the kept spans, leaving the usual air
  * either side of the speech. A span that was only silence goes.
  */
-function withoutQuiet(spans: readonly Span[], quiet: readonly Span[]): Span[] {
+type Rhythm = (typeof PACING)[Pacing];
+
+function withoutQuiet(
+  spans: readonly Span[],
+  quiet: readonly Span[],
+  rhythm: Rhythm | null,
+  words: readonly Piece[],
+): Span[] {
   const cuts = quiet
-    .filter((span) => span.end - span.start >= QUIET_CUT_SECONDS)
+    .filter((span) => span.end - span.start >= (rhythm ? rhythm.threshold : QUIET_CUT_SECONDS))
+    // A stretched timestamp may contain a pause. Never delete a quiet complete word.
+    .filter(
+      (span) =>
+        !rhythm ||
+        (!words.some((w) => w.start >= span.start && w.end <= span.end) &&
+          words.some(
+            (w) =>
+              w.end - w.start >= rhythm.threshold && w.start <= span.start && w.end >= span.end,
+          )),
+    )
     .map((span) => ({
-      start: span.start + QUIET_TAIL_SECONDS,
-      end: span.end - QUIET_LEAD_SECONDS,
+      start: span.start + (rhythm ? rhythm.tail : QUIET_TAIL_SECONDS),
+      end: span.end - (rhythm ? rhythm.lead : QUIET_LEAD_SECONDS),
     }));
   let kept = spans.map((span) => ({ start: span.start, end: span.end }));
   for (const cut of cuts) {
@@ -234,13 +262,16 @@ function withoutQuiet(spans: readonly Span[], quiet: readonly Span[]): Span[] {
           ],
     );
   }
-  return kept.filter((span) => span.end - span.start >= MIN_KEPT_SECONDS);
+  return kept.filter(
+    (span) =>
+      span.end - span.start >= MIN_KEPT_SECONDS ||
+      (rhythm && words.some((word) => word.start >= span.start && word.end <= span.end)),
+  );
 }
 
 /**
  * Silence from a source's sound level: stretches at least QUIET_CUT_SECONDS
- * long where even the loudest sample stays under a tenth of the speech's level
- * (its 90th percentile), so a quiet recording is measured against itself.
+ * long measured against both room noise and the speech level.
  * `levels` holds the loudest sample of each slice, 0 to 255, `perSecond` a second.
  */
 export function quietSpans(levels: Uint8Array, perSecond: number): Span[] {
@@ -253,7 +284,10 @@ export function quietSpans(levels: Uint8Array, perSecond: number): Span[] {
     // Near silence throughout: nothing to measure against.
     return [];
   }
-  const threshold = Math.max(2, speech * QUIET_SHARE);
+  // Allow a steady fan or HVAC floor, but never classify more than
+  // a fifth of the speech peak as quiet, even on a continuous monologue.
+  const floor = sorted[Math.floor(sorted.length * 0.1)]!;
+  const threshold = Math.max(2, speech * QUIET_SHARE, Math.min(floor * 1.4, speech * 0.2));
   const shortest = Math.ceil(QUIET_CUT_SECONDS * perSecond);
   const spans: Span[] = [];
   let from = -1;
@@ -359,6 +393,24 @@ function fillerMask(pieces: readonly Piece[]): boolean[] {
       if (!phraseFits(pieces, index, phrase)) {
         continue;
       }
+      const first = pieces[index]!;
+      const end = index + phrase.length - 1;
+      const last = pieces[end]!;
+      // "I mean what I say", "what kind of car" and "do you know" carry meaning.
+      // Only remove a parenthetical with evidence of a break on both sides.
+      const before = pieces[index - 1];
+      const after = pieces[end + 1];
+      const begins =
+        !before ||
+        mask[index - 1] ||
+        /[,;:—]$/u.test(before.display) ||
+        first.start - before.end >= LIKE_PAUSE_SECONDS;
+      const ends =
+        after &&
+        (mask[index - 1] ||
+          /[,;:—]$/u.test(last.display) ||
+          after.start - last.end >= LIKE_PAUSE_SECONDS);
+      if (!begins || !ends) continue;
       for (let offset = 0; offset < phrase.length; offset += 1) {
         mask[index + offset] = true;
       }
@@ -375,7 +427,7 @@ function fillerMask(pieces: readonly Piece[]): boolean[] {
       ...(earlier ? [piece.start - earlier.end] : []),
       ...(later ? [later.start - piece.end] : []),
     ];
-    if (gaps.some((gap) => gap >= LIKE_PAUSE_SECONDS)) {
+    if (gaps.length === 2 && gaps.every((gap) => gap >= LIKE_PAUSE_SECONDS)) {
       mask[index] = true;
     }
   }
@@ -407,6 +459,8 @@ function contentSpans(
   filler: readonly boolean[],
   fillerSpans: readonly Span[],
   durationSeconds: number,
+  rhythm: Rhythm | null,
+  quiet: readonly Span[] | undefined,
 ): Span[] {
   const kept: Span[] = [];
   let previousWordEnd = Number.NEGATIVE_INFINITY;
@@ -422,9 +476,10 @@ function contentSpans(
     if (previousPiece && previousPiece.start === piece.start && previousPiece.end === piece.end) {
       continue;
     }
+    const previous = previousPiece;
     previousPiece = piece;
-    let start = Math.max(0, piece.start - LEAD_PAD_SECONDS);
-    let end = Math.min(durationSeconds, piece.end + TAIL_PAD_SECONDS);
+    let start = Math.max(0, piece.start - (rhythm ? rhythm.lead : LEAD_PAD_SECONDS));
+    let end = Math.min(durationSeconds, piece.end + (rhythm ? rhythm.tail : TAIL_PAD_SECONDS));
     for (const span of fillerSpans) {
       if (span.end <= start || span.start >= end) {
         continue;
@@ -444,12 +499,34 @@ function contentSpans(
     const crossesFiller = fillerSpans.some(
       (span) => span.start < piece.start && span.end > previousWordEnd,
     );
-    if (last && gap <= AIR_GAP_SECONDS && !crossesFiller) {
+    const threshold = rhythm ? rhythm.threshold : AIR_GAP_SECONDS;
+    if (rhythm && last && previous && gap > threshold && !crossesFiller) {
+      const tail = /[.!?…。！？।]["’”']?$/u.test(previous.display)
+        ? rhythm.sentence - rhythm.lead
+        : rhythm.tail;
+      // With audio, only remove a confirmed quiet interval. Keep any energy
+      // extending past the transcript's estimate of the end of a word.
+      if (quiet) {
+        const pause = quiet.find(
+          (q) => Math.min(piece.start, q.end) - Math.max(previousWordEnd, q.start) >= threshold,
+        );
+        if (!pause) {
+          last.end = Math.max(last.end, end);
+          previousWordEnd = Math.max(previousWordEnd, piece.end);
+          continue;
+        }
+        last.end = Math.max(last.end, Math.max(previousWordEnd, pause.start) + tail);
+        start = Math.min(start, pause.end - rhythm.lead);
+      } else {
+        last.end = Math.max(last.end, previousWordEnd + tail);
+      }
+    }
+    if (last && (gap <= threshold || last.end >= start) && !crossesFiller) {
       last.end = Math.max(last.end, end);
     } else {
       kept.push({ start, end });
     }
-    previousWordEnd = piece.end;
+    previousWordEnd = Math.max(previousWordEnd, piece.end);
   }
   return kept;
 }
@@ -471,7 +548,7 @@ function mergeSpans(spans: readonly Span[]): Span[] {
 function tokens(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^\p{L}\p{N}']+/u)
+    .split(/[^\p{L}\p{M}\p{N}']+/u)
     .filter((token) => token.length > 0);
 }
 

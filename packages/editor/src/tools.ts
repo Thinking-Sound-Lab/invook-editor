@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  PACING,
+  type Pacing,
   labelSpeech,
   planStoryCut,
   quietSpans,
@@ -64,6 +66,12 @@ export type ToolResult = {
   readonly text: string;
   readonly images?: readonly ToolImage[];
   readonly render?: RenderedCut;
+  readonly draft?: {
+    clips: ReturnType<typeof placeBlocks>;
+    pauses: number;
+    fillers: number;
+    retakes: number;
+  };
   /** The tool refused or failed. The text says why. */
   readonly isError?: boolean;
 };
@@ -230,23 +238,11 @@ type Block = { readonly sourceIds: readonly string[]; readonly clips: readonly S
 type Heard = {
   readonly video: SourceVideo;
   readonly transcript: Transcript | null;
-  /** Why there are no word times, when the speech service failed. */
-  readonly failure: string;
 };
 
 async function hear(workspace: EditorWorkspace, video: SourceVideo): Promise<Heard> {
-  if (!workspace.canTranscribe() || !video.hasAudio) {
-    return { video, transcript: null, failure: "" };
-  }
-  try {
-    return { video, transcript: await workspace.transcript(video.id), failure: "" };
-  } catch (error) {
-    return {
-      video,
-      transcript: null,
-      failure: error instanceof Error ? error.message : "the speech service failed",
-    };
-  }
+  if (!workspace.canTranscribe() || !video.hasAudio) return { video, transcript: null };
+  return { video, transcript: await workspace.transcript(video.id) };
 }
 
 function speaks(heard: Heard): heard is Heard & { readonly transcript: Transcript } {
@@ -263,7 +259,7 @@ function speaks(heard: Heard): heard is Heard & { readonly transcript: Transcrip
 async function roughCutOf(
   workspace: EditorWorkspace,
   videos: readonly SourceVideo[],
-  options: { readonly retakes: boolean; readonly reorder: boolean },
+  options: { readonly retakes: boolean; readonly reorder: boolean; readonly pacing: Pacing },
 ): Promise<{ drafts: Draft[]; blocks: Block[]; story: string[] }> {
   // Each source is transcribed or measured at the same time.
   const heard = await Promise.all(videos.map((video) => hear(workspace, video)));
@@ -277,13 +273,7 @@ async function roughCutOf(
   const story: string[] = [];
   let plan: StoryPlan | null = null;
   if (playing.length > 0 && (options.retakes || options.reorder) && workspace.canReadStory()) {
-    try {
-      plan = await workspace.story(recorded.map((item) => item.video.id));
-    } catch (error) {
-      story.push(
-        `The language model did not read the story (${error instanceof Error ? error.message : "it failed"}), so no retakes were cut and the takes keep their order.`,
-      );
-    }
+    plan = await workspace.story(recorded.map((item) => item.video.id));
   }
   const transcriptOf = new Map(playing.map((item) => [item.video.id, item.transcript]));
   // The model's cuts, widened over words repeated on both sides of a cut.
@@ -296,8 +286,9 @@ async function roughCutOf(
   const quiet = new Map<string, readonly { start: number; end: number }[]>();
   if (workspace.soundLevels) {
     for (const item of playing) {
-      const levels = await workspace.soundLevels(item.video.id).catch(() => null);
-      quiet.set(item.video.id, levels ? quietSpans(levels.values, levels.perSecond) : []);
+      const levels = await workspace.soundLevels(item.video.id);
+      if (!levels) throw new Error("Missing waveform for " + item.video.id);
+      quiet.set(item.video.id, quietSpans(levels.values, levels.perSecond));
     }
   }
   // With the model's order, pieces play in it; without one, the takes keep the
@@ -309,7 +300,8 @@ async function roughCutOf(
       transcript: item.transcript,
       durationSeconds: item.video.durationSeconds,
       retakes: retakesOf(item.video.id),
-      quiet: quiet.get(item.video.id) ?? [],
+      pacing: options.pacing,
+      ...(quiet.has(item.video.id) ? { quiet: quiet.get(item.video.id)! } : {}),
     })),
     ordered ? plan!.order : [],
   );
@@ -351,16 +343,18 @@ async function roughCutOf(
       told.push(video.id);
       continue;
     }
-    const kept = keepBetweenSilences(await workspace.silences(video.id), video.durationSeconds);
+    const kept = keepBetweenSilences(
+      await workspace.silences(video.id),
+      video.durationSeconds,
+      options.pacing,
+    );
     drafts.push({
       video,
       kept,
       removed: removedSpans(kept, video.durationSeconds, []),
-      method: item.failure
-        ? `from the sound level (word times failed: ${item.failure})`
-        : item.transcript
-          ? "from the sound level (no speech was found)"
-          : "from the sound level (no word times)",
+      method: item.transcript
+        ? "from the sound level (no speech was found)"
+        : "from the sound level (no word times)",
       replace: kept.length > 0,
     });
     blocks.push({
@@ -570,15 +564,16 @@ export const editingTools: readonly EditingTool[] = [
     name: "rough_cut",
     title: "Make a rough cut",
     description:
-      "Make the automatic first draft, tight: with word times it keeps the spoken words and drops silence, filler (um, uh, you know, I mean, a set-apart 'like') and every pause over 0.12s, so each phrase starts as the last one ends; it also checks the sound and cuts pauses of 0.2s or more that word times stretch over; the sound crossfades over every join. " +
+      "Make a speech cut. Choose natural, balanced or tight pacing. Preserve sentence pauses, check the waveform, and drop isolated fillers. " +
       "When the server has a language model (list_sources says so) it reads every transcript together, as an editor: it drops retakes (lines said again, in the same take or another one, keeping the best delivery), false starts and stumbles, and puts the pieces in the order that makes the most sense, such as a hook said late moved to the front or takes recorded out of order. It keeps the recorded order unless there is a clear reason. " +
       "Set retakes=false to keep every take, or reorder=false to keep the recorded order. " +
-      `Without word times it drops pauses of ${SILENCE_CUT_SECONDS}s or more found from the sound level. ` +
+      "Without word times it uses the same pacing to trim pauses detected in the audio. " +
       "Give sourceId to cut one source; leave it out to cut every source at once, including any the cut left out, so a take dropped as a retake is read again. " +
       "With apply=true it replaces those sources' clips on the timeline in one revision. It lists every removed span with what it held, so you can restore any that should stay. Read the cut back afterwards with get_timeline: the model can miss a retake, take one too many, or move something that should stay.",
     input: z.object({
       sourceId: sourceId.optional(),
       apply: z.boolean().default(true),
+      pacing: z.enum(["natural", "balanced", "tight"]).default("balanced"),
       retakes: z.boolean().default(true),
       reorder: z.boolean().default(true),
     }),
@@ -609,13 +604,17 @@ export const editingTools: readonly EditingTool[] = [
       }
       lines.push(...story);
       const clips = blocks.flatMap((block) => block.clips);
-      if (!input.apply || clips.length === 0) {
-        return text(
-          [...lines, clips.length === 0 ? "Nothing to keep, so not applied." : "Not applied."].join(
-            "\n",
-          ),
-        );
-      }
+      if (!clips.length)
+        throw new Error("No speech remains to build a cut. Check the source or transcript.");
+      const removals = drafts.filter((d) => d.replace).flatMap((d) => d.removed);
+      const draft = {
+        clips: placeBlocks(workspace.timeline(), blocks),
+        pauses: removals.filter((r) => r.reason === "pause" || r.reason.startsWith("silence"))
+          .length,
+        fillers: removals.filter((r) => r.reason.startsWith("filler:")).length,
+        retakes: removals.filter((r) => r.reason.startsWith("retake:")).length,
+      };
+      if (!input.apply) return { text: [...lines, "Not applied."].join("\n"), draft };
       const skipped = drafts.filter((draft) => !draft.replace);
       if (skipped.length > 0) {
         lines.push(
@@ -625,7 +624,7 @@ export const editingTools: readonly EditingTool[] = [
       const before = workspace.timeline();
       const next = applyTimelineEdits(
         before,
-        [{ op: "set_clips", clips: placeBlocks(before, blocks) }],
+        [{ op: "set_clips", clips: draft.clips }],
         workspace.sources(),
       );
       return text([...lines, await save(workspace, next, before)].join("\n"));
@@ -960,17 +959,19 @@ type Removal = { start: number; end: number; reason: string };
 export function keepBetweenSilences(
   quiet: readonly QuietSpan[],
   durationSeconds: number,
+  pacing?: Pacing,
 ): { start: number; end: number }[] {
+  const rhythm = pacing ? PACING[pacing] : null;
   const kept: { start: number; end: number }[] = [];
   let cursor = 0;
   for (const span of quiet) {
-    if (span.end - span.start < SILENCE_CUT_SECONDS) {
+    if (span.end - span.start < (rhythm ? rhythm.threshold : SILENCE_CUT_SECONDS)) {
       continue;
     }
     const atStart = span.start <= 0.01;
     const atEnd = span.end >= durationSeconds - 0.01;
-    const cutFrom = atStart ? 0 : span.start + SILENCE_PAD_SECONDS;
-    const cutTo = atEnd ? durationSeconds : span.end - SILENCE_PAD_SECONDS;
+    const cutFrom = atStart ? 0 : span.start + (rhythm ? rhythm.tail : SILENCE_PAD_SECONDS);
+    const cutTo = atEnd ? durationSeconds : span.end - (rhythm ? rhythm.lead : SILENCE_PAD_SECONDS);
     if (cutTo - cutFrom <= 0.05) {
       continue;
     }

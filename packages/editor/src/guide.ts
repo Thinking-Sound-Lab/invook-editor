@@ -32,7 +32,7 @@ A good rough cut sounds like the speaker on their best day: every sentence they 
 - Never cut inside a word. Cut in the silence between words, about 0.02s before a word and 0.04s after one (the sound crossfades 25 ms either side of every join); get_transcript with detail=words gives exact times.
 - After the rough cut, do not remove or reorder anything the user did not ask about.
 
-rough_cut does this for one source or, without sourceId, for every source at once. When the server has a language model (list_sources says so) it reads every transcript together: it drops retakes across takes and puts the pieces in story order, and its reply says what the video is about and what it moved. Otherwise read the transcripts for lines said twice and for the order, and fix them with edit_timeline. Then read the cut back with get_timeline and check every join before rendering.
+Choose pacing=balanced for ordinary speech, natural to preserve more air, or tight for a brisk edit. rough_cut does this for one source or, without sourceId, for every source at once. When the server has a language model (list_sources says so) it reads every transcript together: it drops retakes across takes and puts the pieces in story order, and its reply says what the video is about and what it moved. Otherwise read the transcripts for lines said twice and for the order, and fix them with edit_timeline. Then read the cut back with get_timeline and check every join before rendering.
 
 ## Several sources
 Sources play in the order they were added until rough_cut or set_clips orders them. Use edit_timeline with set_clips to reorder or interleave them.

@@ -197,6 +197,20 @@ describe("the web editor's routes", () => {
     });
     expect(unknown.status).toBe(404);
 
+    const preview = new URL(after.sources[0]!.previewUrl);
+    expect(after.sources[0]!.videoCodec).toBe("h264");
+    const [head, tail] = await Promise.all(
+      ["bytes=0-255", "bytes=-100"].map((range) =>
+        app.request(preview.pathname + preview.search, { headers: { range } }),
+      ),
+    );
+    expect(head!.status).toBe(206);
+    expect(head!.headers.get("content-type")).toBe("video/mp4");
+    expect(Buffer.from(await head!.arrayBuffer()).toString("latin1")).toContain("moov");
+    expect((await tail!.arrayBuffer()).byteLength).toBe(100);
+    preview.searchParams.delete("token");
+    expect((await app.request(preview.pathname + preview.search)).status).toBe(401);
+
     const media = new URL(after.sources[0]!.mediaUrl);
     const part = await app.request(`${media.pathname}${media.search}`, {
       headers: { range: "bytes=0-99" },
@@ -324,7 +338,7 @@ describe("the web editor's routes", () => {
     expect(first.text).toContain('retake: "so today"');
     expect(first.text).toContain("What it says: Where we start.");
     const state = await editor();
-    expect(state.clips).toEqual([{ sourceId: "s1", in: 2.58, out: 3.49 }]);
+    expect(state.clips).toEqual([{ sourceId: "s1", in: 2.54, out: 3.5 }]);
     expect(state.sources[0]!.words!.map((word) => Boolean(word.retake))).toEqual([
       true,
       true,
@@ -333,9 +347,30 @@ describe("the web editor's routes", () => {
       false,
       false,
     ]);
+    const review = await app.request(`/v1/projects/${projectId}/edit/rough_cut`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ apply: false, pacing: "tight" }),
+    });
+    expect(await review.json()).toMatchObject({
+      draft: { clips: [{ sourceId: "s1", in: 2.56, out: 3.5 }], retakes: 1 },
+    });
+    expect((await editor()).clips).toEqual(state.clips);
     // A second rough cut reads the stored result instead of asking the model again.
     await cut();
     expect(reads).toBe(1);
+    // The same words with corrected times must invalidate cached story decisions.
+    const keyName = `assets/${projectId}/${upload.assetId}/transcript.json`;
+    const stored = await platform.blobs.get(keyName);
+    const transcript = JSON.parse(new TextDecoder().decode(stored!.body));
+    transcript.words[0].start = 0.05;
+    await platform.blobs.put(
+      keyName,
+      new TextEncoder().encode(JSON.stringify(transcript)),
+      "application/json",
+    );
+    await cut();
+    expect(reads).toBe(2);
   });
 
   it("reads one byte range of a file", async () => {

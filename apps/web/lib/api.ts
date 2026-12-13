@@ -293,6 +293,8 @@ export type EditorSource = {
   readonly hasAudio: boolean;
   /** Plays and seeks without a sign-in header, so a video element can use it. */
   readonly mediaUrl: string;
+  readonly previewUrl: string;
+  readonly videoCodec: string | null;
   readonly words: readonly EditorWord[] | null;
 };
 
@@ -335,11 +337,7 @@ export type EditorMedia = {
  * plays in full, which the server runs in the background before the editor opens.
  */
 export type Preparation = (
-  | {
-      readonly state: "ready";
-      /** The rough cut's reply, once, right after it ran. */
-      readonly reply: string | null;
-    }
+  | { readonly state: "ready" }
   | { readonly state: "cutting"; readonly videos: number; readonly startedAt: string }
   | { readonly state: "failed"; readonly message: string }
 ) & {
@@ -420,7 +418,20 @@ export async function fetchFilmstrip(
   };
 }
 
+export type Pace = "natural" | "balanced" | "tight";
+export type CutDraft = { clips: EditorClip[]; pauses: number; fillers: number; retakes: number };
+export async function previewCut(
+  token: string,
+  projectId: string,
+  pacing: Pace,
+): Promise<CutDraft> {
+  const reply = await runTool(token, projectId, "rough_cut", { pacing, apply: false });
+  if (!reply.draft) throw new Error("The server did not return a rough cut.");
+  return reply.draft;
+}
+
 type ToolReply = {
+  readonly draft?: CutDraft;
   readonly text: string;
   readonly isError?: boolean;
   readonly render?: {
@@ -449,32 +460,6 @@ async function runTool(
     throw new Error(reply.text.replace(/^Refused: /, ""));
   }
   return reply;
-}
-
-/** What the rough cut's language model made of the takes, when one read them. */
-export type StoryNote = {
-  /** What the video tells the viewer. */
-  readonly summary: string | null;
-  /** What was moved and why, or that the recorded order stays. */
-  readonly order: string | null;
-  /** Why the model did not read the takes, when it failed. */
-  readonly failure: string | null;
-};
-
-/** The story lines of a rough cut's reply. */
-export function storyNote(text: string): StoryNote {
-  const lines = text.split("\n");
-  const after = (prefix: string) =>
-    lines
-      .find((line) => line.startsWith(prefix))
-      ?.slice(prefix.length)
-      .trim() || null;
-  return {
-    summary: after("What it says: "),
-    order: after("Order: "),
-    failure:
-      lines.find((line) => line.startsWith("The language model did not read the story")) ?? null,
-  };
 }
 
 /** One change the editor saves: the whole cut, a whole layer track, or a track's removal. */

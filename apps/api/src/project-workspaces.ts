@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
+import { PreviewFiles } from "./preview-files.js";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +72,7 @@ export type ProjectWorkspacesOptions = {
  * local folder once, because ffmpeg reads files.
  */
 export class ProjectWorkspaces {
+  readonly previews: PreviewFiles;
   private readonly runner: FfmpegRunner;
   private readonly workRoot: string;
   private readonly log: Logger;
@@ -83,6 +86,7 @@ export class ProjectWorkspaces {
     this.runner = options.runner ?? createProcessFfmpegRunner();
     this.workRoot = options.workRoot ?? join(tmpdir(), "invook-projects");
     this.log = options.log;
+    this.previews = new PreviewFiles(this.runner, this.workRoot, this.log);
   }
 
   canTranscribe(): boolean {
@@ -231,11 +235,11 @@ export class ProjectWorkspaces {
       return null;
     }
     const transcript = JSON.parse(new TextDecoder().decode(stored.body)) as Transcript;
-    const count = labelSpeech(transcript).length;
+    const digest = transcriptDigest(labelSpeech(transcript));
     const stories = await this.storedStories(platform, asset.projectId);
     const read = stories.find((story) =>
       story.sources.some(
-        (entry) => entry.id === sourceId && entry.assetId === asset.id && entry.words === count,
+        (entry) => entry.id === sourceId && entry.assetId === asset.id && entry.digest === digest,
       ),
     );
     if (read) {
@@ -294,6 +298,7 @@ export class ProjectWorkspaces {
       id: source.id,
       assetId: source.assetId ?? "",
       words: words.length,
+      digest: transcriptDigest(words),
     }));
     const read = () =>
       reader.read(recordings.map(({ source, words }) => ({ id: source.id, words })));
@@ -378,6 +383,10 @@ export class ProjectWorkspaces {
   }
 }
 
+function transcriptDigest(words: readonly SpeechToken[]): string {
+  return createHash("sha256").update("story-v2").update(JSON.stringify(words)).digest("hex");
+}
+
 /** Stories kept per project, most recent first. */
 const MAX_STORED_STORIES = 6;
 
@@ -389,6 +398,7 @@ type StoredStory = {
     readonly id: string;
     readonly assetId: string;
     readonly words: number;
+    readonly digest?: string;
   }[];
   readonly plan: StoryPlan;
 };

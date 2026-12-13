@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Invook contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { clearUploads } from "./preview-store";
 import { useSyncExternalStore } from "react";
 
 const storageKey = "invook-session";
@@ -47,6 +48,7 @@ export function writeSession(session: Session | null): void {
   if (session) {
     localStorage.setItem(storageKey, JSON.stringify(session));
   } else {
+    clearUploads();
     localStorage.removeItem(storageKey);
     localStorage.removeItem(renewedKey);
     localStorage.removeItem("invook-cuts-project");
@@ -60,6 +62,7 @@ export function subscribeSession(listener: () => void): () => void {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
     if (event.key === storageKey) {
+      if (!event.newValue) clearUploads();
       listener();
     }
   };

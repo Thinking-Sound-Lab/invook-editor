@@ -24,6 +24,11 @@ function opening(timeline: Timeline) {
   return {
     opened: () => opened,
     workspaces: {
+      previews: {
+        get: async () => {
+          throw new Error("No stored assets in this fixture");
+        },
+      },
       open: async () => {
         opened += 1;
         await Promise.resolve();

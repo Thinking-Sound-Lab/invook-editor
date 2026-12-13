@@ -10,6 +10,7 @@ import {
   gapLabel,
   gapsOf,
   layoutCut,
+  pinchAnchor,
   moveEdge,
   moveStretch,
   outputToSource,
@@ -144,6 +145,14 @@ describe("cut model", () => {
 
   it("lays the strip out to scale, folding removed parts when they are hidden", () => {
     const shown = layoutCut(roughCut, sources, 10, true);
+    for (const visible of [true, false]) {
+      const base = layoutCut(roughCut, sources, 5, visible);
+      const target = layoutCut(roughCut, sources, 60, visible);
+      for (const time of [0.3, 2.5, 5]) {
+        const anchor = pinchAnchor(base, outputToX(base, time));
+        expect(anchor(target)).toBeCloseTo(outputToX(target, time));
+      }
+    }
     expect(shown.blocks[0]!.width).toBe(100);
     expect(shown.blocks[1]!.x).toBe(116);
     const folded = layoutCut(roughCut, sources, 10, false);
