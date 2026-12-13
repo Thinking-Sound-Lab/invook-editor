@@ -43,7 +43,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { Pacing } from "./pacing";
-import { clearUploads, localSource, usePreview } from "@/lib/preview-store";
+import { localSource, usePreview } from "@/lib/preview-store";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -149,9 +149,7 @@ import { useSession } from "@/lib/session";
 import { createTimeStore, type TimeStore } from "@/lib/time-store";
 
 type Load =
-  | { readonly state: "loading" }
-  | { readonly state: "failed"; readonly message: string }
-  | { readonly state: "ready"; readonly editor: EditorState };
+  { readonly state: "loading" } | { readonly state: "ready"; readonly editor: EditorState };
 
 type Save = "saved" | "unsaved" | "saving" | "failed";
 
@@ -185,7 +183,17 @@ const MAX_ZOOM = 400;
  * and zooms sit on the timeline as layers. The preview plays the cut and its
  * layers from the uploaded files; Export renders it once.
  */
-export function EditorPage() {
+export function EditorPage({
+  cutReady,
+  interactive,
+  onReady,
+  onFailure,
+}: {
+  cutReady: boolean;
+  interactive: boolean;
+  onReady: () => void;
+  onFailure: (reason: string) => void;
+}) {
   const session = useSession();
   const token = session?.token ?? null;
   const projectId = useSearchParams().get("project")?.trim() || null;
@@ -295,50 +303,20 @@ export function EditorPage() {
     );
   }, []);
 
-  // Load the project, already cut by the first pass, and fetch each video's
-  // waveform and thumbnails.
-  useEffect(() => {
-    if (!token || !projectId) {
-      return;
-    }
-    let cancel = false;
-    setLoad({ state: "loading" });
-    fetchEditor(token, projectId)
-      .then((state) => {
-        if (cancel) {
-          return;
-        }
-        adopt(state);
-        fitZoom(state, cutFromClips(state.sources, state.clips), false);
-        for (const source of state.sources) {
-          fetchFilmstrip(token, projectId, source.id)
-            .then((strip) => {
-              if (!cancel) {
-                setStrips((current) => ({ ...current, [source.id]: strip }));
-              }
-            })
-            .catch(() => undefined);
-          if (source.hasAudio) {
-            fetchPeaks(token, projectId, source.id)
-              .then((values) => {
-                if (!cancel) {
-                  setPeaks((current) => ({ ...current, [source.id]: values }));
-                }
-              })
-              .catch(() => undefined);
-          }
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancel) {
-          setLoad({ state: "failed", message: message(error) });
-        }
-      });
-    return () => {
-      cancel = true;
-    };
-  }, [token, projectId, adopt, fitZoom]);
-
+  // Share source analysis between the in-progress and final reads. These
+  // requests are keyed by upload, independent of the order of the final cut.
+  const artwork = useMemo(
+    () =>
+      new Map<
+        string,
+        Promise<{
+          strip: Filmstrip;
+          peaks: TimelineSource["peaks"];
+        }>
+      >(),
+    [projectId],
+  );
+  const opening = useRef(true);
   // The preview engine lives as long as the page.
   useEffect(() => {
     const a = videoA.current;
@@ -352,8 +330,11 @@ export function EditorPage() {
         clock.set(time, isPlaying);
         setPlaying(isPlaying);
       },
-      (sourceId) =>
-        setNotice(`Could not load video ${sourceId}. Check the connection and reopen the project.`),
+      (sourceId) => {
+        const reason = `Could not load video ${sourceId}. Check the connection and try again.`;
+        if (opening.current) onFailure(reason);
+        else setNotice(reason);
+      },
       (waiting) => usePreview.setState({ buffering: waiting }),
     );
     engine.current = created;
@@ -364,27 +345,80 @@ export function EditorPage() {
     }
     return () => {
       created.destroy();
-      clearUploads();
+      usePreview.setState({ buffering: false });
       engine.current = null;
     };
-  }, [clock, projectId]);
+  }, [clock, projectId, onFailure]);
 
   useEffect(() => {
+    if (!token || !projectId) return;
+    const player = engine.current;
     const video = videoA.current;
-    if (!editor || !video || editor.projectId !== projectId) return;
-    engine.current?.setSources(
-      editor.sources.map((source) => ({
-        id: source.id,
-        url: source.previewUrl,
-        file: localSource(editor.projectId, source, video),
-        fps: source.fps,
-      })),
-    );
-  }, [editor, projectId]);
+    if (!player || !video) {
+      onFailure("The video player could not start.");
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const loadProject = async () => {
+      const state = await fetchEditor(token, projectId);
+      if (signal.aborted) return;
+      if (state.projectId !== projectId)
+        throw new Error("The editor received a different project.");
+      player.setSources(
+        state.sources.map((source) => ({
+          id: source.id,
+          url: source.previewUrl,
+          file: localSource(projectId, source, video),
+          fps: source.fps,
+        })),
+      );
+      const tiles = state.sources.map(async (source) => {
+        let job = artwork.get(source.assetId);
+        if (!job) {
+          job = Promise.all([
+            fetchFilmstrip(token, projectId, source.id),
+            source.hasAudio ? fetchPeaks(token, projectId, source.id) : null,
+          ]).then(([strip, peaks]) => ({ strip, peaks }));
+          artwork.set(source.assetId, job);
+        }
+        return { id: source.id, ...(await job) };
+      });
+      if (!cutReady) {
+        const first = state.clips[0];
+        if (first) player.preload(first.sourceId);
+        await Promise.all(tiles);
+        return;
+      }
 
+      // Only the post-cleaning response may set the cut. It can start on a
+      // different take, or several seconds into the file already in memory.
+      const next = cutFromClips(state.sources, state.clips);
+      player.setCut(placeCut(next));
+      const [assets] = await Promise.all([Promise.all(tiles), player.firstFrame(signal)]);
+      if (signal.aborted) return;
+      setStrips(Object.fromEntries(assets.map(({ id, strip }) => [id, strip])));
+      setPeaks(Object.fromEntries(assets.map(({ id, peaks }) => [id, peaks])));
+      adopt(state);
+      fitZoom(state, next, false);
+    };
+    void loadProject().catch((error: unknown) => {
+      if (!signal.aborted) onFailure(message(error));
+    });
+    return () => controller.abort();
+  }, [token, projectId, artwork, cutReady, adopt, fitZoom, onFailure]);
+
+  // Reveal after React has committed the timeline. Later edits and playback
+  // stalls never bring the cleaning screen back.
   useEffect(() => {
-    engine.current?.setCut(placeCut(committed));
-  }, [editor, committed]);
+    if (!editor) return;
+    if (opening.current) {
+      opening.current = false;
+      onReady();
+    } else {
+      engine.current?.setCut(placeCut(committed));
+    }
+  }, [editor, committed, onReady]);
 
   useEffect(() => {
     engine.current?.setMuted(muted);
@@ -1090,6 +1124,7 @@ export function EditorPage() {
 
   // Keyboard: Space plays, arrows step frames, Delete removes, Enter restores, Cmd+Z undoes.
   useEffect(() => {
+    if (!interactive) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -1176,6 +1211,7 @@ export function EditorPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    interactive,
     selection,
     undo,
     redo,
@@ -1272,7 +1308,6 @@ export function EditorPage() {
             {notice}
           </Toast>
         ) : null}
-        {load.state === "failed" ? <Toast tone="error">{load.message}</Toast> : null}
         {sending ? (
           <Toast tone="info">
             <span className="flex items-center gap-2">

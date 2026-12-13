@@ -169,6 +169,44 @@ export class PreviewEngine {
     }
   }
 
+  /** Warm the visible decoder without installing an unedited timeline. */
+  preload(sourceId: string): void {
+    if (this.placed.length) throw new Error("Cannot preload over an active cut.");
+    this.load(this.videos[this.active], sourceId, 0);
+  }
+
+  /** Wait for the final seek, including one queued behind metadata or another seek. */
+  firstFrame(signal: AbortSignal): Promise<void> {
+    if (!this.placed.length) return Promise.resolve();
+    const video = this.videos[this.active];
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        for (const event of events) video.removeEventListener(event, check);
+        signal.removeEventListener("abort", cancel);
+        this.events.signal.removeEventListener("abort", cancel);
+      };
+      const cancel = () => {
+        cleanup();
+        reject(new DOMException("Stopped opening the cut", "AbortError"));
+      };
+      const check = () => {
+        if (signal.aborted || this.events.signal.aborted) return cancel();
+        if (video.error) {
+          cleanup();
+          reject(new Error("Could not decode the first frame of the cut."));
+        } else if (video.readyState >= 2 && !video.seeking && !this.pending.has(video)) {
+          cleanup();
+          resolve();
+        }
+      };
+      const events = ["loadeddata", "seeked", "canplay", "error"];
+      for (const event of events) video.addEventListener(event, check);
+      signal.addEventListener("abort", cancel);
+      this.events.signal.addEventListener("abort", cancel);
+      check();
+    });
+  }
+
   /**
    * Use a new cut, keeping the time in the finished video. A frame shown with
    * showSourceFrame, such as an edge just trimmed, stays on screen until the

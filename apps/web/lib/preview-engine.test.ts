@@ -35,7 +35,7 @@ class Decoder extends EventTarget {
   }
 }
 
-function setup(file: File | null) {
+function createPlayer(file: File | null) {
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   vi.stubGlobal("requestAnimationFrame", vi.fn());
   const a = new Decoder();
@@ -44,7 +44,12 @@ function setup(file: File | null) {
   const error = vi.fn();
   const engine = new PreviewEngine([a.element(), b.element()], vi.fn(), error, waiting);
   engine.setSources([{ id: "s1", url: "/preview", file, fps: 30 }]);
-  engine.setCut(
+  return { a, b, waiting, error, engine };
+}
+
+function setup(file: File | null) {
+  const player = createPlayer(file);
+  player.engine.setCut(
     placeCut(
       cutFromClips(
         [{ id: "s1", fps: 30, durationSeconds: 10 }],
@@ -55,7 +60,7 @@ function setup(file: File | null) {
       ),
     ),
   );
-  return { a, b, waiting, error, engine };
+  return player;
 }
 afterEach(() => {
   clearUploads();
@@ -64,6 +69,75 @@ afterEach(() => {
 });
 
 describe("preview", () => {
+  it("keeps the preloaded player and waits for the first kept frame, even after a late cut", async () => {
+    const { a, engine } = createPlayer(null);
+    engine.preload("s1");
+    a.complete("loadedmetadata");
+    a.complete("loadeddata");
+    expect(a.src).toBe("/preview");
+    engine.setSources([{ id: "s1", url: "/refreshed", file: null, fps: 30 }]);
+    engine.setCut(
+      placeCut(
+        cutFromClips(
+          [{ id: "s1", fps: 30, durationSeconds: 10 }],
+          [{ sourceId: "s1", in: 4.5, out: 8 }],
+        ),
+      ),
+    );
+    const shown = vi.fn();
+    const wait = engine.firstFrame(new AbortController().signal).then(shown);
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    expect(a.src).toBe("/preview");
+    expect(a.targets).toEqual([4.5]);
+    a.complete("seeked");
+    await wait;
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(a.play).not.toHaveBeenCalled();
+    engine.destroy();
+  });
+
+  it("waits for the new opening take when a story reorder replaces the preloaded source", async () => {
+    const { a, engine } = createPlayer(null);
+    engine.preload("s1");
+    engine.setSources([{ id: "s2", url: "/second", file: null, fps: 30 }]);
+    engine.setCut(
+      placeCut(
+        cutFromClips(
+          [
+            { id: "s1", fps: 30, durationSeconds: 10 },
+            { id: "s2", fps: 30, durationSeconds: 10 },
+          ],
+          [{ sourceId: "s2", in: 2, out: 3 }],
+        ),
+      ),
+    );
+    const shown = vi.fn();
+    const wait = engine.firstFrame(new AbortController().signal).then(shown);
+    expect(a.src).toBe("/second");
+    a.complete("loadedmetadata");
+    await Promise.resolve();
+    expect(shown).not.toHaveBeenCalled();
+    expect(a.targets).toEqual([2]);
+    a.complete("seeked");
+    await wait;
+    expect(shown).toHaveBeenCalledTimes(1);
+    engine.destroy();
+  });
+
+  it("cancels a pending opening on navigation and reports a failed decode", async () => {
+    const { a, engine } = setup(null);
+    const controller = new AbortController();
+    const pending = engine.firstFrame(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    const next = engine.firstFrame(new AbortController().signal);
+    Object.assign(a, { error: new Error("decode") });
+    a.dispatchEvent(new Event("error"));
+    await expect(next).rejects.toThrow("decode the first frame");
+    engine.destroy();
+  });
+
   it("shares one local URL, scoped to the project, and releases it on close", () => {
     const file = new File(["video"], "take.mp4", { type: "video/mp4" });
     rememberUpload("project", "take", file);
